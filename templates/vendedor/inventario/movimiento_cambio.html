@@ -1,0 +1,572 @@
+{% extends "layout.html" %}
+
+{% block title %}Registrar Cambio{% endblock %}
+
+{% block content %}
+<div class="container-fluid mt-2 mt-md-4 px-2 px-md-3">
+    <!-- ============================================ -->
+    <!-- ENCABEZADO                                   -->
+    <!-- ============================================ -->
+    <div class="d-flex flex-column flex-md-row justify-content-between align-items-start align-items-md-center mb-3 mb-md-4">
+        <div class="mb-2 mb-md-0">
+            <h2 class="h3 h2-md">
+                <i class="fas fa-sync-alt text-info me-2"></i>
+                Registrar Cambio a Cliente
+            </h2>
+            <p class="text-muted small mb-0">
+                <span class="d-block d-sm-inline">Ruta: <strong>{{ asignacion.Nombre_Ruta }}</strong></span>
+                <span class="d-none d-sm-inline mx-2">|</span>
+                <span class="d-block d-sm-inline">Fecha: <strong>{{ now.strftime('%d/%m/%Y') }}</strong></span>
+            </p>
+        </div>
+        <a href="{{ url_for('vendedor.vendedor_inventario') }}" class="btn btn-outline-secondary btn-sm btn-md">
+            <i class="fas fa-arrow-left me-1"></i>
+            <span class="d-none d-sm-inline">Volver al Inventario</span>
+            <span class="d-sm-none">Volver</span>
+        </a>
+    </div>
+
+    <!-- ============================================ -->
+    <!-- FORMULARIO PRINCIPAL                         -->
+    <!-- ============================================ -->
+    <div class="card">
+        <div class="card-header bg-info text-dark py-2 py-md-3">
+            <h5 class="mb-0 h6 h5-md">
+                <i class="fas fa-exchange-alt me-2"></i>
+                Entrega de Producto por Cambio (Cajillas y/o Unidades)
+            </h5>
+        </div>
+        <div class="card-body p-2 p-md-3">
+            <form method="POST" id="formCambio" novalidate>
+                <!-- Campos generales opcionales -->
+                <div class="row g-2 g-md-3 mb-3">
+                    <div class="col-12 col-md-4">
+                        <label class="form-label small fw-bold">Cliente (opcional)</label>
+                        <select name="id_cliente" class="form-select form-select-sm">
+                            <option value="">-- Cliente General / Sin especificar --</option>
+                            {% for cli in clientes %}
+                            <option value="{{ cli.ID_Cliente }}">{{ cli.Nombre }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="col-12 col-md-4">
+                        <label class="form-label small fw-bold">Documento de Referencia (opcional)</label>
+                        <input type="text" name="documento_numero" class="form-control form-control-sm"
+                               placeholder="N° de boleta o referencia">
+                    </div>
+                    <div class="col-12 col-md-4">
+                        <label class="form-label small fw-bold">Fecha de Registro</label>
+                        <input type="text" class="form-control form-control-sm bg-light"
+                               value="{{ now.strftime('%d/%m/%Y %H:%M') }}" readonly>
+                    </div>
+                </div>
+
+                <!-- Mensaje de error general -->
+                <div id="errorGeneral" class="alert alert-danger alert-dismissible fade show d-none" role="alert">
+                    <i class="fas fa-exclamation-triangle me-2"></i>
+                    <span id="errorMensaje"></span>
+                    <button type="button" class="btn-close btn-sm" data-bs-dismiss="alert" aria-label="Close"></button>
+                </div>
+
+                <!-- Nota informativa -->
+                <div class="alert alert-info py-2 py-md-3 mb-3">
+                    <div class="d-flex align-items-start">
+                        <i class="fas fa-info-circle me-2 mt-1"></i>
+                        <div class="small">
+                            <strong>Importante:</strong> Registra aquí los productos entregados a clientes como cambio por unidades o cajillas dañadas.
+                            Para productos en cajillas (30 und/cajilla), puedes ingresar <strong>Cajillas</strong>, <strong>Unidades</strong> o ambas.
+                        </div>
+                    </div>
+                </div>
+
+                <!-- VISTA MÓVIL: Tarjetas de productos -->
+                <div id="contenedorMovil" class="d-block d-lg-none mb-3">
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <h6 class="mb-0 text-info">
+                            <i class="fas fa-box me-2"></i>Productos para cambio
+                        </h6>
+                        <button type="button" class="btn btn-info btn-sm text-dark" onclick="agregarFilaMovil()">
+                            <i class="fas fa-plus me-1"></i> Agregar
+                        </button>
+                    </div>
+                    <div id="productosMovil" class="row g-2">
+                        <!-- Filas móviles dinámicas -->
+                    </div>
+                </div>
+
+                <!-- VISTA DESKTOP: Tabla de productos -->
+                <div id="contenedorDesktop" class="table-responsive d-none d-lg-block mb-3">
+                    <table class="table table-bordered" id="tablaProductos">
+                        <thead class="table-light">
+                            <tr>
+                                <th width="5%" class="text-center">#</th>
+                                <th width="30%">Producto</th>
+                                <th width="11%">Código</th>
+                                <th width="11%">Stock</th>
+                                <th width="10%">Cajillas</th>
+                                <th width="10%">Unidades</th>
+                                <th width="16%">Detalle Cantidad</th>
+                                <th width="7%" class="text-center">Acciones</th>
+                            </tr>
+                        </thead>
+                        <tbody id="productosBody">
+                            <!-- Filas desktop dinámicas -->
+                        </tbody>
+                        <tfoot>
+                            <tr class="table-info">
+                                <td colspan="6" class="text-end fw-bold">RESUMEN TOTAL:</td>
+                                <td colspan="2">
+                                    <span id="totalResumenDesktop" class="fw-bold">0 cajillas, 0 unidades</span>
+                                </td>
+                            </tr>
+                        </tfoot>
+                    </table>
+                </div>
+
+                <!-- Resumen total para móvil -->
+                <div class="d-block d-lg-none mb-3">
+                    <div class="card bg-info bg-opacity-10">
+                        <div class="card-body p-2">
+                            <div class="d-flex justify-content-between align-items-center">
+                                <span class="fw-bold small">RESUMEN TOTAL:</span>
+                                <span class="fw-bold text-info" id="totalResumenMovil">0 cajillas, 0 unidades</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Observación opcional -->
+                <div class="mb-3">
+                    <label class="form-label small fw-bold">Observación / Motivo (opcional)</label>
+                    <textarea name="observacion" class="form-control form-control-sm" rows="2"
+                              placeholder="Ej: 1 cajilla y 5 unidades golpeadas entregadas en cambio..."></textarea>
+                </div>
+
+                <!-- Botones de acción -->
+                <div class="d-flex flex-column flex-sm-row justify-content-end gap-2">
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="history.back()">
+                        <i class="fas fa-times me-1"></i> Cancelar
+                    </button>
+                    <button type="submit" class="btn btn-info btn-sm text-dark fw-bold">
+                        <i class="fas fa-sync-alt me-1"></i> Registrar Cambio
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- Template para fila móvil -->
+<template id="templateFilaMovil">
+    <div class="col-12 producto-movil-item">
+        <div class="card border-info">
+            <div class="card-header bg-info bg-opacity-10 py-2 d-flex justify-content-between align-items-center">
+                <span class="badge bg-info text-dark numeracion-movil">1</span>
+                <button type="button" class="btn btn-danger btn-sm" onclick="eliminarFilaMovil(this)">
+                    <i class="fas fa-trash"></i>
+                </button>
+            </div>
+            <div class="card-body p-2">
+                <div class="mb-2">
+                    <label class="form-label small fw-bold">Producto</label>
+                    <select name="producto_id[]" class="form-select form-select-sm producto-select-movil">
+                        <option value="">Seleccionar producto...</option>
+                        {% for item in inventario %}
+                        <option value="{{ item.ID_Producto }}"
+                                data-codigo="{{ item.COD_Producto }}"
+                                data-stock="{{ item.Stock_Actual }}"
+                                data-stock-fmt="{{ item.Stock_Actual | cantidad(item.Unidad) }}"
+                                data-unidad="{{ item.Unidad }}">
+                            {{ item.Nombre_Producto }} ({{ item.Unidad }})
+                        </option>
+                        {% endfor %}
+                    </select>
+                </div>
+
+                <div class="row g-2 mb-2">
+                    <div class="col-6">
+                        <label class="form-label small fw-bold">Código</label>
+                        <input type="text" class="form-control form-control-sm codigo-movil bg-light" readonly>
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label small fw-bold">Stock Disp.</label>
+                        <input type="text" class="form-control form-control-sm stock-movil text-center bg-light" readonly>
+                    </div>
+                </div>
+
+                <div class="row g-2 mb-2">
+                    <div class="col-6">
+                        <label class="form-label small fw-bold">Cajillas</label>
+                        <input type="number" name="cajillas[]" class="form-control form-control-sm cajillas-movil"
+                               step="1" min="0" value="0">
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label small fw-bold">Unidades</label>
+                        <input type="number" name="unidades[]" class="form-control form-control-sm unidades-movil"
+                               step="1" min="0" value="0">
+                    </div>
+                </div>
+
+                <div>
+                    <label class="form-label small fw-bold">Detalle</label>
+                    <input type="text" class="form-control form-control-sm resumen-movil bg-light" readonly value="0 unidades">
+                </div>
+
+                <div class="mt-2 small text-danger d-none stock-warning-movil">
+                    <i class="fas fa-exclamation-triangle me-1"></i>
+                    <span class="stock-warning-message"></span>
+                </div>
+            </div>
+        </div>
+    </div>
+</template>
+
+<!-- Template para fila desktop -->
+<template id="templateFilaDesktop">
+    <tr>
+        <td class="text-center numeracion-desktop align-middle">1</td>
+        <td>
+            <select name="producto_id[]" class="form-select form-select-sm producto-select">
+                <option value="">Seleccionar producto...</option>
+                {% for item in inventario %}
+                <option value="{{ item.ID_Producto }}"
+                        data-codigo="{{ item.COD_Producto }}"
+                        data-stock="{{ item.Stock_Actual }}"
+                        data-stock-fmt="{{ item.Stock_Actual | cantidad(item.Unidad) }}"
+                        data-unidad="{{ item.Unidad }}">
+                    {{ item.Nombre_Producto }} ({{ item.Unidad }})
+                </option>
+                {% endfor %}
+            </select>
+        </td>
+        <td>
+            <input type="text" class="form-control form-control-sm codigo-producto bg-light" readonly>
+        </td>
+        <td>
+            <input type="text" class="form-control form-control-sm stock-actual text-center bg-light" readonly>
+        </td>
+        <td>
+            <input type="number" name="cajillas[]" class="form-control form-control-sm cajillas"
+                   step="1" min="0" value="0">
+        </td>
+        <td>
+            <input type="number" name="unidades[]" class="form-control form-control-sm unidades"
+                   step="1" min="0" value="0">
+        </td>
+        <td>
+            <input type="text" class="form-control form-control-sm resumen-desktop bg-light" readonly value="0 unidades">
+        </td>
+        <td class="text-center align-middle">
+            <div class="btn-group btn-group-sm">
+                <button type="button" class="btn btn-success" onclick="agregarFila()" title="Agregar">
+                    <i class="fas fa-plus"></i>
+                </button>
+                <button type="button" class="btn btn-danger" onclick="eliminarFila(this)" title="Eliminar">
+                    <i class="fas fa-trash"></i>
+                </button>
+            </div>
+        </td>
+    </tr>
+</template>
+
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    agregarFila();
+    agregarFilaMovil();
+});
+
+function esUnidadCaja(unidad) {
+    const u = (unidad || '').toUpperCase();
+    return u.includes('CAJA') || u.includes('CJA');
+}
+
+function calcularCantidadEquivalente(cajillas, unidades, esCaja) {
+    const c = parseFloat(cajillas) || 0;
+    const u = parseFloat(unidades) || 0;
+    return esCaja ? (c + (u / 30.0)) : u;
+}
+
+function formatearTextoCantidad(cajillas, unidades, esCaja) {
+    const c = parseInt(cajillas || 0, 10);
+    const u = parseInt(unidades || 0, 10);
+    const partes = [];
+    if (esCaja && c > 0) {
+        partes.push(`${c} ${c === 1 ? 'cajilla' : 'cajillas'}`);
+    }
+    if (u > 0) {
+        partes.push(`${u} ${u === 1 ? 'unidad' : 'unidades'}`);
+    }
+    return partes.length > 0 ? partes.join(' y ') : '0 unidades';
+}
+
+function mostrarError(msg) {
+    const el = document.getElementById('errorGeneral');
+    const txt = document.getElementById('errorMensaje');
+    if (el && txt) {
+        txt.textContent = msg;
+        el.classList.remove('d-none');
+    }
+}
+
+function ocultarError() {
+    const el = document.getElementById('errorGeneral');
+    if (el) el.classList.add('d-none');
+}
+
+function agregarFila() {
+    const tbody = document.getElementById('productosBody');
+    const tpl = document.getElementById('templateFilaDesktop');
+    const clone = tpl.content.cloneNode(true);
+    const tr = clone.querySelector('tr');
+
+    const select = tr.querySelector('.producto-select');
+    const inputCaj = tr.querySelector('.cajillas');
+    const inputUnd = tr.querySelector('.unidades');
+
+    select.addEventListener('change', () => actualizarFilaDesktop(tr));
+    inputCaj.addEventListener('input', () => calcularFilaDesktop(tr));
+    inputUnd.addEventListener('input', () => calcularFilaDesktop(tr));
+
+    tbody.appendChild(tr);
+    renumerarDesktop();
+}
+
+function eliminarFila(btn) {
+    const tbody = document.getElementById('productosBody');
+    if (tbody.querySelectorAll('tr').length <= 1) return;
+    btn.closest('tr').remove();
+    renumerarDesktop();
+    calcularTotales();
+}
+
+function renumerarDesktop() {
+    document.querySelectorAll('#productosBody .numeracion-desktop').forEach((el, idx) => {
+        el.textContent = idx + 1;
+    });
+}
+
+function actualizarFilaDesktop(tr) {
+    const opt = tr.querySelector('.producto-select').selectedOptions[0];
+    const codigo = tr.querySelector('.codigo-producto');
+    const stock = tr.querySelector('.stock-actual');
+    const inputCaj = tr.querySelector('.cajillas');
+
+    if (!opt || !opt.value) {
+        codigo.value = '';
+        stock.value = '';
+        inputCaj.disabled = false;
+        calcularFilaDesktop(tr);
+        return;
+    }
+
+    codigo.value = opt.dataset.codigo || '';
+    stock.value = opt.dataset.stockFmt || opt.dataset.stock || '0';
+
+    const esCaja = esUnidadCaja(opt.dataset.unidad);
+    if (!esCaja) {
+        inputCaj.value = 0;
+        inputCaj.disabled = true;
+    } else {
+        inputCaj.disabled = false;
+    }
+    calcularFilaDesktop(tr);
+}
+
+function calcularFilaDesktop(tr) {
+    const opt = tr.querySelector('.producto-select').selectedOptions[0];
+    const inputCaj = tr.querySelector('.cajillas');
+    const inputUnd = tr.querySelector('.unidades');
+    const resumenEl = tr.querySelector('.resumen-desktop');
+
+    if (!opt || !opt.value) {
+        resumenEl.value = '0 unidades';
+        calcularTotales();
+        return;
+    }
+
+    const stockMax = parseFloat(opt.dataset.stock || 0);
+    const esCaja = esUnidadCaja(opt.dataset.unidad);
+    const cant = calcularCantidadEquivalente(inputCaj.value, inputUnd.value, esCaja);
+
+    if (cant > stockMax + 1e-4) {
+        inputCaj.classList.add('is-invalid');
+        inputUnd.classList.add('is-invalid');
+        mostrarError(`La cantidad ingresada supera el stock disponible (${opt.dataset.stockFmt || stockMax.toFixed(2)}).`);
+    } else {
+        inputCaj.classList.remove('is-invalid');
+        inputUnd.classList.remove('is-invalid');
+        ocultarError();
+    }
+
+    resumenEl.value = formatearTextoCantidad(inputCaj.value, inputUnd.value, esCaja);
+    calcularTotales();
+}
+
+function agregarFilaMovil() {
+    const cont = document.getElementById('productosMovil');
+    const tpl = document.getElementById('templateFilaMovil');
+    const clone = tpl.content.cloneNode(true);
+    const card = clone.querySelector('.producto-movil-item');
+
+    const select = card.querySelector('.producto-select-movil');
+    const inputCaj = card.querySelector('.cajillas-movil');
+    const inputUnd = card.querySelector('.unidades-movil');
+
+    select.addEventListener('change', () => actualizarFilaMovil(card));
+    inputCaj.addEventListener('input', () => calcularFilaMovil(card));
+    inputUnd.addEventListener('input', () => calcularFilaMovil(card));
+
+    cont.appendChild(card);
+    renumerarMovil();
+}
+
+function eliminarFilaMovil(btn) {
+    const cont = document.getElementById('productosMovil');
+    if (cont.querySelectorAll('.producto-movil-item').length <= 1) return;
+    btn.closest('.producto-movil-item').remove();
+    renumerarMovil();
+    calcularTotales();
+}
+
+function renumerarMovil() {
+    document.querySelectorAll('#productosMovil .numeracion-movil').forEach((el, idx) => {
+        el.textContent = idx + 1;
+    });
+}
+
+function actualizarFilaMovil(card) {
+    const opt = card.querySelector('.producto-select-movil').selectedOptions[0];
+    const codigo = card.querySelector('.codigo-movil');
+    const stock = card.querySelector('.stock-movil');
+    const inputCaj = card.querySelector('.cajillas-movil');
+
+    if (!opt || !opt.value) {
+        codigo.value = '';
+        stock.value = '';
+        inputCaj.disabled = false;
+        calcularFilaMovil(card);
+        return;
+    }
+
+    codigo.value = opt.dataset.codigo || '';
+    stock.value = opt.dataset.stockFmt || opt.dataset.stock || '0';
+
+    const esCaja = esUnidadCaja(opt.dataset.unidad);
+    if (!esCaja) {
+        inputCaj.value = 0;
+        inputCaj.disabled = true;
+    } else {
+        inputCaj.disabled = false;
+    }
+    calcularFilaMovil(card);
+}
+
+function calcularFilaMovil(card) {
+    const opt = card.querySelector('.producto-select-movil').selectedOptions[0];
+    const inputCaj = card.querySelector('.cajillas-movil');
+    const inputUnd = card.querySelector('.unidades-movil');
+    const resumenEl = card.querySelector('.resumen-movil');
+    const warnEl = card.querySelector('.stock-warning-movil');
+    const warnMsg = card.querySelector('.stock-warning-message');
+
+    if (!opt || !opt.value) {
+        resumenEl.value = '0 unidades';
+        warnEl.classList.add('d-none');
+        calcularTotales();
+        return;
+    }
+
+    const stockMax = parseFloat(opt.dataset.stock || 0);
+    const esCaja = esUnidadCaja(opt.dataset.unidad);
+    const cant = calcularCantidadEquivalente(inputCaj.value, inputUnd.value, esCaja);
+
+    if (cant > stockMax + 1e-4) {
+        warnEl.classList.remove('d-none');
+        warnMsg.textContent = `Excede el stock (${opt.dataset.stockFmt || stockMax.toFixed(2)})`;
+        inputCaj.classList.add('is-invalid');
+        inputUnd.classList.add('is-invalid');
+    } else {
+        warnEl.classList.add('d-none');
+        inputCaj.classList.remove('is-invalid');
+        inputUnd.classList.remove('is-invalid');
+    }
+
+    resumenEl.value = formatearTextoCantidad(inputCaj.value, inputUnd.value, esCaja);
+    calcularTotales();
+}
+
+function calcularTotales() {
+    let cajDesktop = 0;
+    let undDesktop = 0;
+    document.querySelectorAll('#productosBody tr').forEach(tr => {
+        const opt = tr.querySelector('.producto-select').selectedOptions[0];
+        if (!opt || !opt.value) return;
+        if (esUnidadCaja(opt.dataset.unidad)) {
+            cajDesktop += parseInt(tr.querySelector('.cajillas').value || 0, 10);
+        }
+        undDesktop += parseInt(tr.querySelector('.unidades').value || 0, 10);
+    });
+    const totalDesktopEl = document.getElementById('totalResumenDesktop');
+    if (totalDesktopEl) {
+        totalDesktopEl.textContent = `${cajDesktop} ${cajDesktop === 1 ? 'cajilla' : 'cajillas'}, ${undDesktop} ${undDesktop === 1 ? 'unidad' : 'unidades'}`;
+    }
+
+    let cajMovil = 0;
+    let undMovil = 0;
+    document.querySelectorAll('#productosMovil .producto-movil-item').forEach(card => {
+        const opt = card.querySelector('.producto-select-movil').selectedOptions[0];
+        if (!opt || !opt.value) return;
+        if (esUnidadCaja(opt.dataset.unidad)) {
+            cajMovil += parseInt(card.querySelector('.cajillas-movil').value || 0, 10);
+        }
+        undMovil += parseInt(card.querySelector('.unidades-movil').value || 0, 10);
+    });
+    const totalMovilEl = document.getElementById('totalResumenMovil');
+    if (totalMovilEl) {
+        totalMovilEl.textContent = `${cajMovil} ${cajMovil === 1 ? 'cajilla' : 'cajillas'}, ${undMovil} ${undMovil === 1 ? 'unidad' : 'unidades'}`;
+    }
+}
+
+document.getElementById('formCambio').addEventListener('submit', function(e) {
+    ocultarError();
+    const esDesktop = window.innerWidth >= 992;
+    const contenedorActivo = document.getElementById(esDesktop ? 'contenedorDesktop' : 'contenedorMovil');
+    const contenedorOculto = document.getElementById(esDesktop ? 'contenedorMovil' : 'contenedorDesktop');
+
+    const selects = contenedorActivo.querySelectorAll('select[name="producto_id[]"]');
+    let validos = 0;
+    let errorStock = false;
+
+    selects.forEach(sel => {
+        const fila = sel.closest('tr') || sel.closest('.producto-movil-item');
+        const caj = parseFloat(fila.querySelector('input[name="cajillas[]"]').value || 0);
+        const und = parseFloat(fila.querySelector('input[name="unidades[]"]').value || 0);
+        if (sel.value && (caj > 0 || und > 0)) {
+            validos++;
+            const opt = sel.selectedOptions[0];
+            const stockMax = parseFloat(opt.dataset.stock || 0);
+            const cant = calcularCantidadEquivalente(caj, und, esUnidadCaja(opt.dataset.unidad));
+            if (cant > stockMax + 1e-4) {
+                errorStock = true;
+            }
+        }
+    });
+
+    if (errorStock) {
+        e.preventDefault();
+        mostrarError('Una o más filas superan el stock disponible.');
+        return;
+    }
+
+    if (validos === 0) {
+        e.preventDefault();
+        mostrarError('Debe seleccionar al menos un producto e ingresar cajillas o unidades mayores a 0.');
+        return;
+    }
+
+    contenedorOculto.querySelectorAll('select, input').forEach(el => {
+        el.disabled = true;
+    });
+});
+</script>
+{% endblock %}

@@ -563,6 +563,31 @@
             </tbody>
         </table>
 
+        {% if ticket.cambios %}
+        <div class="double-divider"></div>
+
+        <!-- CAMBIOS REGISTRADOS -->
+        <div class="text-center bold size-11" style="margin-bottom: 4px;">CAMBIOS REGISTRADOS</div>
+        <table>
+            <thead>
+                <tr class="table-header">
+                    <th class="text-left">PROD.</th>
+                    <th class="text-center">CLIENTE</th>
+                    <th class="text-right">CANT.</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for ch in ticket.cambios %}
+                <tr>
+                    <td class="text-left">{{ ch.Producto }}</td>
+                    <td class="text-center">{{ ch.Cliente }}</td>
+                    <td class="text-right">{{ ch.Cantidad_Texto }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% endif %}
+
         <div class="double-divider"></div>
 
         <!-- FIRMAS -->

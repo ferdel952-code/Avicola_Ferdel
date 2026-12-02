@@ -82,6 +82,10 @@
                                     <span class="badge bg-danger p-2 w-100">
                                         <i class="fas fa-trash me-1"></i> Merma
                                     </span>
+                                    {% elif tipo_display == 'Cambio' %}
+                                    <span class="badge bg-info text-dark p-2 w-100">
+                                        <i class="fas fa-sync-alt me-1"></i> Cambio
+                                    </span>
                                     {% else %}
                                     <span class="badge bg-secondary p-2 w-100">{{ tipo_display or movimiento.ID_TipoMovimiento }}</span>
                                     {% endif %}
@@ -142,6 +146,8 @@
                                 <span class="badge bg-warning p-2"><i class="fas fa-arrow-up me-1"></i> Devolución</span>
                                 {% elif tipo_display == 'Merma' %}
                                 <span class="badge bg-danger p-2"><i class="fas fa-trash me-1"></i> Merma</span>
+                                {% elif tipo_display == 'Cambio' %}
+                                <span class="badge bg-info text-dark p-2"><i class="fas fa-sync-alt me-1"></i> Cambio</span>
                                 {% else %}
                                 <span class="badge bg-secondary p-2">{{ tipo_display or movimiento.ID_TipoMovimiento }}</span>
                                 {% endif %}

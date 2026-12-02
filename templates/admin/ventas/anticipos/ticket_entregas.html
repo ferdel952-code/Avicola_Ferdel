@@ -383,8 +383,8 @@
         </div>
         <div class="divider"></div>
 
-        <!-- DETALLE POR SUCURSAL -->
-        <div class="size-9 bold text-center mb-1">DETALLE POR SUCURSAL</div>
+        <!-- DETALLE DE ENTREGAS (FECHA Y CANTIDAD SIEMPRE VISIBLES) -->
+        <div class="size-9 bold text-center mb-1">DETALLE DE ENTREGAS</div>
         <table>
             <thead>
                 <tr class="size-9 bold table-header">
@@ -393,15 +393,13 @@
                 </tr>
             </thead>
             <tbody>
-                {% for sucursal in sucursales_consolidadas %}
+                {% for e in entregas %}
                 <tr>
                     <td class="text-left">
-                        <strong>{{ sucursal.nombre }}</strong>
-                        {% if sucursal.fechas_str %}
-                        <br><span style="font-size: 8px; color: #555;">{{ sucursal.fechas_str }}</span>
-                        {% endif %}
+                        <strong>{{ e.Nombre_Sucursal }}</strong>
+                        <br><span style="font-size: 8px; color: #555;">{{ e.Fecha_Entrega_Formato or 'N/A' }}{% if e.Hora_Entrega %} {{ e.Hora_Entrega }}{% endif %}</span>
                     </td>
-                    <td class="text-right bold align-middle">{{ sucursal.total_cajas }} cjs</td>
+                    <td class="text-right bold align-middle">{{ e.Cantidad_Cajas }} cjs</td>
                 </tr>
                 {% else %}
                 <tr>
@@ -416,6 +414,21 @@
                 </tr>
             </tfoot>
         </table>
+
+        {% if es_consolidado and sucursales_consolidadas %}
+        <div class="divider"></div>
+        <div class="size-8 bold text-center mb-1">RESUMEN POR SUCURSAL</div>
+        <table>
+            <tbody>
+                {% for sucursal in sucursales_consolidadas %}
+                <tr>
+                    <td class="text-left">{{ sucursal.nombre }}</td>
+                    <td class="text-right bold">{{ sucursal.total_cajas }} cjs</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% endif %}
 
         <div class="divider"></div>
 

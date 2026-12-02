@@ -6,7 +6,15 @@ from flask_login import login_required, current_user
 from config.database import get_db_cursor
 from auth.decorators import vendedor_required
 from . import vendedor_bp
-from .utils import convertir_hora_db, procesar_asignacion, procesar_lista_asignaciones, TipoMovimientoRuta, calcular_saldo_caja_ruta
+from .utils import (
+    convertir_hora_db,
+    procesar_asignacion,
+    procesar_lista_asignaciones,
+    TipoMovimientoRuta,
+    calcular_saldo_caja_ruta,
+    obtener_o_crear_tipo_cambio,
+    formatear_cambio_cantidad,
+)
 
 @vendedor_bp.route('/vendedor/movimientos/entrada-bodega', methods=['GET', 'POST'])
 @vendedor_required
@@ -965,6 +973,235 @@ def vendedor_movimiento_merma():
         return redirect(url_for('vendedor.vendedor_inventario'))
 
 
+@vendedor_bp.route('/vendedor/movimientos/cambio', methods=['GET', 'POST'])
+@vendedor_required
+def vendedor_movimiento_cambio():
+    """
+    Registra una salida por cambio de producto dañado a cliente (por cajillas y/o unidades).
+    Usa el tipo de movimiento 'Cambio' en catalogo_movimientos.
+    """
+    id_empresa = session.get('id_empresa', 1)
+
+    if request.method == 'POST':
+        try:
+            productos = request.form.getlist('producto_id[]')
+            cajillas_list = request.form.getlist('cajillas[]')
+            unidades_list = request.form.getlist('unidades[]')
+            documento = (request.form.get('documento_numero') or '').strip()
+            observacion = (request.form.get('observacion') or '').strip()
+            id_cliente_raw = (request.form.get('id_cliente') or '').strip()
+            id_cliente = int(id_cliente_raw) if id_cliente_raw else None
+
+            if not documento and observacion:
+                documento = observacion[:50]
+
+            with get_db_cursor(True) as cursor:
+                # 1. Verificar asignación activa
+                cursor.execute("""
+                    SELECT av.ID_Asignacion, av.ID_Ruta, r.Nombre_Ruta
+                    FROM asignacion_vendedores av
+                    LEFT JOIN rutas r ON av.ID_Ruta = r.ID_Ruta
+                    WHERE av.ID_Usuario = %s
+                    AND av.Estado = 'Activa'
+                    ORDER BY av.Fecha_Asignacion DESC
+                    LIMIT 1
+                """, (current_user.id,))
+                asignacion = cursor.fetchone()
+
+                if not asignacion:
+                    flash('No tienes una asignación activa para hoy', 'error')
+                    return redirect(url_for('vendedor.vendedor_inventario'))
+
+                id_asignacion = asignacion['ID_Asignacion']
+
+                # 2. Resolver o crear ID_TipoMovimiento para Cambio
+                id_tipo_cambio = obtener_o_crear_tipo_cambio(cursor)
+
+                # 3. Validar stock y calcular cantidades (cajillas + unidades)
+                productos_procesar = []
+                total_productos = 0
+                total_items = 0
+                total_subtotal = 0.0
+
+                for i in range(len(productos)):
+                    if not productos[i]:
+                        continue
+                    id_producto = int(productos[i])
+                    cajillas = float(cajillas_list[i] or 0) if i < len(cajillas_list) and cajillas_list[i] else 0.0
+                    unidades = float(unidades_list[i] or 0) if i < len(unidades_list) and unidades_list[i] else 0.0
+
+                    if cajillas <= 0 and unidades <= 0:
+                        continue
+
+                    cursor.execute("""
+                        SELECT
+                            COALESCE(p.Precio_Ruta, 0) as Precio_Ruta,
+                            p.Descripcion as Nombre_Producto,
+                            COALESCE(um.Abreviatura, um.Descripcion, 'UND') as Unidad
+                        FROM productos p
+                        LEFT JOIN unidades_medida um ON p.Unidad_Medida = um.ID_Unidad
+                        WHERE p.ID_Producto = %s
+                    """, (id_producto,))
+                    producto_info = cursor.fetchone()
+                    if not producto_info:
+                        continue
+
+                    unidad_upper = str(producto_info['Unidad'] or '').upper()
+                    es_caja = 'CAJA' in unidad_upper or 'CJA' in unidad_upper
+
+                    if es_caja:
+                        cantidad = round(cajillas + (unidades / 30.0), 4)
+                    else:
+                        cantidad = round(unidades + (cajillas * 30.0), 4) if cajillas > 0 else round(unidades, 4)
+
+                    if cantidad <= 0:
+                        continue
+
+                    # Verificar stock actual en ruta
+                    cursor.execute("""
+                        SELECT COALESCE(Cantidad, 0) as Cantidad
+                        FROM inventario_ruta
+                        WHERE ID_Asignacion = %s AND ID_Producto = %s
+                    """, (id_asignacion, id_producto))
+                    stock = cursor.fetchone()
+                    stock_actual = float(stock['Cantidad'] or 0) if stock else 0.0
+
+                    if not stock or (stock_actual + 1e-4) < cantidad:
+                        flash(
+                            f"Stock insuficiente para {producto_info['Nombre_Producto']}. "
+                            f"Stock actual: {stock_actual:.2f}",
+                            'error'
+                        )
+                        return redirect(url_for('vendedor.vendedor_movimiento_cambio'))
+
+                    cantidad_descontar = min(cantidad, stock_actual) if cantidad > stock_actual else cantidad
+
+                    productos_procesar.append({
+                        'id_producto': id_producto,
+                        'cantidad': cantidad_descontar,
+                        'precio': 0.0,
+                        'subtotal': 0.0
+                    })
+
+                    total_productos += 1
+                    total_items += int(round(cajillas + unidades)) if es_caja else int(round(cantidad_descontar))
+
+                if not productos_procesar:
+                    flash('Debe agregar al menos un producto con cajillas o unidades mayores a 0', 'error')
+                    return redirect(url_for('vendedor.vendedor_movimiento_cambio'))
+
+                # 4. Crear movimiento cabecera
+                cursor.execute("""
+                    INSERT INTO movimientos_ruta_cabecera
+                    (ID_Asignacion, ID_TipoMovimiento, ID_Usuario_Registra,
+                     Documento_Numero, ID_Cliente, Total_Productos, Total_Items, Total_Subtotal,
+                     ID_Empresa, Estado, Fecha_Movimiento)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'ACTIVO', %s)
+                """, (
+                    id_asignacion,
+                    id_tipo_cambio,
+                    current_user.id,
+                    documento,
+                    id_cliente,
+                    total_productos,
+                    total_items,
+                    total_subtotal,
+                    id_empresa,
+                    datetime.now()
+                ))
+                id_movimiento = cursor.lastrowid
+
+                # 5. Crear detalles y descontar inventario
+                for prod in productos_procesar:
+                    cursor.execute("""
+                        INSERT INTO movimientos_ruta_detalle
+                        (ID_Movimiento, ID_Producto, Cantidad, Precio_Unitario, Subtotal)
+                        VALUES (%s, %s, %s, %s, %s)
+                    """, (
+                        id_movimiento,
+                        prod['id_producto'],
+                        prod['cantidad'],
+                        prod['precio'],
+                        prod['subtotal']
+                    ))
+
+                    cursor.execute("""
+                        UPDATE inventario_ruta
+                        SET Cantidad = GREATEST(0, Cantidad - %s)
+                        WHERE ID_Asignacion = %s AND ID_Producto = %s
+                    """, (prod['cantidad'], id_asignacion, prod['id_producto']))
+
+                flash('Cambio registrado exitosamente', 'success')
+                return redirect(url_for('vendedor.vendedor_movimiento_detalle', id_movimiento=id_movimiento))
+
+        except Exception as e:
+            print(f"Error en cambio: {str(e)}")
+            traceback.print_exc()
+            flash(f'Error al registrar cambio: {str(e)}', 'error')
+            return redirect(url_for('vendedor.vendedor_inventario'))
+
+    # MÉTODO GET - MOSTRAR FORMULARIO
+    try:
+        with get_db_cursor(True) as cursor:
+            cursor.execute("""
+                SELECT av.ID_Asignacion, av.ID_Ruta,
+                       COALESCE(av.ID_Empresa, r.ID_Empresa, %s) as ID_Empresa,
+                       r.Nombre_Ruta
+                FROM asignacion_vendedores av
+                LEFT JOIN rutas r ON av.ID_Ruta = r.ID_Ruta
+                WHERE av.ID_Usuario = %s
+                AND av.Estado = 'Activa'
+                ORDER BY av.Fecha_Asignacion DESC
+                LIMIT 1
+            """, (id_empresa, current_user.id))
+            asignacion = cursor.fetchone()
+
+            if not asignacion:
+                flash('No tienes una asignación activa para hoy', 'warning')
+                return redirect(url_for('vendedor.vendedor_inventario'))
+
+            cursor.execute("""
+                SELECT
+                    ir.ID_Producto,
+                    COALESCE(ir.Cantidad, 0) as Stock_Actual,
+                    p.COD_Producto,
+                    p.Descripcion as Nombre_Producto,
+                    COALESCE(p.Precio_Ruta, 0) as Precio_Ruta,
+                    COALESCE(um.Abreviatura, um.Descripcion, 'UND') as Unidad,
+                    c.Descripcion as Categoria
+                FROM inventario_ruta ir
+                INNER JOIN productos p ON ir.ID_Producto = p.ID_Producto
+                LEFT JOIN unidades_medida um ON p.Unidad_Medida = um.ID_Unidad
+                LEFT JOIN categorias_producto c ON p.ID_Categoria = c.ID_Categoria
+                WHERE ir.ID_Asignacion = %s
+                AND ir.Cantidad > 0
+                ORDER BY c.Descripcion, p.Descripcion
+            """, (asignacion['ID_Asignacion'],))
+            inventario = cursor.fetchall()
+
+            cursor.execute("""
+                SELECT ID_Cliente, Nombre
+                FROM clientes
+                WHERE UPPER(COALESCE(Estado, 'ACTIVO')) = 'ACTIVO'
+                  AND ID_Ruta = %s
+                  AND ID_Empresa = %s
+                ORDER BY Nombre ASC
+            """, (asignacion['ID_Ruta'], asignacion['ID_Empresa']))
+            clientes = cursor.fetchall()
+
+            return render_template('vendedor/inventario/movimiento_cambio.html',
+                                   asignacion=asignacion,
+                                   inventario=inventario,
+                                   clientes=clientes,
+                                   now=datetime.now())
+
+    except Exception as e:
+        print(f"Error en GET cambio: {str(e)}")
+        traceback.print_exc()
+        flash(f'Error al cargar formulario de cambio: {str(e)}', 'error')
+        return redirect(url_for('vendedor.vendedor_inventario'))
+
+
 @vendedor_bp.route('/vendedor/movimientos/historial')
 @vendedor_required
 def vendedor_movimientos_historial():
@@ -1005,6 +1242,7 @@ def vendedor_movimientos_historial():
             # ============================================
             # 2. OBTENER MOVIMIENTOS (INCLUYENDO TRASLADOS)
             # ============================================
+            id_tipo_cambio = obtener_o_crear_tipo_cambio(cursor)
             cursor.execute("""
                 SELECT 
                     mrc.ID_Movimiento,
@@ -1031,6 +1269,7 @@ def vendedor_movimientos_historial():
                         WHEN mrc.ID_TipoMovimiento = 5 THEN 'Ajuste Salida'
                         WHEN mrc.ID_TipoMovimiento = 8 THEN 'Ajuste Entrada'
                         WHEN mrc.ID_TipoMovimiento = 14 THEN 'Salida por Entrega'
+                        WHEN mrc.ID_TipoMovimiento = %s THEN 'Cambio'
                         ELSE cm.Descripcion
                     END as Descripcion_Detallada
                 FROM movimientos_ruta_cabecera mrc
@@ -1039,10 +1278,10 @@ def vendedor_movimientos_historial():
                 INNER JOIN usuarios u 
                     ON mrc.ID_Usuario_Registra = u.ID_Usuario
                 WHERE mrc.ID_Asignacion = %s
-                    AND mrc.ID_TipoMovimiento IN (1, 2, 3, 4, 5, 6, 7, 8, 11, 12, 13, 14, 15)
+                    AND mrc.ID_TipoMovimiento IN (1, 2, 3, 4, 5, 6, 7, 8, 11, 12, 13, 14, 15, %s)
                     AND mrc.Estado = 'ACTIVO'
                 ORDER BY mrc.Fecha_Movimiento DESC
-            """, (asignacion['ID_Asignacion'],))
+            """, (id_tipo_cambio, asignacion['ID_Asignacion'], id_tipo_cambio))
             
             movimientos = cursor.fetchall()
             
@@ -1081,6 +1320,7 @@ def vendedor_movimientos_historial():
                         WHEN mrc.ID_TipoMovimiento = 5 THEN 'Ajuste Salida'
                         WHEN mrc.ID_TipoMovimiento = 8 THEN 'Ajuste Entrada'
                         WHEN mrc.ID_TipoMovimiento = 14 THEN 'Salida por Entrega'
+                        WHEN mrc.ID_TipoMovimiento = %s THEN 'Cambio'
                         ELSE cm.Descripcion
                     END as Tipo_Movimiento,
                     COUNT(*) as Cantidad_Movimientos,
@@ -1088,11 +1328,11 @@ def vendedor_movimientos_historial():
                 FROM movimientos_ruta_cabecera mrc
                 INNER JOIN catalogo_movimientos cm ON mrc.ID_TipoMovimiento = cm.ID_TipoMovimiento
                 WHERE mrc.ID_Asignacion = %s
-                AND mrc.ID_TipoMovimiento IN (1, 2, 3, 4, 5, 6, 7, 8, 11, 12, 13, 14, 15)
+                AND mrc.ID_TipoMovimiento IN (1, 2, 3, 4, 5, 6, 7, 8, 11, 12, 13, 14, 15, %s)
                 AND mrc.Estado = 'ACTIVO'
                 GROUP BY Tipo_Movimiento
                 ORDER BY Cantidad_Movimientos DESC
-            """, (asignacion['ID_Asignacion'],))
+            """, (id_tipo_cambio, asignacion['ID_Asignacion'], id_tipo_cambio))
             
             resumen_movimientos = cursor.fetchall()
             
@@ -1192,6 +1432,7 @@ def vendedor_movimiento_detalle(id_movimiento):
                 return redirect(url_for('vendedor.vendedor_movimientos_historial'))
             
             # Ahora obtener todos los datos del movimiento con JOINs simplificados
+            id_tipo_cambio = obtener_o_crear_tipo_cambio(cursor)
             query = """
                 SELECT 
                     mrc.ID_Movimiento,
@@ -1216,6 +1457,7 @@ def vendedor_movimiento_detalle(id_movimiento):
                         WHEN mrc.ID_TipoMovimiento = 2 THEN 'Venta'
                         WHEN mrc.ID_TipoMovimiento = 7 THEN 'Merma'
                         WHEN mrc.ID_TipoMovimiento = 11 THEN 'Devolución'
+                        WHEN mrc.ID_TipoMovimiento = %s THEN 'Cambio'
                         ELSE cm.Descripcion
                     END as Descripcion_Detallada
                 FROM movimientos_ruta_cabecera mrc
@@ -1227,7 +1469,7 @@ def vendedor_movimiento_detalle(id_movimiento):
                 WHERE mrc.ID_Movimiento = %s
             """
             
-            cursor.execute(query, (id_movimiento,))
+            cursor.execute(query, (id_tipo_cambio, id_movimiento))
             movimiento = cursor.fetchone()
             
             if not movimiento:
@@ -1865,6 +2107,27 @@ def vendedor_pdf_cierre(id_asignacion):
             """, (id_asignacion,))
             devoluciones_mermas = cursor.fetchall()
 
+            # 5b. Obtener cambios registrados en la asignación
+            id_tipo_cambio = obtener_o_crear_tipo_cambio(cursor)
+            cursor.execute("""
+                SELECT mrc.Documento_Numero, mrc.Fecha_Movimiento,
+                       COALESCE(c.Nombre, 'Cliente General') as Cliente,
+                       p.Descripcion as Producto, mrd.Cantidad,
+                       COALESCE(um.Abreviatura, um.Descripcion, 'UND') as Unidad
+                FROM movimientos_ruta_cabecera mrc
+                INNER JOIN movimientos_ruta_detalle mrd ON mrc.ID_Movimiento = mrd.ID_Movimiento
+                INNER JOIN productos p ON mrd.ID_Producto = p.ID_Producto
+                LEFT JOIN unidades_medida um ON p.Unidad_Medida = um.ID_Unidad
+                LEFT JOIN clientes c ON mrc.ID_Cliente = c.ID_Cliente
+                WHERE mrc.ID_Asignacion = %s
+                  AND mrc.ID_TipoMovimiento = %s
+                  AND mrc.Estado = 'ACTIVO'
+                ORDER BY mrc.Fecha_Movimiento ASC
+            """, (id_asignacion, id_tipo_cambio))
+            cambios = cursor.fetchall()
+            for ch in cambios:
+                ch['Cantidad_Texto'] = formatear_cambio_cantidad(ch['Cantidad'], ch['Unidad'])
+
             # 6. Verificar si ya se registró traslado/consolidado a caja central
             cursor.execute("""
                 SELECT Monto, Descripcion 
@@ -2195,6 +2458,36 @@ def vendedor_pdf_cierre(id_asignacion):
         t_devs.setStyle(TableStyle(t_devs_style))
         story.append(t_devs)
         story.append(Spacer(1, 20))
+
+        # Cambios (solo se muestra si hay cambios registrados)
+        if cambios:
+            story.append(Paragraph("CAMBIOS REGISTRADOS", section_style))
+            cambios_headers = ["Documento", "Fecha", "Cliente", "Producto", "Cantidad (Cajillas / Unidades)"]
+            t_cambios_data = [[Paragraph(h, cell_bold_style) for h in cambios_headers]]
+
+            for ch in cambios:
+                t_cambios_data.append([
+                    Paragraph(ch['Documento_Numero'] or '-', cell_style),
+                    Paragraph(ch['Fecha_Movimiento'].strftime('%d/%m/%Y'), cell_style),
+                    Paragraph(ch['Cliente'] or 'Cliente General', cell_style),
+                    Paragraph(ch['Producto'], cell_style),
+                    Paragraph(ch['Cantidad_Texto'], cell_center_style),
+                ])
+
+            t_cambios = Table(t_cambios_data, colWidths=[75, 65, 120, 150, 130])
+            t_cambios_style = [
+                ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#0d6efd')),
+                ('GRID', (0, 0), (-1, -1), 0.5, colors.HexColor('#cbd5e1')),
+                ('PADDING', (0, 0), (-1, -1), 4),
+            ]
+            for col_idx in range(len(cambios_headers)):
+                t_cambios_data[0][col_idx].style.textColor = colors.white
+            for i in range(1, len(t_cambios_data)):
+                if i % 2 == 0:
+                    t_cambios_style.append(('BACKGROUND', (0, i), (-1, i), colors.HexColor('#f8fafc')))
+            t_cambios.setStyle(TableStyle(t_cambios_style))
+            story.append(t_cambios)
+            story.append(Spacer(1, 20))
         
         # Firmas
         story.append(Spacer(1, 15))
@@ -2314,6 +2607,27 @@ def vendedor_ticket_cierre(id_asignacion):
                 ORDER BY mrc.Fecha_Movimiento ASC
             """, (id_asignacion,))
             devoluciones_mermas = cursor.fetchall()
+
+            # 5a. Obtener cambios registrados en la asignación
+            id_tipo_cambio = obtener_o_crear_tipo_cambio(cursor)
+            cursor.execute("""
+                SELECT mrc.Documento_Numero, mrc.Fecha_Movimiento,
+                       COALESCE(c.Nombre, 'Cliente General') as Cliente,
+                       p.Descripcion as Producto, mrd.Cantidad,
+                       COALESCE(um.Abreviatura, um.Descripcion, 'UND') as Unidad
+                FROM movimientos_ruta_cabecera mrc
+                INNER JOIN movimientos_ruta_detalle mrd ON mrc.ID_Movimiento = mrd.ID_Movimiento
+                INNER JOIN productos p ON mrd.ID_Producto = p.ID_Producto
+                LEFT JOIN unidades_medida um ON p.Unidad_Medida = um.ID_Unidad
+                LEFT JOIN clientes c ON mrc.ID_Cliente = c.ID_Cliente
+                WHERE mrc.ID_Asignacion = %s
+                  AND mrc.ID_TipoMovimiento = %s
+                  AND mrc.Estado = 'ACTIVO'
+                ORDER BY mrc.Fecha_Movimiento ASC
+            """, (id_asignacion, id_tipo_cambio))
+            cambios = cursor.fetchall()
+            for ch in cambios:
+                ch['Cantidad_Texto'] = formatear_cambio_cantidad(ch['Cantidad'], ch['Unidad'])
             
             # 5b. Obtener sumatoria consolidada de productos vendidos en la ruta
             cursor.execute("""
@@ -2431,6 +2745,7 @@ def vendedor_ticket_cierre(id_asignacion):
             'ventas': ventas,
             'abonos': abonos,
             'devoluciones_mermas': devoluciones_mermas,
+            'cambios': cambios,
             'productos_vendidos': productos_vendidos,
             'total_ventas_monto': total_ventas_monto,
             'total_abonos_monto': total_abonos_monto,

@@ -43,6 +43,9 @@
                     {% elif 'merma' in tipo_normalizado %}
                     <i class="fas fa-trash text-danger fa-2x mb-2"></i>
                     <h6 class="mb-0 text-danger">Mermas</h6>
+                    {% elif 'cambio' in tipo_normalizado %}
+                    <i class="fas fa-sync-alt text-info fa-2x mb-2"></i>
+                    <h6 class="mb-0 text-info">Cambios</h6>
                     {% elif 'compra' in tipo_normalizado %}
                     <i class="fas fa-shopping-cart text-primary fa-2x mb-2"></i>
                     <h6 class="mb-0 text-primary">Compras</h6>
@@ -89,6 +92,7 @@
                         <option value="VENTA">Ventas</option>
                         <option value="DEVOLUCION">Devoluciones</option>
                         <option value="MERMA">Mermas</option>
+                        <option value="CAMBIO">Cambios</option>
                     </select>
                 </div>
                 <div class="col-6 col-sm-3 col-md-2">
@@ -140,6 +144,7 @@
                                 {% elif mov.Descripcion_Detallada == 'Venta' %}bg-success
                                 {% elif mov.Descripcion_Detallada == 'Devolución' %}bg-warning text-dark
                                 {% elif mov.Descripcion_Detallada == 'Merma' %}bg-danger
+                                {% elif mov.Descripcion_Detallada == 'Cambio' %}bg-info text-dark
                                 {% else %}bg-secondary{% endif %}">
                                 {% if mov.Descripcion_Detallada == 'Carga de Productos' %}
                                     <i class="fas fa-arrow-down me-1"></i> Entrada
@@ -151,6 +156,8 @@
                                     <i class="fas fa-arrow-up me-1"></i> Devolución
                                 {% elif mov.Descripcion_Detallada == 'Merma' %}
                                     <i class="fas fa-trash me-1"></i> Merma
+                                {% elif mov.Descripcion_Detallada == 'Cambio' %}
+                                    <i class="fas fa-sync-alt me-1"></i> Cambio
                                 {% endif %}
                             </span>
                         </div>
@@ -362,6 +369,7 @@ function aplicarFiltros() {
             else if (tipoFiltro === 'VENTA') cumpleTipo = mov.Descripcion_Detallada === 'Venta';
             else if (tipoFiltro === 'DEVOLUCION') cumpleTipo = mov.Descripcion_Detallada === 'Devolución';
             else if (tipoFiltro === 'MERMA') cumpleTipo = mov.Descripcion_Detallada === 'Merma';
+            else if (tipoFiltro === 'CAMBIO') cumpleTipo = mov.Descripcion_Detallada === 'Cambio';
         }
         
         let cumpleFecha = true;
@@ -446,6 +454,10 @@ function actualizarVistaMovil(movimientos) {
             tipoClass = 'bg-danger'; 
             tipoIcon = 'fa-trash'; 
             tipoTexto = 'Merma'; 
+        } else if (mov.Descripcion_Detallada === 'Cambio') { 
+            tipoClass = 'bg-info text-dark'; 
+            tipoIcon = 'fa-sync-alt'; 
+            tipoTexto = 'Cambio'; 
         }
         
         const totalProductos = toNumber(mov.Total_Productos);
@@ -543,6 +555,10 @@ function actualizarVistaDesktop(movimientos) {
             tipoClass = 'bg-danger'; 
             tipoIcon = 'fa-trash'; 
             tipoTexto = 'Merma'; 
+        } else if (mov.Descripcion_Detallada === 'Cambio') { 
+            tipoClass = 'bg-info text-dark'; 
+            tipoIcon = 'fa-sync-alt'; 
+            tipoTexto = 'Cambio'; 
         }
         
         const totalProductos = toNumber(mov.Total_Productos);

@@ -89,6 +89,7 @@ class TipoMovimientoRuta:
     TRASLADO_ENTRADA = 13
     SALIDA_ENTREGA = 14
     ENTRADA_CARGA = 15
+    CAMBIO = 16
 
 
 _cache_tipos_movimiento = {}
@@ -115,6 +116,83 @@ def obtener_id_tipo_movimiento(cursor, clave_busqueda, default_id):
         pass
 
     return default_id
+
+
+def obtener_o_crear_tipo_cambio(cursor):
+    """
+    Obtiene el ID_TipoMovimiento para 'Cambio' desde catalogo_movimientos.
+    Si no existe, lo inserta automáticamente y lo cachea.
+    """
+    clave_upper = 'CAMBIO'
+    if clave_upper in _cache_tipos_movimiento:
+        return _cache_tipos_movimiento[clave_upper]
+
+    try:
+        cursor.execute(
+            "SELECT ID_TipoMovimiento FROM catalogo_movimientos WHERE UPPER(Descripcion) LIKE '%CAMBIO%' LIMIT 1"
+        )
+        fila = cursor.fetchone()
+        if fila:
+            _cache_tipos_movimiento[clave_upper] = int(fila['ID_TipoMovimiento'])
+            return _cache_tipos_movimiento[clave_upper]
+
+        # Insertar usando TipoMovimientoRuta.CAMBIO (16) si está libre, o siguiente ID
+        cursor.execute(
+            "SELECT ID_TipoMovimiento FROM catalogo_movimientos WHERE ID_TipoMovimiento = %s",
+            (TipoMovimientoRuta.CAMBIO,)
+        )
+        ocupado = cursor.fetchone()
+        if not ocupado:
+            nuevo_id = TipoMovimientoRuta.CAMBIO
+            cursor.execute(
+                "INSERT INTO catalogo_movimientos (ID_TipoMovimiento, Descripcion, Adicion, Letra) VALUES (%s, %s, %s, %s)",
+                (nuevo_id, 'Cambio', 'RESTA', 'S')
+            )
+        else:
+            cursor.execute("SELECT COALESCE(MAX(ID_TipoMovimiento), 15) + 1 AS next_id FROM catalogo_movimientos")
+            nuevo_id = int(cursor.fetchone()['next_id'])
+            cursor.execute(
+                "INSERT INTO catalogo_movimientos (ID_TipoMovimiento, Descripcion, Adicion, Letra) VALUES (%s, %s, %s, %s)",
+                (nuevo_id, 'Cambio', 'RESTA', 'S')
+            )
+
+        _cache_tipos_movimiento[clave_upper] = nuevo_id
+        return nuevo_id
+    except Exception:
+        return TipoMovimientoRuta.CAMBIO
+
+
+def formatear_cambio_cantidad(cantidad, unidad='UND'):
+    """
+    Formatea una cantidad de cambio mostrando si es por cajillas, unidades o ambas.
+    Ej: '2 cajillas', '5 unidades', '1 cajilla y 5 unidades'.
+    """
+    try:
+        cant = float(cantidad or 0)
+    except (TypeError, ValueError):
+        return "0 unidades"
+
+    unidad_upper = str(unidad or '').upper()
+    es_caja = 'CAJA' in unidad_upper or 'CJA' in unidad_upper
+
+    if not es_caja:
+        und_int = int(round(cant))
+        if abs(cant - und_int) < 1e-4:
+            return f"{und_int} {'unidad' if und_int == 1 else 'unidades'}"
+        return f"{cant:.2f} unidades"
+
+    cajillas = int(cant)
+    unidades = int(round((cant - cajillas) * 30))
+    if unidades == 30:
+        cajillas += 1
+        unidades = 0
+
+    partes = []
+    if cajillas > 0:
+        partes.append(f"{cajillas} {'cajilla' if cajillas == 1 else 'cajillas'}")
+    if unidades > 0:
+        partes.append(f"{unidades} {'unidad' if unidades == 1 else 'unidades'}")
+    return " y ".join(partes) if partes else "0 unidades"
 
 
 def obtener_asignacion_activa(cursor, id_usuario):
