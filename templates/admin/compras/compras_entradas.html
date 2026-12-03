@@ -585,36 +585,51 @@
             </div>
 
             <!-- Filtros rápidos -->
-            <div class="row g-2 mt-3 pt-3 border-top border-slate-200">
-                <div class="col-12 col-sm-6 col-md-3">
-                    <label class="filter-label-text"><i class="fas fa-toggle-on me-1"></i> Estado</label>
+            <div class="row g-2 mt-3 pt-3 border-top border-slate-200 align-items-end">
+                <div class="col-12 col-sm-6 col-lg-2">
+                    <label class="filter-label-text" for="estadoFilter"><i class="fas fa-toggle-on me-1"></i> Estado</label>
                     <select class="form-select form-select-premium" id="estadoFilter">
-                        <option value="">Todos los estados</option>
-                        <option value="ACTIVA">Activas</option>
-                        <option value="ANULADA">Anuladas</option>
+                        <option value="" {% if not estado_filtro or estado_filtro == 'TODAS' %}selected{% endif %}>Todos los estados</option>
+                        <option value="ACTIVA" {% if estado_filtro == 'ACTIVA' %}selected{% endif %}>Activas</option>
+                        <option value="ANULADA" {% if estado_filtro == 'ANULADA' %}selected{% endif %}>Anuladas</option>
                     </select>
                 </div>
-                <div class="col-12 col-sm-6 col-md-3">
-                    <label class="filter-label-text"><i class="fas fa-money-check-alt me-1"></i> Tipo de Compra</label>
+                <div class="col-12 col-sm-6 col-lg-2">
+                    <label class="filter-label-text" for="tipoCompraFilter"><i class="fas fa-money-check-alt me-1"></i> Tipo de Compra</label>
                     <select class="form-select form-select-premium" id="tipoCompraFilter">
-                        <option value="">Todos los tipos</option>
-                        <option value="CONTADO">Contado</option>
-                        <option value="CREDITO">Crédito</option>
+                        <option value="" {% if not tipo_filtro %}selected{% endif %}>Todos los tipos</option>
+                        <option value="CONTADO" {% if tipo_filtro == 'CONTADO' %}selected{% endif %}>Contado</option>
+                        <option value="CREDITO" {% if tipo_filtro == 'CREDITO' %}selected{% endif %}>Crédito</option>
                     </select>
                 </div>
-                <div class="col-12 col-sm-6 col-md-3">
-                    <label class="filter-label-text"><i class="fas fa-calendar-alt me-1"></i> Periodo</label>
+                <div class="col-12 col-sm-6 col-lg-2">
+                    <label class="filter-label-text" for="fechaFilter"><i class="fas fa-calendar-alt me-1"></i> Periodo</label>
                     <select class="form-select form-select-premium" id="fechaFilter">
-                        <option value="">Todas las fechas</option>
-                        <option value="today">Hoy</option>
-                        <option value="yesterday">Ayer</option>
-                        <option value="week">Esta semana</option>
-                        <option value="month">Este mes</option>
+                        <option value="" {% if not periodo_filtro %}selected{% endif %}>Todas las fechas</option>
+                        <option value="today" {% if periodo_filtro == 'today' %}selected{% endif %}>Hoy</option>
+                        <option value="yesterday" {% if periodo_filtro == 'yesterday' %}selected{% endif %}>Ayer</option>
+                        <option value="week" {% if periodo_filtro == 'week' %}selected{% endif %}>Esta semana</option>
+                        <option value="month" {% if periodo_filtro == 'month' %}selected{% endif %}>Este mes</option>
+                        <option value="custom" {% if periodo_filtro == 'custom' %}selected{% endif %}>Rango personalizado</option>
                     </select>
                 </div>
-                <div class="col-12 col-sm-6 col-md-3 d-flex align-items-end">
-                    <button class="btn btn-outline-secondary w-100 rounded-3 py-2 fw-semibold" id="clearFiltersBtn">
-                        <i class="fas fa-eraser me-1"></i> Limpiar Filtros
+                <div class="col-6 col-lg-2">
+                    <label class="filter-label-text" for="fechaInicioFilter"><i class="far fa-calendar me-1"></i> Desde</label>
+                    <input type="date" class="form-control form-control-premium" id="fechaInicioFilter"
+                        value="{{ fecha_inicio_filtro or '' }}">
+                </div>
+                <div class="col-6 col-lg-2">
+                    <label class="filter-label-text" for="fechaFinFilter"><i class="far fa-calendar-check me-1"></i> Hasta</label>
+                    <input type="date" class="form-control form-control-premium" id="fechaFinFilter"
+                        value="{{ fecha_fin_filtro or '' }}">
+                </div>
+                <div class="col-12 col-lg-2 d-flex gap-2">
+                    <button type="button" class="btn btn-primary flex-grow-1 rounded-3 py-2 fw-semibold" id="applyDateFilterBtn"
+                        style="background-color: var(--primary-brand); border-color: var(--primary-brand);" title="Aplicar filtro de fechas">
+                        <i class="fas fa-filter me-1"></i> Filtrar
+                    </button>
+                    <button type="button" class="btn btn-outline-secondary rounded-3 py-2 px-3 fw-semibold" id="clearFiltersBtn" title="Limpiar todos los filtros">
+                        <i class="fas fa-eraser"></i>
                         <span id="activeFiltersCount" class="badge bg-primary ms-1" style="display: none;">0</span>
                     </button>
                 </div>
@@ -649,7 +664,9 @@
                             data-id="{{ compra.ID_Movimiento }}"
                             data-fecha="{{ compra.Fecha.strftime('%Y-%m-%d') if compra.Fecha else '' }}"
                             data-estado="{{ compra.Estado_Formateado }}"
-                            data-tipo="{{ compra.Tipo_Compra_Formateado }}">
+                            data-tipo="{{ compra.Tipo_Compra or 'CONTADO' }}"
+                            data-productos="{{ compra.Total_Productos or 0 }}"
+                            data-total="{{ compra.Total_Compra or 0 }}">
                             <td>
                                 <div class="fw-semibold text-slate-800">
                                     <i class="far fa-calendar-alt text-slate-400 me-1"></i>{{
@@ -743,12 +760,23 @@
                         </tr>
                         {% else %}
                         <tr>
-                            <td colspan="11" class="text-center py-5">
+                            <td colspan="9" class="text-center py-5">
                                 <div class="py-4">
                                     <i class="fas fa-inbox fa-4x text-slate-300 mb-3"></i>
                                     <h5 class="text-slate-700 fw-bold mb-2">No hay compras registradas</h5>
-                                    <p class="text-slate-500 small mb-4">Comience registrando su primera compra en el
-                                        sistema</p>
+                                    <p class="text-slate-500 small mb-4">
+                                        {% if periodo_filtro or fecha_inicio_filtro or fecha_fin_filtro %}
+                                        No se encontraron compras para el periodo de fechas seleccionado
+                                        {% else %}
+                                        Comience registrando su primera compra en el sistema
+                                        {% endif %}
+                                    </p>
+                                    {% if periodo_filtro or fecha_inicio_filtro or fecha_fin_filtro %}
+                                    <a href="{{ url_for('admin.admin_compras_entradas') }}"
+                                        class="btn btn-outline-secondary px-4 py-2 rounded-3 fw-bold me-2">
+                                        <i class="fas fa-eraser me-2"></i> Ver Todas las Compras
+                                    </a>
+                                    {% endif %}
                                     <a href="{{ url_for('admin.admin_crear_compra') }}"
                                         class="btn btn-primary px-4 py-2 rounded-3 fw-bold"
                                         style="background-color: var(--primary-brand); border-color: var(--primary-brand);">
@@ -761,7 +789,7 @@
                     </tbody>
                     <tfoot class="table-light">
                         <tr>
-                            <td colspan="6" class="text-end fw-bold text-slate-700">
+                            <td colspan="4" class="text-end fw-bold text-slate-700">
                                 <small>Resumen de las <span id="visibleCount">0</span> compras visibles:</small>
                             </td>
                             <td class="text-center fw-bold text-primary">
@@ -1048,22 +1076,56 @@
     // SISTEMA DE FILTRADO
     // ============================================
 
+    const COMPRAS_BASE_URL = "{{ url_for('admin.admin_compras_entradas') }}";
+    const SERVIDOR_PERIODO = "{{ periodo_filtro or '' }}";
+    const SERVIDOR_FECHA_INICIO = "{{ fecha_inicio_filtro or '' }}";
+    const SERVIDOR_FECHA_FIN = "{{ fecha_fin_filtro or '' }}";
+
     let activeFilters = {
-        estado: '',
-        tipo: '',
-        fecha: '',
+        estado: document.getElementById('estadoFilter')?.value || '',
+        tipo: document.getElementById('tipoCompraFilter')?.value || '',
+        fecha: SERVIDOR_PERIODO,
+        fechaInicio: SERVIDOR_FECHA_INICIO,
+        fechaFin: SERVIDOR_FECHA_FIN,
         search: ''
     };
 
+    function navegarConFiltrosServidor(opciones = {}) {
+        const params = new URLSearchParams();
+        const estadoVal = opciones.estado !== undefined ? opciones.estado : (document.getElementById('estadoFilter')?.value || '');
+        const tipoVal = opciones.tipo !== undefined ? opciones.tipo : (document.getElementById('tipoCompraFilter')?.value || '');
+        const periodoVal = opciones.periodo !== undefined ? opciones.periodo : (document.getElementById('fechaFilter')?.value || '');
+        const inicioVal = opciones.fechaInicio !== undefined ? opciones.fechaInicio : (document.getElementById('fechaInicioFilter')?.value || '');
+        const finVal = opciones.fechaFin !== undefined ? opciones.fechaFin : (document.getElementById('fechaFinFilter')?.value || '');
+
+        if (estadoVal) params.set('estado', estadoVal);
+        if (tipoVal) params.set('tipo', tipoVal);
+
+        if (periodoVal && periodoVal !== 'custom') {
+            params.set('periodo', periodoVal);
+        } else if (inicioVal || finVal) {
+            params.set('periodo', 'custom');
+            if (inicioVal) params.set('fecha_inicio', inicioVal);
+            if (finVal) params.set('fecha_fin', finVal);
+        }
+
+        const qs = params.toString();
+        window.location.href = qs ? `${COMPRAS_BASE_URL}?${qs}` : COMPRAS_BASE_URL;
+    }
+
     function actualizarFiltros() {
-        const estadoValue = document.getElementById('estadoFilter').value;
-        const tipoValue = document.getElementById('tipoCompraFilter').value;
-        const fechaValue = document.getElementById('fechaFilter').value;
-        const searchValue = document.getElementById('searchInput').value.toLowerCase().trim();
+        const estadoValue = document.getElementById('estadoFilter')?.value || '';
+        const tipoValue = document.getElementById('tipoCompraFilter')?.value || '';
+        const fechaValue = document.getElementById('fechaFilter')?.value || '';
+        const fechaInicioValue = document.getElementById('fechaInicioFilter')?.value || '';
+        const fechaFinValue = document.getElementById('fechaFinFilter')?.value || '';
+        const searchValue = (document.getElementById('searchInput')?.value || '').toLowerCase().trim();
 
         activeFilters.estado = estadoValue;
         activeFilters.tipo = tipoValue;
         activeFilters.fecha = fechaValue;
+        activeFilters.fechaInicio = fechaInicioValue;
+        activeFilters.fechaFin = fechaFinValue;
         activeFilters.search = searchValue;
 
         aplicarFiltros();
@@ -1078,6 +1140,13 @@
         let contadoCount = 0;
         let creditoCount = 0;
 
+        // Si las fechas en los inputs coinciden con el filtro ya aplicado en servidor, no re-filtrar por reloj del navegador
+        const usarFiltroFechaCliente = (
+            activeFilters.fecha !== SERVIDOR_PERIODO ||
+            activeFilters.fechaInicio !== SERVIDOR_FECHA_INICIO ||
+            activeFilters.fechaFin !== SERVIDOR_FECHA_FIN
+        );
+
         rows.forEach(row => {
             let show = true;
 
@@ -1087,18 +1156,20 @@
             }
 
             if (activeFilters.estado) {
-                const estado = row.getAttribute('data-estado');
+                const estado = (row.getAttribute('data-estado') || '').toUpperCase();
                 if (estado !== activeFilters.estado) show = false;
             }
 
             if (show && activeFilters.tipo) {
-                const tipo = row.getAttribute('data-tipo');
+                const tipo = (row.getAttribute('data-tipo') || '').toUpperCase().replace('É', 'E');
                 if (tipo !== activeFilters.tipo) show = false;
             }
 
-            if (show && activeFilters.fecha) {
-                const fecha = row.getAttribute('data-fecha');
-                if (fecha && !evaluarFiltroFecha(fecha, activeFilters.fecha)) show = false;
+            if (show && usarFiltroFechaCliente && (activeFilters.fecha || activeFilters.fechaInicio || activeFilters.fechaFin)) {
+                const fecha = row.getAttribute('data-fecha') || '';
+                if (!evaluarFiltroFecha(fecha, activeFilters.fecha, activeFilters.fechaInicio, activeFilters.fechaFin)) {
+                    show = false;
+                }
             }
 
             if (show && activeFilters.search) {
@@ -1111,24 +1182,15 @@
             if (show) {
                 visibleCount++;
 
-                const productosBadge = row.querySelector('td:nth-child(7) .badge');
-                if (productosBadge) {
-                    const productos = parseInt(productosBadge.textContent) || 0;
-                    totalProductosVisible += productos;
-                }
+                const productos = parseInt(row.getAttribute('data-productos'), 10) || 0;
+                totalProductosVisible += productos;
 
-                const montoCell = row.querySelector('td:nth-child(8)');
-                if (montoCell && montoCell.getAttribute('data-value')) {
-                    const monto = parseFloat(montoCell.getAttribute('data-value')) || 0;
-                    totalMontoVisible += monto;
-                }
+                const monto = parseFloat(row.getAttribute('data-total')) || 0;
+                totalMontoVisible += monto;
 
-                const tipoBadge = row.querySelector('td:nth-child(5) .badge-modern') || row.querySelector('td:nth-child(5) .badge');
-                if (tipoBadge) {
-                    const tipoTexto = tipoBadge.textContent;
-                    if (tipoTexto.includes('CONTADO')) contadoCount++;
-                    else if (tipoTexto.includes('CRÉDITO') || tipoTexto.includes('CREDITO')) creditoCount++;
-                }
+                const tipoNorm = (row.getAttribute('data-tipo') || '').toUpperCase().replace('É', 'E');
+                if (tipoNorm === 'CONTADO') contadoCount++;
+                else if (tipoNorm === 'CREDITO') creditoCount++;
             }
         });
 
@@ -1154,20 +1216,27 @@
         if (totalComprasSpan) totalComprasSpan.textContent = visibleCount;
     }
 
-    function evaluarFiltroFecha(fechaStr, filtro) {
-        if (!fechaStr) return false;
+    function parseFechaLocalYMD(fechaStr) {
+        if (!fechaStr) return null;
+        const partes = fechaStr.split('-').map(Number);
+        if (partes.length !== 3 || partes.some(Number.isNaN)) return null;
+        return new Date(partes[0], partes[1] - 1, partes[2]);
+    }
+
+    function evaluarFiltroFecha(fechaStr, filtro, fechaInicioStr = '', fechaFinStr = '') {
+        const fecha = parseFechaLocalYMD(fechaStr);
+        if (!fecha) return false;
 
         const hoy = new Date();
         hoy.setHours(0, 0, 0, 0);
 
-        const fecha = new Date(fechaStr);
-        fecha.setHours(0, 0, 0, 0);
-
         const ayer = new Date(hoy);
         ayer.setDate(ayer.getDate() - 1);
 
+        // Inicio de semana en lunes
+        const diaSemana = (hoy.getDay() + 6) % 7;
         const inicioSemana = new Date(hoy);
-        inicioSemana.setDate(hoy.getDate() - hoy.getDay());
+        inicioSemana.setDate(hoy.getDate() - diaSemana);
 
         const inicioMes = new Date(hoy.getFullYear(), hoy.getMonth(), 1);
 
@@ -1177,17 +1246,39 @@
             case 'yesterday':
                 return fecha.getTime() === ayer.getTime();
             case 'week':
-                return fecha >= inicioSemana;
+                return fecha >= inicioSemana && fecha <= hoy;
             case 'month':
-                return fecha >= inicioMes;
+                return fecha >= inicioMes && fecha <= hoy;
+            case 'custom': {
+                let desde = parseFechaLocalYMD(fechaInicioStr);
+                let hasta = parseFechaLocalYMD(fechaFinStr);
+                if (desde && hasta && desde > hasta) {
+                    [desde, hasta] = [hasta, desde];
+                }
+                if (desde && fecha < desde) return false;
+                if (hasta && fecha > hasta) return false;
+                return true;
+            }
             default:
                 return true;
         }
     }
 
+    function formatearFechaCorta(ymd) {
+        if (!ymd) return '';
+        const partes = ymd.split('-');
+        return partes.length === 3 ? `${partes[2]}/${partes[1]}/${partes[0]}` : ymd;
+    }
+
     function actualizarBadgesFiltros() {
         const badgesContainer = document.getElementById('activeFiltersBadges');
-        const activeCount = Object.values(activeFilters).filter(v => v && v !== '').length;
+        const tieneFechaActiva = Boolean(activeFilters.fecha || activeFilters.fechaInicio || activeFilters.fechaFin);
+        const activeCount = [
+            activeFilters.estado,
+            activeFilters.tipo,
+            tieneFechaActiva ? 'fecha' : '',
+            activeFilters.search
+        ].filter(Boolean).length;
         const activeCountSpan = document.getElementById('activeFiltersCount');
 
         if (activeCount > 0) {
@@ -1207,13 +1298,25 @@
                 const badge = crearBadge('Tipo: ' + activeFilters.tipo, 'tipo');
                 badgesContainer.appendChild(badge);
             }
-            if (activeFilters.fecha) {
-                const textoFecha = {
+            if (tieneFechaActiva) {
+                let textoFecha = {
                     'today': 'Hoy',
                     'yesterday': 'Ayer',
                     'week': 'Esta semana',
                     'month': 'Este mes'
-                }[activeFilters.fecha] || activeFilters.fecha;
+                }[activeFilters.fecha];
+
+                if (!textoFecha) {
+                    if (activeFilters.fechaInicio && activeFilters.fechaFin) {
+                        textoFecha = `${formatearFechaCorta(activeFilters.fechaInicio)} al ${formatearFechaCorta(activeFilters.fechaFin)}`;
+                    } else if (activeFilters.fechaInicio) {
+                        textoFecha = `Desde ${formatearFechaCorta(activeFilters.fechaInicio)}`;
+                    } else if (activeFilters.fechaFin) {
+                        textoFecha = `Hasta ${formatearFechaCorta(activeFilters.fechaFin)}`;
+                    } else {
+                        textoFecha = 'Rango personalizado';
+                    }
+                }
                 const badge = crearBadge('Fecha: ' + textoFecha, 'fecha');
                 badgesContainer.appendChild(badge);
             }
@@ -1238,27 +1341,44 @@
         span.addEventListener('click', () => {
             if (filtroKey === 'search') {
                 document.getElementById('searchInput').value = '';
+                document.getElementById('clearSearchBtn').style.display = 'none';
                 activeFilters.search = '';
-            } else {
-                const selectId = filtroKey === 'estado' ? 'estadoFilter' :
-                    (filtroKey === 'tipo' ? 'tipoCompraFilter' : 'fechaFilter');
-                const select = document.getElementById(selectId);
-                if (select) select.value = '';
-                activeFilters[filtroKey] = '';
+                actualizarFiltros();
+            } else if (filtroKey === 'fecha') {
+                navegarConFiltrosServidor({ periodo: '', fechaInicio: '', fechaFin: '' });
+            } else if (filtroKey === 'estado') {
+                if (window.location.search.includes('estado=')) {
+                    navegarConFiltrosServidor({ estado: '' });
+                } else {
+                    document.getElementById('estadoFilter').value = '';
+                    actualizarFiltros();
+                }
+            } else if (filtroKey === 'tipo') {
+                if (window.location.search.includes('tipo=')) {
+                    navegarConFiltrosServidor({ tipo: '' });
+                } else {
+                    document.getElementById('tipoCompraFilter').value = '';
+                    actualizarFiltros();
+                }
             }
-            actualizarFiltros();
         });
         return span;
     }
 
     function limpiarFiltros() {
+        if (window.location.search) {
+            window.location.href = COMPRAS_BASE_URL;
+            return;
+        }
         document.getElementById('estadoFilter').value = '';
         document.getElementById('tipoCompraFilter').value = '';
         document.getElementById('fechaFilter').value = '';
+        document.getElementById('fechaInicioFilter').value = '';
+        document.getElementById('fechaFinFilter').value = '';
         document.getElementById('searchInput').value = '';
         document.getElementById('clearSearchBtn').style.display = 'none';
 
-        activeFilters = { estado: '', tipo: '', fecha: '', search: '' };
+        activeFilters = { estado: '', tipo: '', fecha: '', fechaInicio: '', fechaFin: '', search: '' };
         aplicarFiltros();
         actualizarBadgesFiltros();
     }
@@ -1276,23 +1396,22 @@
             return;
         }
 
-        const headers = ['ID', 'Fecha', 'Factura', 'Proveedor', 'Tipo', 'Bodega', 'Productos', 'Total', 'Usuario', 'Estado'];
+        const headers = ['ID', 'Fecha', 'Factura', 'Proveedor', 'Tipo', 'Productos', 'Total', 'Usuario', 'Estado'];
 
         const data = [headers];
         visibleRows.forEach(row => {
             const cols = row.querySelectorAll('td');
-            if (cols.length >= 10) {
+            if (cols.length >= 8) {
                 const rowData = [
-                    cols[0].textContent.trim().replace('#', ''),
+                    row.getAttribute('data-id') || '',
+                    cols[0].textContent.trim(),
                     cols[1].textContent.trim(),
                     cols[2].textContent.trim(),
                     cols[3].textContent.trim(),
                     cols[4].textContent.trim(),
                     cols[5].textContent.trim(),
                     cols[6].textContent.trim(),
-                    cols[7].textContent.trim(),
-                    cols[8].textContent.trim(),
-                    cols[9].textContent.trim()
+                    cols[7].textContent.trim()
                 ];
                 data.push(rowData);
             }
@@ -1322,23 +1441,22 @@
             return;
         }
 
-        const headers = ['ID', 'Fecha', 'Factura', 'Proveedor', 'Tipo', 'Bodega', 'Productos', 'Total', 'Usuario', 'Estado'];
+        const headers = ['ID', 'Fecha', 'Factura', 'Proveedor', 'Tipo', 'Productos', 'Total', 'Usuario', 'Estado'];
 
         const data = [headers];
         visibleRows.forEach(row => {
             const cols = row.querySelectorAll('td');
-            if (cols.length >= 10) {
+            if (cols.length >= 8) {
                 const rowData = [
-                    cols[0].textContent.trim().replace('#', ''),
+                    row.getAttribute('data-id') || '',
+                    cols[0].textContent.trim(),
                     cols[1].textContent.trim(),
                     cols[2].textContent.trim(),
                     cols[3].textContent.trim(),
                     cols[4].textContent.trim(),
                     cols[5].textContent.trim(),
                     cols[6].textContent.trim(),
-                    cols[7].textContent.trim(),
-                    cols[8].textContent.trim(),
-                    cols[9].textContent.trim()
+                    cols[7].textContent.trim()
                 ];
                 data.push(rowData);
             }
@@ -1748,13 +1866,62 @@
         // Formatear monedas
         formatearTodosLosValoresMonetarios();
 
-        // Aplicar filtros iniciales
-        aplicarFiltros();
+        // Aplicar filtros iniciales y badges activos
+        actualizarFiltros();
 
         // Listeners de filtros
-        document.getElementById('estadoFilter')?.addEventListener('change', actualizarFiltros);
-        document.getElementById('tipoCompraFilter')?.addEventListener('change', actualizarFiltros);
-        document.getElementById('fechaFilter')?.addEventListener('change', actualizarFiltros);
+        document.getElementById('estadoFilter')?.addEventListener('change', function () {
+            if (window.location.search.includes('estado=')) {
+                navegarConFiltrosServidor();
+            } else {
+                actualizarFiltros();
+            }
+        });
+        document.getElementById('tipoCompraFilter')?.addEventListener('change', function () {
+            if (window.location.search.includes('tipo=')) {
+                navegarConFiltrosServidor();
+            } else {
+                actualizarFiltros();
+            }
+        });
+        document.getElementById('fechaFilter')?.addEventListener('change', function () {
+            const val = this.value;
+            if (val === 'custom') {
+                const inicioInput = document.getElementById('fechaInicioFilter');
+                if (inicioInput) inicioInput.focus();
+                actualizarFiltros();
+            } else {
+                navegarConFiltrosServidor({ periodo: val, fechaInicio: '', fechaFin: '' });
+            }
+        });
+
+        ['fechaInicioFilter', 'fechaFinFilter'].forEach(id => {
+            const input = document.getElementById(id);
+            if (!input) return;
+            input.addEventListener('change', function () {
+                const fechaSelect = document.getElementById('fechaFilter');
+                if (fechaSelect && (document.getElementById('fechaInicioFilter')?.value || document.getElementById('fechaFinFilter')?.value)) {
+                    fechaSelect.value = 'custom';
+                }
+            });
+            input.addEventListener('keydown', function (e) {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    navegarConFiltrosServidor({ periodo: 'custom' });
+                }
+            });
+        });
+
+        document.getElementById('applyDateFilterBtn')?.addEventListener('click', function () {
+            const inicioVal = document.getElementById('fechaInicioFilter')?.value || '';
+            const finVal = document.getElementById('fechaFinFilter')?.value || '';
+            const periodoVal = document.getElementById('fechaFilter')?.value || '';
+            if (inicioVal || finVal) {
+                navegarConFiltrosServidor({ periodo: 'custom', fechaInicio: inicioVal, fechaFin: finVal });
+            } else {
+                navegarConFiltrosServidor({ periodo: periodoVal, fechaInicio: '', fechaFin: '' });
+            }
+        });
 
         document.getElementById('searchInput')?.addEventListener('input', function (e) {
             actualizarFiltros();

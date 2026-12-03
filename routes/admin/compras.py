@@ -116,52 +116,115 @@ def obtener_ultimo_costo_producto(id_producto):
         return jsonify({'success': False, 'error': str(e)}), 500
 
 
+def _parse_fecha_ymd(valor):
+    """Convierte una cadena YYYY-MM-DD a date, devolviendo None si está vacía o es inválida."""
+    if not valor:
+        return None
+    try:
+        return datetime.strptime(valor.strip(), '%Y-%m-%d').date()
+    except (ValueError, TypeError):
+        return None
+
+
 @admin_bp.route('/admin/compras/compras-entradas', methods=['GET'])
 @admin_required
 @bitacora_decorator("COMPRAS-ENTRADAS")
 def admin_compras_entradas():
-    fecha_str = request.args.get('fecha')
-    estado_filtro = request.args.get('estado', 'todas').upper()
-    tipo_filtro = request.args.get('tipo', '').upper()
-    
+    fecha_str = (request.args.get('fecha') or '').strip()
+    periodo_filtro = (request.args.get('periodo') or '').strip().lower()
+    fecha_inicio_str = (request.args.get('fecha_inicio') or '').strip()
+    fecha_fin_str = (request.args.get('fecha_fin') or '').strip()
+    estado_filtro = (request.args.get('estado') or 'todas').strip().upper()
+    tipo_filtro = (request.args.get('tipo') or '').strip().upper()
+
     try:
-        fecha = datetime.strptime(fecha_str, '%Y-%m-%d').date() if fecha_str else None
-        
+        hoy = datetime.now().date()
+        fecha = _parse_fecha_ymd(fecha_str)
+        fecha_inicio = _parse_fecha_ymd(fecha_inicio_str)
+        fecha_fin = _parse_fecha_ymd(fecha_fin_str)
+
+        # Resolver rango efectivo de fechas según periodo o fechas manuales
+        fecha_desde = None
+        fecha_hasta = None
+
+        if periodo_filtro == 'today':
+            fecha_desde = hoy
+            fecha_hasta = hoy
+        elif periodo_filtro == 'yesterday':
+            ayer = hoy - timedelta(days=1)
+            fecha_desde = ayer
+            fecha_hasta = ayer
+        elif periodo_filtro == 'week':
+            # Semana actual desde lunes hasta hoy
+            fecha_desde = hoy - timedelta(days=hoy.weekday())
+            fecha_hasta = hoy
+        elif periodo_filtro == 'month':
+            fecha_desde = hoy.replace(day=1)
+            fecha_hasta = hoy
+        elif periodo_filtro in ('custom', 'rango') or fecha_inicio or fecha_fin:
+            periodo_filtro = 'custom' if (fecha_inicio or fecha_fin) else periodo_filtro
+            fecha_desde = fecha_inicio
+            fecha_hasta = fecha_fin
+        elif fecha:
+            # Compatibilidad con parámetro ?fecha=YYYY-MM-DD
+            periodo_filtro = 'custom'
+            fecha_desde = fecha
+            fecha_hasta = fecha
+
+        # Si ambas fechas existen pero invertidas, normalizar orden
+        if fecha_desde and fecha_hasta and fecha_desde > fecha_hasta:
+            fecha_desde, fecha_hasta = fecha_hasta, fecha_desde
+
+        fecha_inicio_valor = fecha_desde.strftime('%Y-%m-%d') if fecha_desde else ''
+        fecha_fin_valor = fecha_hasta.strftime('%Y-%m-%d') if fecha_hasta else ''
+        hay_filtro_fecha = bool(fecha_desde or fecha_hasta)
+
         with get_db_cursor() as cursor:
 
-            where_conditions = []
+            where_conditions = [
+                "mi.ID_TipoMovimiento = 1",
+                "(mi.ID_Factura_venta IS NULL OR mi.ID_Factura_venta = '')"
+            ]
             params = []
-            
-            where_conditions.append("mi.ID_TipoMovimiento = 1")
-            
 
-            where_conditions.append("(mi.ID_Factura_venta IS NULL OR mi.ID_Factura_venta = '')")
-            
-            if estado_filtro == 'ACTIVAS':
+            if estado_filtro in ('ACTIVA', 'ACTIVAS'):
+                estado_filtro = 'ACTIVA'
                 where_conditions.append("mi.Estado = 'Activa'")
-            elif estado_filtro == 'ANULADAS':
+            elif estado_filtro in ('ANULADA', 'ANULADAS'):
+                estado_filtro = 'ANULADA'
                 where_conditions.append("mi.Estado = 'Anulada'")
-            elif estado_filtro == 'TODAS':
-                # No aplicar filtro de estado específico
-                pass
+            elif estado_filtro in ('', 'TODAS'):
+                estado_filtro = 'TODAS'
             else:
-                # Por defecto, mostrar solo activas
-                where_conditions.append("mi.Estado = 'Activa'")
-            
+                estado_filtro = 'TODAS'
+
             # Filtro por tipo de compra (Contado/Crédito)
             if tipo_filtro == 'CONTADO':
                 where_conditions.append("mi.Tipo_Compra = 'CONTADO'")
-            elif tipo_filtro == 'CREDITO':
+            elif tipo_filtro in ('CREDITO', 'CRÉDITO'):
+                tipo_filtro = 'CREDITO'
                 where_conditions.append("mi.Tipo_Compra = 'CREDITO'")
-            
-            # Filtro por fecha (opcional)
-            if fecha and fecha_str:
-                where_conditions.append("DATE(mi.Fecha) = %s")
-                params.append(fecha)
-            
+            else:
+                tipo_filtro = ''
+
+            # Condiciones de fecha reutilizables para tabla y KPIs
+            fecha_conditions = []
+            fecha_params = []
+            if fecha_desde:
+                fecha_conditions.append("DATE(mi.Fecha) >= %s")
+                fecha_params.append(fecha_desde)
+            if fecha_hasta:
+                fecha_conditions.append("DATE(mi.Fecha) <= %s")
+                fecha_params.append(fecha_hasta)
+
+            where_conditions.extend(fecha_conditions)
+            params.extend(fecha_params)
+
             # Construir WHERE clause
             where_clause = "WHERE " + " AND ".join(where_conditions)
-            
+            # Sin filtro de fecha limitar a las 100 más recientes; con filtro de fecha mostrar todas las del rango
+            limit_clause = "" if hay_filtro_fecha else "LIMIT 100"
+
             # ========== CONSULTA 1: Obtener entradas con filtros ==========
             query = f"""
                 SELECT 
@@ -216,13 +279,11 @@ def admin_compras_entradas():
                 ) detalle ON mi.ID_Movimiento = detalle.ID_Movimiento
                 {where_clause}
                 ORDER BY mi.Fecha DESC, mi.ID_Movimiento DESC
-                LIMIT 30
+                {limit_clause}
             """
-            
-            
+
             cursor.execute(query, tuple(params))
             compras = cursor.fetchall()
-            
 
             compras_procesadas = []
             for compra in compras:
@@ -232,10 +293,12 @@ def admin_compras_entradas():
                 compra_dict['Total_Productos'] = compra_dict.get('Total_Productos') or 0
                 compra_dict['Total_Compra'] = float(compra_dict.get('Total_Compra') or 0)
                 compras_procesadas.append(compra_dict)
-            
+
+            # Condición de fecha para KPIs y estadísticas
+            fecha_sql_extra = (" AND " + " AND ".join(fecha_conditions)) if fecha_conditions else ""
 
             # **CONSULTA OPTIMIZADA: Capital Invertido Total, Contado y Crédito en una sola pasada**
-            cursor.execute("""
+            cursor.execute(f"""
                 SELECT 
                     COALESCE(SUM(dmi.Subtotal), 0) as Capital_Total,
                     COALESCE(SUM(CASE WHEN mi.Tipo_Compra = 'CONTADO' THEN dmi.Subtotal ELSE 0 END), 0) as Capital_Contado,
@@ -245,51 +308,52 @@ def admin_compras_entradas():
                 WHERE mi.Estado = 'Activa'
                     AND mi.ID_TipoMovimiento = 1
                     AND (mi.ID_Factura_venta IS NULL OR mi.ID_Factura_venta = '')
-            """)
+                    {fecha_sql_extra}
+            """, tuple(fecha_params))
             resultado_capital = cursor.fetchone() or {}
             capital_total = float(resultado_capital.get('Capital_Total') or 0.0)
             capital_contado = float(resultado_capital.get('Capital_Contado') or 0.0)
             capital_credito = float(resultado_capital.get('Capital_Credito') or 0.0)
-            
+
             # Validar consistencia
             capital_total_calculado = capital_contado + capital_credito
             diferencia = abs(capital_total - capital_total_calculado)
-            
+
             if diferencia > 0.01:
                 capital_total = capital_total_calculado
-            
+
             # ========== ESTADÍSTICAS PARA LOS FILTROS ==========
-            # *** MODIFICADAS: Ahora usan ID_TipoMovimiento = 1 ***
-            
             # Obtener estadísticas por estado
-            cursor.execute("""
+            cursor.execute(f"""
                 SELECT 
                     mi.Estado,
-                    COUNT(*) as cantidad,
+                    COUNT(DISTINCT mi.ID_Movimiento) as cantidad,
                     COALESCE(SUM(dmi.Subtotal), 0) as total_monto
                 FROM movimientos_inventario mi
                 LEFT JOIN detalle_movimientos_inventario dmi ON mi.ID_Movimiento = dmi.ID_Movimiento
                 WHERE mi.ID_TipoMovimiento = 1
                     AND (mi.ID_Factura_venta IS NULL OR mi.ID_Factura_venta = '')
+                    {fecha_sql_extra}
                 GROUP BY mi.Estado
-            """)
+            """, tuple(fecha_params))
             estadisticas_estado = cursor.fetchall()
-            
+
             # Obtener estadísticas por tipo de compra
-            cursor.execute("""
+            cursor.execute(f"""
                 SELECT 
                     mi.Tipo_Compra,
-                    COUNT(*) as cantidad,
+                    COUNT(DISTINCT mi.ID_Movimiento) as cantidad,
                     COALESCE(SUM(dmi.Subtotal), 0) as total_monto
                 FROM movimientos_inventario mi
                 LEFT JOIN detalle_movimientos_inventario dmi ON mi.ID_Movimiento = dmi.ID_Movimiento
                 WHERE mi.ID_TipoMovimiento = 1
                     AND mi.Estado = 'Activa'
                     AND (mi.ID_Factura_venta IS NULL OR mi.ID_Factura_venta = '')
+                    {fecha_sql_extra}
                 GROUP BY mi.Tipo_Compra
-            """)
+            """, tuple(fecha_params))
             estadisticas_tipo = cursor.fetchall()
-            
+
             # ========== ESTADÍSTICAS PARA LAS ENTRADAS MOSTRADAS ==========
             total_compras = len(compras_procesadas)
             total_invertido_lista = sum(float(compra.get('Total_Compra') or 0) for compra in compras_procesadas)
@@ -298,11 +362,11 @@ def admin_compras_entradas():
             credito_mostradas = sum(1 for compra in compras_procesadas if compra.get('Tipo_Compra') == 'CREDITO')
             activas_mostradas = sum(1 for compra in compras_procesadas if compra.get('Estado') == 'Activa')
             anuladas_mostradas = sum(1 for compra in compras_procesadas if compra.get('Estado') == 'Anulada')
-            
+
             return render_template('admin/compras/compras_entradas.html',
                                  # Datos de la tabla
                                  compras=compras_procesadas,
-                                 
+
                                  # Estadísticas de las compras MOSTRADAS
                                  total_compras=total_compras,
                                  total_invertido=total_invertido_lista,
@@ -311,21 +375,24 @@ def admin_compras_entradas():
                                  compras_credito=credito_mostradas,
                                  compras_activas=activas_mostradas,
                                  compras_anuladas=anuladas_mostradas,
-                                 
-                                 # Resumen financiero TOTAL
+
+                                 # Resumen financiero (del rango filtrado o total general)
                                  capital_total=capital_total,
                                  capital_contado=capital_contado,
                                  capital_credito=capital_credito,
-                                 
+
                                  # Filtros actuales
-                                 fecha_filtro=fecha,
+                                 fecha_filtro=fecha_desde,
+                                 periodo_filtro=periodo_filtro,
+                                 fecha_inicio_filtro=fecha_inicio_valor,
+                                 fecha_fin_filtro=fecha_fin_valor,
                                  estado_filtro=estado_filtro,
                                  tipo_filtro=tipo_filtro,
-                                 
+
                                  # Estadísticas para mostrar en los filtros
                                  estadisticas_estado=estadisticas_estado,
                                  estadisticas_tipo=estadisticas_tipo)
-                                 
+
     except Exception as e:
         flash(f'Error al cargar entradas de compras: {str(e)}', 'error')
         return redirect(url_for('admin.admin_dashboard'))
