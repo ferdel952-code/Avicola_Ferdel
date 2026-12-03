@@ -100,52 +100,113 @@ def admin_ultimo_precio_cliente():
         return jsonify({'success': False, 'error': str(e)}), 500
 
 
+def _parse_fecha_ymd(valor):
+    """Convierte una cadena YYYY-MM-DD a date, devolviendo None si está vacía o es inválida."""
+    if not valor:
+        return None
+    try:
+        return datetime.strptime(valor.strip(), '%Y-%m-%d').date()
+    except (ValueError, TypeError):
+        return None
+
+
 @admin_bp.route('/ventas/ventas-salidas', methods=['GET'])
 @admin_or_bodega_required
 @bitacora_decorator("VENTAS-SALIDAS")
 def admin_ventas_salidas():
-    fecha_str = request.args.get('fecha', '')
-    estado_filtro = request.args.get('estado', '').upper()
-    tipo_filtro = request.args.get('tipo', '').upper()
-    search_filtro = request.args.get('search', '').strip()
-    
+    fecha_str = (request.args.get('fecha') or '').strip()
+    periodo_filtro = (request.args.get('periodo') or '').strip().lower()
+    fecha_inicio_str = (request.args.get('fecha_inicio') or '').strip()
+    fecha_fin_str = (request.args.get('fecha_fin') or '').strip()
+    estado_filtro = (request.args.get('estado') or '').strip().upper()
+    tipo_filtro = (request.args.get('tipo') or '').strip().upper()
+    search_filtro = (request.args.get('search') or '').strip()
+
     try:
+        hoy = datetime.now().date()
+
+        # Compatibilidad con parámetro legado ?fecha=today|yesterday|week|month|YYYY-MM-DD
+        if not periodo_filtro and fecha_str.lower() in ('today', 'yesterday', 'week', 'month', 'custom', 'rango'):
+            periodo_filtro = fecha_str.lower()
+            fecha_str = ''
+
+        fecha_exacta = _parse_fecha_ymd(fecha_str)
+        fecha_inicio = _parse_fecha_ymd(fecha_inicio_str)
+        fecha_fin = _parse_fecha_ymd(fecha_fin_str)
+
+        fecha_desde = None
+        fecha_hasta = None
+
+        if periodo_filtro == 'today':
+            fecha_desde = hoy
+            fecha_hasta = hoy
+        elif periodo_filtro == 'yesterday':
+            ayer = hoy - timedelta(days=1)
+            fecha_desde = ayer
+            fecha_hasta = ayer
+        elif periodo_filtro == 'week':
+            # Semana actual desde lunes hasta hoy
+            fecha_desde = hoy - timedelta(days=hoy.weekday())
+            fecha_hasta = hoy
+        elif periodo_filtro == 'month':
+            fecha_desde = hoy.replace(day=1)
+            fecha_hasta = hoy
+        elif periodo_filtro in ('custom', 'rango') or fecha_inicio or fecha_fin:
+            periodo_filtro = 'custom' if (fecha_inicio or fecha_fin) else periodo_filtro
+            fecha_desde = fecha_inicio
+            fecha_hasta = fecha_fin
+        elif fecha_exacta:
+            periodo_filtro = 'custom'
+            fecha_desde = fecha_exacta
+            fecha_hasta = fecha_exacta
+
+        # Si las fechas vienen invertidas, normalizar orden
+        if fecha_desde and fecha_hasta and fecha_desde > fecha_hasta:
+            fecha_desde, fecha_hasta = fecha_hasta, fecha_desde
+
+        fecha_inicio_valor = fecha_desde.strftime('%Y-%m-%d') if fecha_desde else ''
+        fecha_fin_valor = fecha_hasta.strftime('%Y-%m-%d') if fecha_hasta else ''
+        hay_filtro_fecha = bool(fecha_desde or fecha_hasta)
+
         with get_db_cursor(commit=False) as cursor:
             # Construir condiciones WHERE dinámicamente
             where_conditions = []
             params = []
-            
-            # Filtro de fecha optimizado con índices (sin envolver columna en DATE())
-            if fecha_str == 'today':
-                where_conditions.append("f.Fecha = CURDATE()")
-            elif fecha_str == 'yesterday':
-                where_conditions.append("f.Fecha = DATE_SUB(CURDATE(), INTERVAL 1 DAY)")
-            elif fecha_str == 'week':
-                where_conditions.append("f.Fecha >= DATE_SUB(CURDATE(), INTERVAL 7 DAY)")
-            elif fecha_str == 'month':
-                where_conditions.append("f.Fecha >= DATE_FORMAT(CURDATE(), '%Y-%m-01') AND f.Fecha < DATE_ADD(DATE_FORMAT(CURDATE(), '%Y-%m-01'), INTERVAL 1 MONTH)")
-            elif fecha_str:
-                try:
-                    fecha_obj = datetime.strptime(fecha_str, '%Y-%m-%d').date()
-                    where_conditions.append("f.Fecha = %s")
-                    params.append(fecha_obj)
-                except ValueError:
-                    pass
-            
+
+            # Condiciones de fecha usando rango indexable [fecha_desde, fecha_hasta + 1 día)
+            fecha_conditions = []
+            fecha_params = []
+            if fecha_desde:
+                fecha_conditions.append("f.Fecha >= %s")
+                fecha_params.append(fecha_desde)
+            if fecha_hasta:
+                fecha_conditions.append("f.Fecha < %s")
+                fecha_params.append(fecha_hasta + timedelta(days=1))
+
+            where_conditions.extend(fecha_conditions)
+            params.extend(fecha_params)
+
             # Filtro por estado
-            if estado_filtro == 'ACTIVA' or estado_filtro == 'ACTIVAS':
+            if estado_filtro in ('ACTIVA', 'ACTIVAS'):
+                estado_filtro = 'ACTIVA'
                 where_conditions.append("f.Estado = 'Activa'")
-            elif estado_filtro == 'ANULADA' or estado_filtro == 'ANULADAS':
+            elif estado_filtro in ('ANULADA', 'ANULADAS'):
+                estado_filtro = 'ANULADA'
                 where_conditions.append("f.Estado = 'Anulada'")
-            
+            else:
+                estado_filtro = ''
+
             # Filtro por tipo de venta (Contado/Crédito/Reparto)
             if tipo_filtro == 'CONTADO':
                 where_conditions.append("f.Credito_Contado = 0")
-            elif tipo_filtro == 'CREDITO':
+            elif tipo_filtro in ('CREDITO', 'CRÉDITO'):
+                tipo_filtro = 'CREDITO'
                 where_conditions.append("f.Credito_Contado = 1")
             elif tipo_filtro == 'REPARTO':
                 where_conditions.append("f.Credito_Contado = 2")
-                
+            else:
+                tipo_filtro = ''
+
             # Filtro por texto de búsqueda en backend si se envía por GET
             if search_filtro:
                 search_like = f"%{search_filtro}%"
@@ -157,13 +218,12 @@ def admin_ventas_salidas():
                     OR u.NombreUsuario LIKE %s
                 )""")
                 params.extend([search_like, search_like, search_like, search_like, search_like])
-            
-            where_clause = ""
-            if where_conditions:
-                where_clause = "WHERE " + " AND ".join(where_conditions)
-                
-            limit_clause = "LIMIT 300" if (fecha_str or estado_filtro or tipo_filtro or search_filtro) else "LIMIT 500"
-            
+
+            where_clause = ("WHERE " + " AND ".join(where_conditions)) if where_conditions else ""
+
+            # Con filtro de fecha mostrar todas las ventas del rango; sin filtro limitar a las 300 más recientes
+            limit_clause = "" if hay_filtro_fecha else "LIMIT 300"
+
             # Usar subconsulta para obtener solo el movimiento más reciente de cada venta
             cursor.execute(f"""
                 SELECT 
@@ -225,9 +285,13 @@ def admin_ventas_salidas():
                 {limit_clause} 
             """, tuple(params))
             ventas = cursor.fetchall()
-            
+
+            # Condición de fecha reutilizable para KPIs y estadísticas
+            fecha_sql_and = (" AND " + " AND ".join(fecha_conditions)) if fecha_conditions else ""
+            fecha_sql_where = ("WHERE " + " AND ".join(fecha_conditions)) if fecha_conditions else ""
+
             # ========== CONSULTAS DE RESUMEN FINANCIERO OPTIMIZADAS ==========
-            cursor.execute("""
+            cursor.execute(f"""
                 SELECT 
                     COALESCE(SUM(df.Total), 0) as Ventas_Totales,
                     COALESCE(SUM(CASE WHEN f.Credito_Contado = 0 THEN df.Total ELSE 0 END), 0) as Ventas_Contado,
@@ -235,13 +299,14 @@ def admin_ventas_salidas():
                 FROM facturacion f
                 INNER JOIN detalle_facturacion df ON f.ID_Factura = df.ID_Factura
                 WHERE f.Estado = 'Activa'
-            """)
+                    {fecha_sql_and}
+            """, tuple(fecha_params))
             res_ventas = cursor.fetchone() or {}
-            ventas_totales = res_ventas.get('Ventas_Totales', 0.0)
-            ventas_contado_total = res_ventas.get('Ventas_Contado', 0.0)
-            ventas_credito_total = res_ventas.get('Ventas_Credito', 0.0)
-            
-            cursor.execute("""
+            ventas_totales = float(res_ventas.get('Ventas_Totales') or 0.0)
+            ventas_contado_total = float(res_ventas.get('Ventas_Contado') or 0.0)
+            ventas_credito_total = float(res_ventas.get('Ventas_Credito') or 0.0)
+
+            cursor.execute(f"""
                 SELECT 
                     COALESCE(SUM(CASE WHEN cpc.Estado IN ('Pendiente', 'Vencida') THEN cpc.Saldo_Pendiente ELSE 0 END), 0) as Creditos_Pendientes,
                     COALESCE(SUM(CASE WHEN cpc.Estado = 'Pagada' THEN cpc.Monto_Movimiento - cpc.Saldo_Pendiente ELSE 0 END), 0) as Creditos_Cobrados,
@@ -249,38 +314,38 @@ def admin_ventas_salidas():
                 FROM cuentas_por_cobrar cpc
                 INNER JOIN facturacion f ON cpc.ID_Factura = f.ID_Factura
                 WHERE f.Estado = 'Activa'
-            """)
+                    {fecha_sql_and}
+            """, tuple(fecha_params))
             res_creditos = cursor.fetchone() or {}
-            creditos_pendientes = res_creditos.get('Creditos_Pendientes', 0.0)
-            creditos_cobrados = res_creditos.get('Creditos_Cobrados', 0.0)
-            total_cobrado = res_creditos.get('Total_Cobrado', 0.0)
-            
+            creditos_pendientes = float(res_creditos.get('Creditos_Pendientes') or 0.0)
+            creditos_cobrados = float(res_creditos.get('Creditos_Cobrados') or 0.0)
+            total_cobrado = float(res_creditos.get('Total_Cobrado') or 0.0)
+
             suma_contado_credito = ventas_contado_total + ventas_credito_total
             if abs(ventas_totales - suma_contado_credito) > 0.01:
                 ventas_totales = suma_contado_credito
-            
-            # ========== ESTADÍSTICAS PARA LAS VENTAS MOSTRADAS (LIMIT 100) ==========
-            
-            # Obtener estadísticas por estado para mostrar en los filtros
-            cursor.execute("""
+
+            # ========== ESTADÍSTICAS PARA LAS VENTAS MOSTRADAS ==========
+            cursor.execute(f"""
                 SELECT 
                     f.Estado,
-                    COUNT(*) as cantidad,
+                    COUNT(DISTINCT f.ID_Factura) as cantidad,
                     COALESCE(SUM(df.Total), 0) as total_monto
                 FROM facturacion f
                 LEFT JOIN detalle_facturacion df ON f.ID_Factura = df.ID_Factura
+                {fecha_sql_where}
                 GROUP BY f.Estado
-            """)
+            """, tuple(fecha_params))
             estadisticas_estado = cursor.fetchall()
-            
-            # Calcular estadísticas SOLO para las ventas mostradas en la tabla
+
+            # Calcular estadísticas para las ventas mostradas en la tabla
             total_ventas_mostradas = len(ventas)
             monto_total_mostradas = 0.0
             ventas_contado_mostradas = 0
             ventas_credito_mostradas = 0
             ventas_activas_mostradas = 0
             ventas_anuladas_mostradas = 0
-            
+
             for venta in ventas:
                 total_venta = venta.get('Total_Venta')
                 if total_venta is not None:
@@ -288,21 +353,21 @@ def admin_ventas_salidas():
                         monto_total_mostradas += float(total_venta)
                     except (TypeError, ValueError):
                         pass
-                
+
                 if venta.get('Credito_Contado') == 0:
                     ventas_contado_mostradas += 1
                 elif venta.get('Credito_Contado') in (1, 2):
                     ventas_credito_mostradas += 1
-                
+
                 if venta.get('Estado_Factura') == 'Activa':
                     ventas_activas_mostradas += 1
                 elif venta.get('Estado_Factura') == 'Anulada':
                     ventas_anuladas_mostradas += 1
-            
+
             return render_template('admin/ventas/ventas_salidas.html', 
                                  # Datos de la tabla
                                  ventas=ventas,
-                                 
+
                                  # Estadísticas de las ventas MOSTRADAS
                                  total_ventas=total_ventas_mostradas,
                                  ventas_contado=ventas_contado_mostradas,
@@ -310,21 +375,24 @@ def admin_ventas_salidas():
                                  ventas_activas=ventas_activas_mostradas,
                                  ventas_anuladas=ventas_anuladas_mostradas,
                                  monto_total=monto_total_mostradas,
-                                 
-                                 # Resumen financiero TOTAL
+
+                                 # Resumen financiero (del rango filtrado o total general)
                                  ventas_totales=ventas_totales,
                                  ventas_contado_total=ventas_contado_total,
                                  ventas_credito_total=ventas_credito_total,
                                  creditos_pendientes=creditos_pendientes,
                                  creditos_cobrados=creditos_cobrados,
                                  total_cobrado=total_cobrado,
-                                 
+
                                  # Filtros (para mantenerlos en el frontend)
-                                 estado_filtro=request.args.get('estado', ''),
-                                 tipo_filtro=request.args.get('tipo', ''),
-                                 fecha_filtro=request.args.get('fecha', ''),
-                                 search_filtro=request.args.get('search', ''),
-                                 
+                                 estado_filtro=estado_filtro,
+                                 tipo_filtro=tipo_filtro,
+                                 fecha_filtro=periodo_filtro,
+                                 periodo_filtro=periodo_filtro,
+                                 fecha_inicio_filtro=fecha_inicio_valor,
+                                 fecha_fin_filtro=fecha_fin_valor,
+                                 search_filtro=search_filtro,
+
                                  estadisticas_estado=estadisticas_estado)
     except Exception as e:
         flash(f'Error al cargar ventas: {str(e)}', 'error')
