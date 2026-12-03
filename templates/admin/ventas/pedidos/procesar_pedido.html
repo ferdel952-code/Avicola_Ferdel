@@ -280,7 +280,7 @@
 
         <!-- Columna derecha: Procesar venta -->
         <div class="col-lg-4">
-            <div class="card sticky-top" style="top: 20px; border: 2px solid #ffc107;">
+            <div class="card sticky-top" style="top: calc(var(--navbar-height, 60px) + 16px); border: 2px solid #ffc107;">
                 <div class="card-header bg-warning text-white">
                     <h5 class="mb-0">
                         <i class="fas fa-cash-register me-2"></i>Procesar Venta
@@ -561,7 +561,7 @@
     }
     
     .sticky-top {
-        z-index: 1020;
+        z-index: 10;
     }
     
     @media (max-width: 991.98px) {

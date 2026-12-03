@@ -181,12 +181,14 @@
                         </div>
                     </div>
                     
+                    {% if mov.ID_TipoMovimiento != 13 %}
                     <div class="row g-2 mb-2">
                         <div class="col-12">
                             <small class="text-muted d-block">Total</small>
                             <span class="fw-bold text-info">C${{ mov.Total_Subtotal|float if mov.Total_Subtotal else 0 | cantidad }}</span>
                         </div>
                     </div>
+                    {% endif %}
                     
                     <div class="d-flex justify-content-between align-items-center">
                         <div>
@@ -264,7 +266,9 @@
                                     </span>
                                 {% endif %}
                             </td>
-                            <td class="fw-bold text-end text-info">C${{ mov.Total_Subtotal|float if mov.Total_Subtotal else 0 | cantidad }}</td>
+                            <td class="fw-bold text-end text-info">
+                                {% if mov.ID_TipoMovimiento == 13 %}—{% else %}C${{ mov.Total_Subtotal|float if mov.Total_Subtotal else 0 | cantidad }}{% endif %}
+                            </td>
                             <td class="small">{{ mov.Usuario_Registra or 'N/A' }}</td>
                             <td class="text-center">
                                 <div class="btn-group btn-group-sm">
@@ -475,6 +479,12 @@ function actualizarVistaMovil(movimientos) {
         
         const detalleUrl = `/vendedor/movimientos/detalle/${mov.ID_Movimiento}`;
         
+        const esEntradaBodega = Number(mov.ID_TipoMovimiento) === 13;
+        const totalHtmlMovil = esEntradaBodega ? '' : `
+            <div class="mb-2">
+                <small class="text-muted d-block">Total</small>
+                <span class="fw-bold text-info">C$${totalSubtotal.toFixed(2)}</span>
+            </div>`;
         const card = document.createElement('div');
         card.className = 'movimiento-card p-2 border-bottom';
         card.innerHTML = `
@@ -499,10 +509,7 @@ function actualizarVistaMovil(movimientos) {
                     </span>
                 </div>
             </div>
-            <div class="mb-2">
-                <small class="text-muted d-block">Total</small>
-                <span class="fw-bold text-info">C$${totalSubtotal.toFixed(2)}</span>
-            </div>
+            ${totalHtmlMovil}
             <div class="d-flex justify-content-between align-items-center">
                 <small class="text-muted">
                     <i class="fas fa-user me-1"></i>${mov.Usuario_Registra || 'N/A'}
@@ -576,6 +583,8 @@ function actualizarVistaDesktop(movimientos) {
         
         const detalleUrl = `/vendedor/movimientos/detalle/${mov.ID_Movimiento}`;
         
+        const esEntradaBodega = Number(mov.ID_TipoMovimiento) === 13;
+        const totalTextoDesktop = esEntradaBodega ? '—' : `C$${totalSubtotal.toFixed(2)}`;
         const fila = document.createElement('tr');
         fila.innerHTML = `
             <td class="fw-bold">#${mov.ID_Movimiento}</td>
@@ -591,7 +600,7 @@ function actualizarVistaDesktop(movimientos) {
                     ${totalItems > 0 ? totalItems.toFixed(0) + ' productos' : totalProductos.toFixed(0) + ' und.'}
                 </span>
             </td>
-            <td class="fw-bold text-end text-info">C$${totalSubtotal.toFixed(2)}</td>
+            <td class="fw-bold text-end text-info">${totalTextoDesktop}</td>
             <td class="small">${mov.Usuario_Registra || 'N/A'}</td>
             <td class="text-center">
                 <a href="${detalleUrl}" class="btn btn-outline-info btn-sm">
@@ -664,13 +673,14 @@ function exportarExcel() {
         const totalSubtotal = toNumber(mov.Total_Subtotal);
         const totalItems = mov.Total_Items || 0;
         
+        const esEntradaBodega = Number(mov.ID_TipoMovimiento) === 13;
         const fila = [
             mov.ID_Movimiento,
             fechaStr,
             tipoTexto,
             (mov.Documento_Numero || 'N/A').replace(/,/g, ';'),
             totalItems > 0 ? totalItems.toFixed(0) + ' productos' : totalProductos.toFixed(0) + ' und.',
-            totalSubtotal.toFixed(2),
+            esEntradaBodega ? '—' : totalSubtotal.toFixed(2),
             (mov.Usuario_Registra || 'N/A').replace(/,/g, ';')
         ];
         csv += fila.join(',') + '\n';

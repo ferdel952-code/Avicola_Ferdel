@@ -1401,6 +1401,7 @@ def vendedor_generar_ticket_ruta(id_venta):
         return redirect(url_for('vendedor.vendedor_venta_detalle', id_venta=id_venta))
 
 
+@vendedor_bp.route('/ver-factura/<int:id_venta>')
 @vendedor_bp.route('/vendedor/venta/<int:id_venta>/detalle')
 @vendedor_required
 def vendedor_venta_detalle(id_venta):

@@ -212,7 +212,6 @@ def vendedor_movimiento_entrada_bodega():
                     p.ID_Producto,
                     p.COD_Producto,
                     p.Descripcion as Nombre_Producto,
-                    COALESCE(p.Precio_Ruta, 0) as Precio_Ruta,
                     um.Abreviatura as Unidad,
                     c.Descripcion as Categoria
                 FROM productos p
@@ -1246,6 +1245,7 @@ def vendedor_movimientos_historial():
             cursor.execute("""
                 SELECT 
                     mrc.ID_Movimiento,
+                    mrc.ID_TipoMovimiento,
                     cm.Descripcion as Tipo_Movimiento,
                     cm.Letra as Tipo_Letra,
                     mrc.Fecha_Movimiento,

@@ -297,8 +297,9 @@ function mostrarNotificacion(mensaje, tipo = 'info') {
     notificacionesAnteriores.forEach(n => n.remove());
     
     const alertDiv = document.createElement('div');
-    alertDiv.className = `alert alert-${tipo} alert-dismissible fade show position-fixed top-0 end-0 m-3 notificacion-flotante`;
-    alertDiv.style.zIndex = '9999';
+    alertDiv.className = `alert alert-${tipo} alert-dismissible fade show position-fixed end-0 me-3 notificacion-flotante`;
+    alertDiv.style.top = 'calc(var(--navbar-height, 60px) + 12px)';
+    alertDiv.style.zIndex = '1025';
     alertDiv.style.minWidth = '300px';
     alertDiv.innerHTML = `
         <i class="fas ${tipo === 'success' ? 'fa-check-circle' : (tipo === 'warning' ? 'fa-exclamation-triangle' : 'fa-info-circle')}"></i>

@@ -509,7 +509,7 @@ document.addEventListener('DOMContentLoaded', function() {
         
         const alertDiv = document.createElement('div');
         alertDiv.className = `alert alert-${tipo} alert-dismissible fade show position-fixed alert-floating`;
-        alertDiv.style.cssText = 'top: 20px; right: 20px; z-index: 9999; min-width: 300px; border-radius: 8px; box-shadow: 0 4px 6px rgba(0,0,0,0.1);';
+        alertDiv.style.cssText = 'top: calc(var(--navbar-height, 60px) + 12px); right: 20px; z-index: 1025; min-width: 300px; max-width: calc(100vw - 24px); border-radius: 8px; box-shadow: 0 4px 6px rgba(0,0,0,0.1);';
         alertDiv.innerHTML = `
             <i class="fas fa-${tipo === 'success' ? 'check-circle' : tipo === 'danger' ? 'exclamation-circle' : 'info-circle'} me-2"></i>
             ${mensaje}

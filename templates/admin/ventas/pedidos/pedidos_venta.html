@@ -1312,7 +1312,7 @@
     function showToast(type, title, message) {
         const toastEl = document.createElement('div');
         toastEl.className = `alert alert-${type === 'success' ? 'success' : type === 'warning' ? 'warning' : 'danger'} alert-dismissible fade show position-fixed`;
-        toastEl.style.cssText = 'bottom: 20px; right: 20px; z-index: 9999; min-width: 300px; border-radius: 8px; box-shadow: 0 4px 6px rgba(0,0,0,0.1);';
+        toastEl.style.cssText = 'bottom: 20px; right: 20px; z-index: 1025; min-width: 300px; max-width: calc(100vw - 24px); border-radius: 8px; box-shadow: 0 4px 6px rgba(0,0,0,0.1);';
         toastEl.innerHTML = `
             <div class="d-flex align-items-center">
                 <i class="fas fa-${type === 'success' ? 'check-circle' : type === 'warning' ? 'exclamation-triangle' : 'exclamation-circle'} me-2"></i>

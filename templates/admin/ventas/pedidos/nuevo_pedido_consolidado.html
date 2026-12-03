@@ -1502,7 +1502,7 @@ function guardarPedido() {
 function showAlert(type, message) {
     const alertDiv = document.createElement('div');
     alertDiv.className = `alert alert-${type} alert-dismissible fade show position-fixed`;
-    alertDiv.style.cssText = 'top: 20px; right: 20px; z-index: 1055; max-width: 400px; border-radius: 8px; box-shadow: 0 4px 15px rgba(0,0,0,0.15);';
+    alertDiv.style.cssText = 'top: calc(var(--navbar-height, 60px) + 12px); right: 20px; z-index: 1025; max-width: min(400px, calc(100vw - 24px)); border-radius: 8px; box-shadow: 0 4px 15px rgba(0,0,0,0.15);';
     alertDiv.innerHTML = `<div class="d-flex align-items-center"><i class="fas fa-${type === 'success' ? 'check-circle' : type === 'warning' ? 'exclamation-triangle' : 'exclamation-circle'} me-2"></i><div class="flex-grow-1">${message.replace(/\n/g, '<br>')}</div><button type="button" class="btn-close" data-bs-dismiss="alert"></button></div>`;
     document.body.appendChild(alertDiv);
     setTimeout(() => { if (alertDiv.parentNode) alertDiv.remove(); }, 5000);
@@ -1511,7 +1511,7 @@ function showAlert(type, message) {
 function showToast(type, title, message) {
     const toast = document.createElement('div');
     toast.className = `toast align-items-center text-white bg-${type} border-0 position-fixed`;
-    toast.style.cssText = 'bottom: 20px; right: 20px; z-index: 1055; border-radius: 8px; min-width: 300px;';
+    toast.style.cssText = 'bottom: 20px; right: 20px; z-index: 1025; border-radius: 8px; min-width: 300px;';
     toast.setAttribute('role', 'alert');
     toast.innerHTML = `<div class="d-flex"><div class="toast-body"><strong>${title}</strong><br><small>${message}</small></div><button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast"></button></div>`;
     document.body.appendChild(toast);

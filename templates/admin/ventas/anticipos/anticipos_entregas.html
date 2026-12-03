@@ -47,11 +47,11 @@
 
     .toast-notification {
         position: fixed;
-        top: 20px;
+        top: calc(var(--navbar-height, 60px) + 12px);
         right: 20px;
-        z-index: 9999;
+        z-index: 1025;
         min-width: 320px;
-        max-width: 420px;
+        max-width: min(420px, calc(100vw - 24px));
         animation: slideInRight 0.3s cubic-bezier(0.16, 1, 0.3, 1);
     }
 

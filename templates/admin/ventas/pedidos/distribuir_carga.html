@@ -961,7 +961,7 @@ document.getElementById('formDistribucion').addEventListener('submit', function(
 function showToast(type, title, message) {
     const toast = document.createElement('div');
     toast.className = `toast align-items-center text-white bg-${type === 'success' ? 'success' : 'info'} border-0 position-fixed`;
-    toast.style.cssText = 'bottom: 20px; right: 20px; z-index: 1055; border-radius: 8px; min-width: 300px;';
+    toast.style.cssText = 'bottom: 20px; right: 20px; z-index: 1025; border-radius: 8px; min-width: 300px;';
     toast.setAttribute('role', 'alert');
     toast.innerHTML = `
         <div class="d-flex">

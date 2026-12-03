@@ -96,7 +96,8 @@ def admin_cuentascobrar():
             # Aplicar filtros según el parámetro
             if filtro_estado == 'pagados':
                 query += " AND c.Saldo_Pendiente = 0"
-            elif filtro_estado == 'vencidos':
+            elif filtro_estado in ('vencidos', 'vencidas'):
+                filtro_estado = 'vencidos'
                 query += " AND c.Fecha_Vencimiento < CURDATE() AND c.Saldo_Pendiente > 0"
             elif filtro_estado == 'pendientes':
                 query += " AND c.Saldo_Pendiente > 0 AND c.Estado != 'Pagada'"

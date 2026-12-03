@@ -524,7 +524,7 @@
 
                     <!-- Panel derecho: Resultados -->
                     <div class="col-lg-4">
-                        <div class="card shadow-sm sticky-top" style="top: 20px;">
+                        <div class="card shadow-sm sticky-top" style="top: calc(var(--navbar-height, 60px) + 16px); z-index: 10;">
                             <div class="card-header bg-white">
                                 <h5 class="mb-0 fw-bold text-primary">
                                     <i class="bi bi-graph-up me-2"></i>Resultados del Conteo
@@ -1128,7 +1128,7 @@ not (mov.ID_Movimiento|string).startswith('RUT-') %}
         toast.style.position = 'fixed';
         toast.style.bottom = '20px';
         toast.style.right = '20px';
-        toast.style.zIndex = '1050';
+        toast.style.zIndex = '1025';
         toast.innerHTML = `
         <div class="toast-body bg-success text-white rounded p-3 shadow">
             <i class="bi bi-check-circle-fill me-2"></i>

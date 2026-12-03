@@ -891,10 +891,8 @@
             position: isMobile ? 'top' : 'top-end',
             toast: true,
             didOpen: () => {
-                if (isMobile) {
-                    const container = document.querySelector('.swal2-container');
-                    if (container) container.style.zIndex = '9999';
-                }
+                const container = document.querySelector('.swal2-container');
+                if (container) container.style.zIndex = '1025';
             }
         });
     }
@@ -5147,7 +5145,7 @@
         bottom: 0;
         left: 0;
         right: 0;
-        z-index: 1040 !important;
+        z-index: 1025 !important;
         background-color: rgba(255, 255, 255, 0.96) !important;
         backdrop-filter: blur(12px) !important;
         -webkit-backdrop-filter: blur(12px) !important;

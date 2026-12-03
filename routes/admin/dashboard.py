@@ -60,7 +60,7 @@ def admin_dashboard():
                 'titulo': 'Cartera Vencida',
                 'mensaje': f"Existen {kpis['facturas_vencidas']} facturas vencidas en el sistema.",
                 'icono': 'bi-flag-fill',
-                'enlace': url_for('admin.admin_cuentascobrar', estado='vencidas')
+                'enlace': url_for('admin.admin_cuentascobrar', estado='vencidos')
             })
 
         # Alertas de seguros de vehículos por vencer (14 días)

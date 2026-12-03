@@ -1201,6 +1201,7 @@ def api_vendedor_cliente_crear_rapido():
         return jsonify({'success': False, 'error': str(e)}), 500
 
 
+@vendedor_bp.route('/detalle-cliente/<int:id_cliente>')
 @vendedor_bp.route('/vendedor/cliente/<int:id_cliente>/detalle')
 @vendedor_required
 def vendedor_cliente_detalle(id_cliente):
@@ -1271,6 +1272,40 @@ def vendedor_cliente_detalle(id_cliente):
                 f['Total'] = float(f['Total'] or 0)
                 f['Saldo_Pendiente'] = float(f['Saldo_Pendiente'] or 0)
                 
+            # 3b. Obtener facturas/cuentas pendientes o vencidas del cliente (de ruta o local)
+            cursor.execute("""
+                SELECT
+                    cxc.ID_Movimiento,
+                    COALESCE(
+                        NULLIF(TRIM(cxc.Num_Documento), ''),
+                        CASE
+                            WHEN cxc.ID_FacturaRuta IS NOT NULL THEN CONCAT('FAC-R', cxc.ID_FacturaRuta)
+                            WHEN cxc.ID_Factura IS NOT NULL THEN CONCAT('FAC-', LPAD(cxc.ID_Factura, 5, '0'))
+                            ELSE CONCAT('CXC-', cxc.ID_Movimiento)
+                        END
+                    ) AS Num_Documento,
+                    cxc.Fecha,
+                    cxc.Fecha_Vencimiento,
+                    COALESCE(cxc.Monto_Movimiento, 0) AS Monto_Movimiento,
+                    COALESCE(cxc.Saldo_Pendiente, 0) AS Saldo_Pendiente,
+                    cxc.Estado,
+                    cxc.ID_FacturaRuta,
+                    DATEDIFF(CURDATE(), cxc.Fecha_Vencimiento) AS Dias_Vencido
+                FROM cuentas_por_cobrar cxc
+                WHERE cxc.ID_Cliente = %s
+                  AND cxc.Saldo_Pendiente > 0
+                  AND cxc.Estado IN ('Pendiente', 'Vencida')
+                ORDER BY
+                    CASE WHEN cxc.Fecha_Vencimiento < CURDATE() THEN 0 ELSE 1 END,
+                    cxc.Fecha_Vencimiento ASC,
+                    cxc.Fecha ASC
+            """, (id_cliente,))
+            facturas_pendientes = cursor.fetchall()
+            for fp in facturas_pendientes:
+                fp['Monto_Movimiento'] = float(fp['Monto_Movimiento'] or 0)
+                fp['Saldo_Pendiente'] = float(fp['Saldo_Pendiente'] or 0)
+                fp['Dias_Vencido'] = int(fp['Dias_Vencido']) if fp['Dias_Vencido'] is not None else 0
+
             # 4. Obtener los últimos 15 abonos del cliente
             cursor.execute("""
                 SELECT 
@@ -1322,6 +1357,7 @@ def vendedor_cliente_detalle(id_cliente):
             return render_template('vendedor/clientes/detalle.html',
                                  cliente=cliente,
                                  facturas=facturas,
+                                 facturas_pendientes=facturas_pendientes,
                                  abonos=abonos_lista,
                                  ultimo_abono=ultimo_abono,
                                  fecha_actual=datetime.now().strftime('%d/%m/%Y'))

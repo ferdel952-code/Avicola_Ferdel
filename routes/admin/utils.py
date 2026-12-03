@@ -76,9 +76,10 @@ def obtener_metricas_kpis():
         # Saldo pendiente y facturas vencidas en una sola consulta
         cursor.execute("""
             SELECT 
-                COALESCE(SUM(CASE WHEN Estado IN ('Pendiente', 'Vencida') THEN Saldo_Pendiente ELSE 0 END), 0) AS Saldo_Total_Pendiente,
-                COUNT(CASE WHEN Estado = 'Vencida' AND Saldo_Pendiente > 0 THEN 1 END) AS Facturas_Vencidas
+                COALESCE(SUM(CASE WHEN Estado IN ('Pendiente', 'Vencida') AND Saldo_Pendiente > 0 THEN Saldo_Pendiente ELSE 0 END), 0) AS Saldo_Total_Pendiente,
+                COUNT(CASE WHEN Saldo_Pendiente > 0 AND (Estado = 'Vencida' OR (Estado = 'Pendiente' AND Fecha_Vencimiento < CURDATE())) THEN 1 END) AS Facturas_Vencidas
             FROM cuentas_por_cobrar
+            WHERE Estado != 'Anulada'
         """)
         cxc_res = cursor.fetchone() or {}
         saldo_pendiente = cxc_res.get('Saldo_Total_Pendiente', 0)

@@ -358,10 +358,11 @@
 
     .alert-flotante {
         position: fixed;
-        top: 20px;
+        top: calc(var(--navbar-height, 60px) + 12px);
         right: 20px;
-        z-index: 1100;
+        z-index: 1025;
         min-width: 300px;
+        max-width: calc(100vw - 24px);
         box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
     }
 

@@ -194,6 +194,7 @@
         </div>
 
         <div class="col-12 col-md-5">
+            {% set es_entrada_bodega = (movimiento.ID_TipoMovimiento == 13) %}
             <!-- Resumen del Movimiento -->
             <div class="card mb-2 mb-md-3">
                 <div class="card-header bg-success text-white py-2 py-md-3">
@@ -212,6 +213,16 @@
                                 </small>
                             </div>
                         </div>
+                        {% if es_entrada_bodega %}
+                        <div class="col-6">
+                            <div class="bg-light p-2 p-md-3 rounded">
+                                <h4 class="h5 h4-md text-success mb-0">
+                                    {{ detalles|sum(attribute='Cantidad')|float | cantidad }}
+                                </h4>
+                                <small class="text-muted d-block d-md-inline">total cantidad</small>
+                            </div>
+                        </div>
+                        {% else %}
                         <div class="col-6">
                             <div class="bg-light p-2 p-md-3 rounded">
                                 <h4 class="h5 h4-md text-success mb-0">
@@ -220,6 +231,7 @@
                                 <small class="text-muted d-block d-md-inline">total movimiento</small>
                             </div>
                         </div>
+                        {% endif %}
                     </div>
                 </div>
             </div>
@@ -273,6 +285,7 @@
             </h5>
         </div>
         <div class="card-body p-0">
+            {% set es_entrada_bodega = (movimiento.ID_TipoMovimiento == 13) %}
             {% if detalles %}
             <!-- Vista móvil: Tarjetas de productos -->
             <div class="d-block d-md-none">
@@ -291,6 +304,7 @@
                     
                     <h6 class="mb-2 fw-bold">{{ det.Producto_Nombre }}</h6>
                     
+                    {% if not es_entrada_bodega %}
                     <div class="row g-2 mt-2">
                         <div class="col-6">
                             <div class="bg-light p-2 rounded text-center">
@@ -309,6 +323,7 @@
                             </div>
                         </div>
                     </div>
+                    {% endif %}
                 </div>
                 {% endfor %}
             </div>
@@ -320,10 +335,12 @@
                         <tr>
                             <th width="5%" class="text-center">#</th>
                             <th width="15%">Código</th>
-                            <th width="40%">Producto</th>
-                            <th width="10%" class="text-center">Cantidad</th>
+                            <th width="{{ '60%' if es_entrada_bodega else '40%' }}">Producto</th>
+                            <th width="{{ '20%' if es_entrada_bodega else '10%' }}" class="text-center">Cantidad</th>
+                            {% if not es_entrada_bodega %}
                             <th width="15%" class="text-end">Precio Unitario</th>
                             <th width="15%" class="text-end">Subtotal</th>
+                            {% endif %}
                         </tr>
                     </thead>
                     <tbody>
@@ -341,15 +358,18 @@
                                     {{ det.Cantidad|float | cantidad }}
                                 </span>
                             </td>
+                            {% if not es_entrada_bodega %}
                             <td class="text-end text-danger fw-bold">
                                 C${{ det.Precio_Unitario|float | cantidad }}
                             </td>
                             <td class="text-end fw-bold text-primary">
                                 C${{ det.Subtotal|float | cantidad }}
                             </td>
+                            {% endif %}
                         </tr>
                         {% endfor %}
                     </tbody>
+                    {% if not es_entrada_bodega %}
                     <tfoot class="table-info">
                         <tr>
                             <td colspan="5" class="text-end fw-bold">TOTAL MOVIMIENTO:</td>
@@ -358,6 +378,7 @@
                             </td>
                         </tr>
                     </tfoot>
+                    {% endif %}
                 </table>
             </div>
 

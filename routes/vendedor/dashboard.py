@@ -194,7 +194,8 @@ def vendedor_dashboard():
                 SELECT ID_Ruta FROM asignacion_vendedores 
                 WHERE ID_Usuario = %s AND Estado = 'Activa'
             )
-              AND cxc.Estado = 'Pendiente'
+              AND cxc.Estado IN ('Pendiente', 'Vencida')
+              AND cxc.Saldo_Pendiente > 0
               AND cxc.Fecha_Vencimiento BETWEEN CURDATE() AND DATE_ADD(CURDATE(), INTERVAL 7 DAY)
         """, (user_id,))
         result = cursor.fetchone()
@@ -252,7 +253,15 @@ def vendedor_dashboard():
         
         # 10. Tabla: clientes con Cartera Vencida
         cursor.execute("""
-            SELECT c.ID_Cliente, c.Nombre, c.Telefono, cxc.Num_Documento, 
+            SELECT c.ID_Cliente, c.Nombre, c.Telefono,
+                   COALESCE(
+                       NULLIF(TRIM(cxc.Num_Documento), ''),
+                       CASE
+                           WHEN cxc.ID_FacturaRuta IS NOT NULL THEN CONCAT('FAC-R', cxc.ID_FacturaRuta)
+                           WHEN cxc.ID_Factura IS NOT NULL THEN CONCAT('FAC-', LPAD(cxc.ID_Factura, 5, '0'))
+                           ELSE CONCAT('CXC-', cxc.ID_Movimiento)
+                       END
+                   ) AS Num_Documento,
                    cxc.Saldo_Pendiente, cxc.Fecha_Vencimiento,
                    DATEDIFF(CURDATE(), cxc.Fecha_Vencimiento) as Dias_Vencido
             FROM cuentas_por_cobrar cxc
@@ -261,7 +270,8 @@ def vendedor_dashboard():
                 SELECT ID_Ruta FROM asignacion_vendedores 
                 WHERE ID_Usuario = %s AND Estado = 'Activa'
             )
-              AND cxc.Estado = 'Pendiente'
+              AND cxc.Estado IN ('Pendiente', 'Vencida')
+              AND cxc.Saldo_Pendiente > 0
               AND cxc.Fecha_Vencimiento < CURDATE()
             ORDER BY cxc.Fecha_Vencimiento ASC
             LIMIT 10
@@ -330,7 +340,8 @@ def vendedor_dashboard():
                 SELECT ID_Ruta FROM asignacion_vendedores 
                 WHERE ID_Usuario = %s AND Estado = 'Activa'
             )
-              AND cxc.Estado = 'Pendiente'
+              AND cxc.Estado IN ('Pendiente', 'Vencida')
+              AND cxc.Saldo_Pendiente > 0
         """, (user_id,))
         resumen_cartera = cursor.fetchone()
 
@@ -347,12 +358,26 @@ def vendedor_dashboard():
             })
             
         if len(clientes_vencidos) > 0:
+            total_facturas_vencidas = len(clientes_vencidos)
+            clientes_unicos = len({c['ID_Cliente'] for c in clientes_vencidos})
+            txt_fact = 'factura vencida' if total_facturas_vencidas == 1 else 'facturas vencidas'
+            txt_cli = 'cliente' if clientes_unicos == 1 else 'clientes'
             alertas.append({
                 'tipo': 'danger',
-                'titulo': 'Clientes con Cartera Vencida',
-                'mensaje': f"Hay {len(clientes_vencidos)} clientes en tus rutas asignadas con facturas vencidas.",
-                'icono': 'fas fa-user-slash',
+                'titulo': 'Facturas Pendientes Vencidas',
+                'mensaje': f"Hay {total_facturas_vencidas} {txt_fact} de {clientes_unicos} {txt_cli} en tus rutas asignadas.",
+                'icono': 'fas fa-file-invoice-dollar',
                 'enlace': '#seccion-clientes-vencidos'
+            })
+
+        if cobros_proximos and cobros_proximos > 0:
+            txt_prox = 'factura pendiente vence' if cobros_proximos == 1 else 'facturas pendientes vencen'
+            alertas.append({
+                'tipo': 'info',
+                'titulo': 'Facturas Próximas a Vencer (7 días)',
+                'mensaje': f"{cobros_proximos} {txt_prox} en los próximos 7 días por un total de C$ {float(monto_proximo or 0):,.2f}.",
+                'icono': 'fas fa-clock',
+                'enlace': url_for('vendedor.vendedor_clientes')
             })
             
     return render_template('vendedor/dashboard.html',

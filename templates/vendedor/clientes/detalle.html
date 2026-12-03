@@ -162,6 +162,50 @@
                     <div class="tab-content p-3" id="detalleTabsContent">
                         <!-- PESTAÑA: FACTURAS -->
                         <div class="tab-pane fade show active" id="facturas" role="tabpanel" aria-labelledby="facturas-tab">
+                            {% if facturas_pendientes and facturas_pendientes|length > 0 %}
+                            <div class="alert alert-danger border-0 shadow-sm mb-3 p-3">
+                                <div class="d-flex justify-content-between align-items-center mb-2">
+                                    <h6 class="mb-0 fw-bold text-danger">
+                                        <i class="bi bi-exclamation-triangle-fill me-2"></i>
+                                        Facturas Pendientes / Vencidas ({{ facturas_pendientes|length }})
+                                    </h6>
+                                </div>
+                                <div class="table-responsive bg-white rounded">
+                                    <table class="table table-sm table-hover align-middle mb-0">
+                                        <thead class="table-light">
+                                            <tr>
+                                                <th>Documento</th>
+                                                <th>Emisión</th>
+                                                <th>Vencimiento</th>
+                                                <th class="text-end">Saldo Pendiente</th>
+                                                <th class="text-center">Estado</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {% for fp in facturas_pendientes %}
+                                            <tr>
+                                                <td class="fw-bold">{{ fp.Num_Documento }}</td>
+                                                <td class="small">{{ fp.Fecha.strftime('%d/%m/%Y') if fp.Fecha else 'N/A' }}</td>
+                                                <td class="small">
+                                                    {{ fp.Fecha_Vencimiento.strftime('%d/%m/%Y') if fp.Fecha_Vencimiento else 'N/A' }}
+                                                </td>
+                                                <td class="text-end fw-bold text-danger">
+                                                    C${{ "{:,.2f}".format(fp.Saldo_Pendiente) }}
+                                                </td>
+                                                <td class="text-center">
+                                                    {% if fp.Dias_Vencido > 0 %}
+                                                    <span class="badge bg-danger">Vencida ({{ fp.Dias_Vencido }}d)</span>
+                                                    {% else %}
+                                                    <span class="badge bg-warning text-dark">Pendiente</span>
+                                                    {% endif %}
+                                                </td>
+                                            </tr>
+                                            {% endfor %}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+                            {% endif %}
                             <div class="table-responsive">
                                 <table class="table table-hover align-middle mb-0">
                                     <thead class="table-light">

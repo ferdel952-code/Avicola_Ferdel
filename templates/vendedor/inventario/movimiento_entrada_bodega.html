@@ -80,41 +80,16 @@
                         <thead class="table-light">
                             <tr>
                                 <th width="5%" class="text-center">#</th>
-                                <th width="35%">Producto</th>
-                                <th width="15%">Código</th>
-                                <th width="15%">Cantidad</th>
-                                <th width="20%">Precio Ruta</th>
-                                <th width="10%">Acciones</th>
+                                <th width="45%">Producto</th>
+                                <th width="18%">Código</th>
+                                <th width="20%">Cantidad</th>
+                                <th width="12%">Acciones</th>
                             </tr>
                         </thead>
                         <tbody id="productosBody">
                             <!-- Las filas desktop se insertarán aquí -->
                         </tbody>
-                        <tfoot>
-                            <tr class="table-info">
-                                <td colspan="4" class="text-end fw-bold">TOTAL:</td>
-                                <td>
-                                    <div class="input-group input-group-sm">
-                                        <span class="input-group-text">C$</span>
-                                        <input type="text" id="totalSubtotal" class="form-control form-control-sm fw-bold" readonly value="0.00">
-                                    </div>
-                                </td>
-                                <td></td>
-                            </tr>
-                        </tfoot>
                     </table>
-                </div>
-
-                <!-- Resumen total para móvil -->
-                <div class="d-block d-lg-none mb-3">
-                    <div class="card bg-light">
-                        <div class="card-body p-2">
-                            <div class="d-flex justify-content-between align-items-center">
-                                <span class="fw-bold">TOTAL ENTRADA:</span>
-                                <span class="h5 text-success mb-0">C$ <span id="totalMovil">0.00</span></span>
-                            </div>
-                        </div>
-                    </div>
                 </div>
 
                 <!-- Observaciones -->
@@ -155,8 +130,7 @@
                         <option value="">Seleccionar producto...</option>
                         {% for producto in productos %}
                         <option value="{{ producto.ID_Producto }}" 
-                                data-codigo="{{ producto.COD_Producto }}"
-                                data-precio="{{ producto.Precio_Ruta }}">
+                                data-codigo="{{ producto.COD_Producto }}">
                             {{ producto.Nombre_Producto }} - {{ producto.Categoria }}
                         </option>
                         {% endfor %}
@@ -164,27 +138,16 @@
                     <div class="invalid-feedback">Debe seleccionar un producto</div>
                 </div>
                 <div class="row g-2">
-                    <div class="col-4">
+                    <div class="col-6">
                         <label class="form-label small fw-bold">Código</label>
                         <input type="text" class="form-control form-control-sm codigo-movil bg-light" readonly>
                     </div>
-                    <div class="col-4">
+                    <div class="col-6">
                         <label class="form-label small fw-bold">Cantidad</label>
                         <input type="number" name="cantidad[]" class="form-control form-control-sm cantidad-movil" 
                                step="0.01" min="0.01" value="">
                         <div class="invalid-feedback">Cantidad debe ser mayor a 0</div>
                     </div>
-                    <div class="col-4">
-                        <label class="form-label small fw-bold">Precio</label>
-                        <div class="input-group input-group-sm">
-                            <span class="input-group-text">C$</span>
-                            <input type="number" name="precio[]" class="form-control form-control-sm precio-movil" 
-                                   step="0.01" min="0" readonly>
-                        </div>
-                    </div>
-                </div>
-                <div class="mt-2 text-end">
-                    <small class="text-muted">Subtotal: C$ <span class="subtotal-movil">0.00</span></small>
                 </div>
             </div>
         </div>
@@ -200,8 +163,7 @@
                 <option value="">Seleccionar producto...</option>
                 {% for producto in productos %}
                 <option value="{{ producto.ID_Producto }}" 
-                        data-codigo="{{ producto.COD_Producto }}"
-                        data-precio="{{ producto.Precio_Ruta }}">
+                        data-codigo="{{ producto.COD_Producto }}">
                     {{ producto.Nombre_Producto }} - {{ producto.Categoria }}
                 </option>
                 {% endfor %}
@@ -215,13 +177,6 @@
             <input type="number" name="cantidad[]" class="form-control form-control-sm cantidad" 
                    step="0.01" min="0.01" value="">
             <div class="invalid-feedback">Cantidad debe ser mayor a 0</div>
-        </td>
-        <td>
-            <div class="input-group input-group-sm">
-                <span class="input-group-text">C$</span>
-                <input type="number" name="precio[]" class="form-control form-control-sm precio" 
-                       step="0.01" min="0" readonly>
-            </div>
         </td>
         <td class="text-center align-middle">
             <div class="btn-group btn-group-sm">
@@ -334,7 +289,6 @@ function eliminarFilaMovil(boton) {
     if (items.length > 1 && fila) {
         fila.remove();
         actualizarNumeracionMovil();
-        calcularTotalesMovil();
         limpiarErrores();
         
         // Si queda solo una fila, ocultar su botón eliminar
@@ -365,66 +319,26 @@ document.addEventListener('change', function(e) {
         
         const selectedOption = e.target.options[e.target.selectedIndex];
         const codigoInput = fila.querySelector('.codigo-movil');
-        const precioInput = fila.querySelector('.precio-movil');
         
         if (e.target.value) {
             if (codigoInput) {
                 codigoInput.value = selectedOption?.dataset?.codigo || 'N/A';
             }
-            if (precioInput) {
-                precioInput.value = selectedOption?.dataset?.precio || 0;
-            }
             e.target.classList.remove('is-invalid');
         } else {
             if (codigoInput) codigoInput.value = '';
-            if (precioInput) precioInput.value = '';
         }
-        calcularTotalesMovil();
     }
 });
 
 document.addEventListener('input', function(e) {
     if (e.target && e.target.classList.contains('cantidad-movil')) {
-        const fila = e.target.closest('.producto-movil-item');
-        if (!fila) return;
-        
         const cantidad = parseFloat(e.target.value) || 0;
-        const precioInput = fila.querySelector('.precio-movil');
-        const precio = parseFloat(precioInput?.value) || 0;
-        const subtotal = cantidad * precio;
-        
-        const subtotalSpan = fila.querySelector('.subtotal-movil');
-        if (subtotalSpan) {
-            subtotalSpan.textContent = subtotal.toFixed(2);
-        }
-        
         if (cantidad > 0) {
             e.target.classList.remove('is-invalid');
         }
-        
-        calcularTotalesMovil();
     }
 });
-
-function calcularTotalesMovil() {
-    let total = 0;
-    const items = document.querySelectorAll('.producto-movil-item');
-    
-    items.forEach(item => {
-        const cantidadInput = item.querySelector('.cantidad-movil');
-        const precioInput = item.querySelector('.precio-movil');
-        
-        const cantidad = parseFloat(cantidadInput?.value) || 0;
-        const precio = parseFloat(precioInput?.value) || 0;
-        total += cantidad * precio;
-    });
-    
-    const totalMovil = document.getElementById('totalMovil');
-    const totalSubtotal = document.getElementById('totalSubtotal');
-    
-    if (totalMovil) totalMovil.textContent = total.toFixed(2);
-    if (totalSubtotal) totalSubtotal.value = total.toFixed(2);
-}
 
 // ============================================
 // FUNCIONES PARA VISTA DESKTOP
@@ -460,7 +374,6 @@ function eliminarFila(boton) {
     if (tbody.children.length > 1 && fila) {
         fila.remove();
         actualizarNumeracionDesktop();
-        calcularTotalesDesktop();
         limpiarErrores();
         
         // Mostrar/ocultar botones eliminar según corresponda
@@ -491,21 +404,15 @@ document.addEventListener('change', function(e) {
         
         const selectedOption = e.target.options[e.target.selectedIndex];
         const codigoInput = fila.querySelector('.codigo-producto');
-        const precioInput = fila.querySelector('.precio');
         
         if (e.target.value) {
             if (codigoInput) {
                 codigoInput.value = selectedOption?.dataset?.codigo || 'N/A';
             }
-            if (precioInput) {
-                precioInput.value = selectedOption?.dataset?.precio || 0;
-            }
             e.target.classList.remove('is-invalid');
         } else {
             if (codigoInput) codigoInput.value = '';
-            if (precioInput) precioInput.value = '';
         }
-        calcularTotalesDesktop();
     }
 });
 
@@ -515,29 +422,8 @@ document.addEventListener('input', function(e) {
         if (cantidad > 0) {
             e.target.classList.remove('is-invalid');
         }
-        calcularTotalesDesktop();
     }
 });
-
-function calcularTotalesDesktop() {
-    let total = 0;
-    const filas = document.querySelectorAll('#productosBody tr');
-    
-    filas.forEach(fila => {
-        const cantidadInput = fila.querySelector('.cantidad');
-        const precioInput = fila.querySelector('.precio');
-        
-        const cantidad = parseFloat(cantidadInput?.value) || 0;
-        const precio = parseFloat(precioInput?.value) || 0;
-        total += cantidad * precio;
-    });
-    
-    const totalSubtotal = document.getElementById('totalSubtotal');
-    const totalMovil = document.getElementById('totalMovil');
-    
-    if (totalSubtotal) totalSubtotal.value = total.toFixed(2);
-    if (totalMovil) totalMovil.textContent = total.toFixed(2);
-}
 
 // ============================================
 // VALIDACIÓN DEL FORMULARIO
@@ -648,13 +534,11 @@ document.getElementById('formEntrada')?.addEventListener('submit', function(e) {
     this.submit();
 });
 
-// Sincronizar totales al cambiar tamaño de ventana
+// Limpiar errores al cambiar tamaño de ventana
 let timeoutId;
 window.addEventListener('resize', function() {
     clearTimeout(timeoutId);
     timeoutId = setTimeout(function() {
-        calcularTotalesDesktop();
-        calcularTotalesMovil();
         limpiarErrores();
     }, 250);
 });

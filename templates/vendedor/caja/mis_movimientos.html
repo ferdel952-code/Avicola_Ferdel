@@ -631,8 +631,9 @@
         // ============================================
         function showNotification(message, type) {
             const alertDiv = document.createElement('div');
-            alertDiv.className = `alert alert-${type} alert-dismissible fade show position-fixed top-0 end-0 m-3 shadow`;
-            alertDiv.style.zIndex = '9999';
+            alertDiv.className = `alert alert-${type} alert-dismissible fade show position-fixed end-0 me-3 shadow notificacion-flotante`;
+            alertDiv.style.top = 'calc(var(--navbar-height, 60px) + 12px)';
+            alertDiv.style.zIndex = '1025';
             alertDiv.style.minWidth = '300px';
             alertDiv.innerHTML = `
             <div class="d-flex align-items-center">
