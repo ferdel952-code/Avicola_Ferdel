@@ -190,31 +190,66 @@
         margin-bottom: 0.35rem;
     }
 
-    /* Tabla Moderna */
+    /* Tabla Moderna y Contenedor Adaptable */
+    .compras-table-wrapper {
+        width: 100%;
+        max-height: 68vh;
+        overflow-x: auto;
+        overflow-y: auto;
+        -webkit-overflow-scrolling: touch;
+        position: relative;
+    }
+
+    .compras-table-wrapper::-webkit-scrollbar {
+        height: 8px;
+        width: 8px;
+    }
+
+    .compras-table-wrapper::-webkit-scrollbar-track {
+        background: #f1f5f9;
+    }
+
+    .compras-table-wrapper::-webkit-scrollbar-thumb {
+        background: #cbd5e1;
+        border-radius: 999px;
+    }
+
+    .compras-table-wrapper::-webkit-scrollbar-thumb:hover {
+        background: #94a3b8;
+    }
+
     .table-modern {
         border-collapse: separate;
         border-spacing: 0;
         width: 100%;
+        min-width: 860px !important;
+        margin-bottom: 0;
     }
 
     .table-modern thead th {
         background-color: #f8fafc;
         color: #334155;
         font-weight: 700;
-        font-size: 0.75rem;
+        font-size: 0.72rem;
         text-transform: uppercase;
-        letter-spacing: 0.05em;
-        padding: 0.95rem 1rem;
+        letter-spacing: 0.04em;
+        padding: 0.8rem 0.65rem !important;
         border-bottom: 2px solid var(--slate-200);
         white-space: nowrap;
+        position: sticky;
+        top: 0;
+        z-index: 3;
+        box-shadow: inset 0 -1px 0 var(--slate-200);
     }
 
     .table-modern tbody td {
-        padding: 0.9rem 1rem;
+        padding: 0.72rem 0.65rem !important;
         vertical-align: middle;
         color: #1e293b;
-        font-size: 0.875rem;
+        font-size: 0.85rem;
         border-bottom: 1px solid #f1f5f9;
+        max-width: none !important;
+        overflow: visible !important;
     }
 
     .table-modern tbody tr {
@@ -231,22 +266,79 @@
     }
 
     .table-modern tfoot td {
-        padding: 0.85rem 1rem;
+        padding: 0.75rem 0.65rem !important;
         background-color: #f8fafc;
         border-top: 2px solid var(--slate-200);
         color: var(--slate-800);
+        white-space: nowrap;
+        position: sticky;
+        bottom: 0;
+        z-index: 2;
+        box-shadow: inset 0 1px 0 var(--slate-200);
+    }
+
+    /* Celdas con truncado elegante para evitar desbordamientos */
+    .cell-nowrap {
+        white-space: nowrap;
+    }
+
+    .cell-truncate {
+        display: block;
+        max-width: 220px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .cell-truncate-sm {
+        display: inline-block;
+        max-width: 130px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        vertical-align: middle;
+    }
+
+    .cell-money {
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+    }
+
+    @media (max-width: 1399.98px) {
+        .cell-truncate {
+            max-width: 170px;
+        }
+        .cell-truncate-sm {
+            max-width: 110px;
+        }
+    }
+
+    @media (max-width: 767.98px) {
+        .compras-table-wrapper {
+            max-height: 62vh;
+        }
+        .table-modern {
+            min-width: 780px !important;
+        }
+        .table-modern thead th,
+        .table-modern tbody td,
+        .table-modern tfoot td {
+            padding: 0.6rem 0.5rem !important;
+            font-size: 0.8rem !important;
+        }
     }
 
     /* Badges estilizados de alto contraste */
     .badge-modern {
-        padding: 0.4rem 0.75rem;
+        padding: 0.32rem 0.6rem;
         border-radius: 8px;
         font-weight: 700;
-        font-size: 0.75rem;
+        font-size: 0.72rem;
         letter-spacing: 0.02em;
         display: inline-flex;
         align-items: center;
-        gap: 0.35rem;
+        gap: 0.3rem;
+        white-space: nowrap;
     }
 
     .badge-contado {
@@ -643,19 +735,19 @@
 
         <!-- Tabla -->
         <div class="card-body p-0">
-            <div class="table-responsive">
+            <div class="table-responsive compras-table-wrapper">
                 <table class="table table-hover table-modern align-middle mb-0" id="dataTable">
                     <thead>
                         <tr>
-                            <th style="width: 110px;">Fecha</th>
-                            <th>Factura</th>
+                            <th style="width: 105px;">Fecha</th>
+                            <th style="width: 125px;">Factura</th>
                             <th>Proveedor</th>
-                            <th style="width: 110px;" class="text-center">Tipo</th>
+                            <th style="width: 120px;" class="text-center">Tipo</th>
                             <th style="width: 85px;" class="text-center">Productos</th>
-                            <th style="width: 135px;" class="text-end">Total</th>
-                            <th>Usuario</th>
+                            <th style="width: 125px;" class="text-end">Total</th>
+                            <th style="width: 115px;">Usuario</th>
                             <th style="width: 100px;" class="text-center">Estado</th>
-                            <th style="width: 140px;" class="text-center">Acciones</th>
+                            <th style="width: 135px;" class="text-center">Acciones</th>
                         </tr>
                     </thead>
                     <tbody id="tableBody">
@@ -667,26 +759,29 @@
                             data-tipo="{{ compra.Tipo_Compra or 'CONTADO' }}"
                             data-productos="{{ compra.Total_Productos or 0 }}"
                             data-total="{{ compra.Total_Compra or 0 }}">
-                            <td>
+                            <td class="cell-nowrap">
                                 <div class="fw-semibold text-slate-800">
                                     <i class="far fa-calendar-alt text-slate-400 me-1"></i>{{
                                     compra.Fecha.strftime('%d/%m/%Y') if compra.Fecha else 'N/A' }}
                                 </div>
                             </td>
-                            <td>
+                            <td class="cell-nowrap">
                                 {% if compra.N_Factura_Externa %}
-                                <span class="badge bg-light text-dark border font-monospace">
-                                    <i class="fas fa-file-invoice me-1 text-slate-500"></i>
-                                    {{ compra.N_Factura_Externa }}
+                                <span class="badge bg-light text-dark border font-monospace cell-truncate-sm"
+                                    title="{{ compra.N_Factura_Externa }}">
+                                    <i class="fas fa-file-invoice me-1 text-slate-500"></i>{{ compra.N_Factura_Externa }}
                                 </span>
                                 {% else %}
-                                <span class="text-slate-400 small italic">Sin factura</span>
+                                <span class="text-slate-400 small fst-italic">Sin factura</span>
                                 {% endif %}
                             </td>
                             <td>
-                                <div class="fw-bold text-slate-800">{{ compra.Proveedor or 'Proveedor General' }}</div>
+                                <div class="fw-bold text-slate-800 cell-truncate"
+                                    title="{{ compra.Proveedor or 'Proveedor General' }}">
+                                    {{ compra.Proveedor or 'Proveedor General' }}
+                                </div>
                             </td>
-                            <td class="text-center">
+                            <td class="text-center cell-nowrap">
                                 {% if compra.Tipo_Compra == 'CONTADO' %}
                                 {% if compra.Metodo_Pago and ('TRANSF' in compra.Metodo_Pago|upper or 'DEPOS' in
                                 compra.Metodo_Pago|upper or 'TARJETA' in compra.Metodo_Pago|upper) %}
@@ -707,23 +802,24 @@
                                 </span>
                                 {% endif %}
                             </td>
-                            <td class="text-center">
+                            <td class="text-center cell-nowrap">
                                 <span
                                     class="badge bg-slate-100 text-slate-800 border border-slate-300 fw-bold px-2 py-1">
                                     <i class="fas fa-boxes text-slate-500 me-1"></i>{{ compra.Total_Productos or 0 }}
                                 </span>
                             </td>
-                            <td class="text-end fw-bold text-success money-value font-monospace"
-                                style="font-size: 0.95rem;" data-value="{{ compra.Total_Compra or 0 }}">
+                            <td class="text-end fw-bold text-success money-value font-monospace cell-money"
+                                style="font-size: 0.9rem;" data-value="{{ compra.Total_Compra or 0 }}">
                                 C$ {{ "{:,.2f}".format(compra.Total_Compra or 0) }}
                             </td>
-                            <td>
-                                <span class="text-slate-700 small">
+                            <td class="cell-nowrap">
+                                <span class="text-slate-700 small cell-truncate-sm"
+                                    title="{{ compra.Usuario_Creacion or 'Sistema' }}">
                                     <i class="fas fa-user-circle text-slate-400 me-1"></i>{{ compra.Usuario_Creacion or
                                     'Sistema' }}
                                 </span>
                             </td>
-                            <td class="text-center">
+                            <td class="text-center cell-nowrap">
                                 {% if compra.Estado_Formateado == 'ACTIVA' %}
                                 <span class="badge-modern badge-activa">
                                     <i class="fas fa-check-circle"></i> ACTIVA
@@ -734,25 +830,25 @@
                                 </span>
                                 {% endif %}
                             </td>
-                            <td class="text-center">
+                            <td class="text-center cell-nowrap">
                                 <div class="btn-group btn-group-sm" role="group">
                                     <a href="{{ url_for('admin.admin_detalle_compra_completo', id_movimiento=compra.ID_Movimiento) }}"
                                         class="btn btn-outline-primary btn-action" title="Ver detalles completos">
                                         <i class="fas fa-eye"></i>
-                                        <span class="d-none d-md-inline ms-1">Ver</span>
+                                        <span class="d-none d-xl-inline ms-1">Ver</span>
                                     </a>
                                     {% if compra.Estado_Formateado == 'ACTIVA' %}
                                     <button type="button" class="btn btn-outline-danger btn-action btn-anular-compra"
                                         data-bs-toggle="modal" data-bs-target="#anularCompraModal"
                                         data-id="{{ compra.ID_Movimiento }}" title="Anular compra">
                                         <i class="fas fa-ban"></i>
-                                        <span class="d-none d-md-inline ms-1">Anular</span>
+                                        <span class="d-none d-xl-inline ms-1">Anular</span>
                                     </button>
                                     {% else %}
                                     <button class="btn btn-outline-secondary btn-action" disabled
                                         title="Compra anulada">
                                         <i class="fas fa-lock"></i>
-                                        <span class="d-none d-md-inline ms-1">Bloqueado</span>
+                                        <span class="d-none d-xl-inline ms-1">Bloqueado</span>
                                     </button>
                                     {% endif %}
                                 </div>
@@ -1030,9 +1126,6 @@
                     <span id="btnAnularSpinner" class="spinner-border spinner-border-sm ms-1" style="display: none;" role="status"></span>
                 </button>
             </div>
-        </div>
-    </div>
-</div>
         </div>
     </div>
 </div>
