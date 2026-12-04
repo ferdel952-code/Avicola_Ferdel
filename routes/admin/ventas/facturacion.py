@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
+import json
 import logging
-from decimal import Decimal
+import unicodedata
+from decimal import Decimal, InvalidOperation
 import threading
-import time as time_module
-import traceback
 from flask import render_template, redirect, session, url_for, request, flash, jsonify
 from flask_login import current_user, login_required
 from datetime import date, datetime, time, timedelta
@@ -11,12 +11,38 @@ from config.database import get_db_cursor
 from auth.decorators import admin_required, admin_or_bodega_required
 from helpers.bitacora import bitacora_decorator
 from .. import admin_bp
+from ..utils import get_empresa_id
+
+logger = logging.getLogger(__name__)
 
 _DESCUENTO_ADMIN_LOCK = threading.Lock()
 _COLUMNA_DESCUENTO_ADMIN_VERIFICADA = False
 
+
+def _normalizar_metodo_pago(nombre):
+    texto = (nombre or '').upper().strip()
+    return ''.join(
+        c for c in unicodedata.normalize('NFD', texto)
+        if unicodedata.category(c) != 'Mn'
+    )
+
+
+def _es_metodo_efectivo(nombre):
+    norm = _normalizar_metodo_pago(nombre)
+    return (
+        norm in ('EFECTIVO', 'EFECTIVO CORDOBAS', 'EFECTIVO DOLARES', 'CASH', 'CONTADO')
+        or 'EFECTIVO' in norm
+        or 'CASH' in norm
+    )
+
+
+def _es_metodo_saldo_favor(nombre):
+    norm = _normalizar_metodo_pago(nombre)
+    return 'SALDO A FAVOR' in norm
+
+
 def _asegurar_columna_descuento_facturacion(cursor):
-    """Asegura que la columna Descuento exista en facturacion sin bloqueos de concurrencia."""
+    """Verifica (con caché en memoria y solo lectura) si existe la columna Descuento en facturacion."""
     global _COLUMNA_DESCUENTO_ADMIN_VERIFICADA
     if _COLUMNA_DESCUENTO_ADMIN_VERIFICADA:
         return True
@@ -29,27 +55,11 @@ def _asegurar_columna_descuento_facturacion(cursor):
             if cursor.fetchone():
                 _COLUMNA_DESCUENTO_ADMIN_VERIFICADA = True
                 return True
-
-            try:
-                with get_db_cursor(True) as ddl_cursor:
-                    ddl_cursor.execute("SHOW COLUMNS FROM facturacion LIKE 'Descuento'")
-                    if not ddl_cursor.fetchone():
-                        ddl_cursor.execute(
-                            "ALTER TABLE facturacion ADD COLUMN Descuento DECIMAL(10,2) NOT NULL DEFAULT 0.00"
-                        )
-                _COLUMNA_DESCUENTO_ADMIN_VERIFICADA = True
-                return True
-            except Exception as ddl_err:
-                time_module.sleep(0.2)
-                cursor.execute("SHOW COLUMNS FROM facturacion LIKE 'Descuento'")
-                if cursor.fetchone():
-                    _COLUMNA_DESCUENTO_ADMIN_VERIFICADA = True
-                    return True
-                print(f"⚠️ No se pudo verificar/crear columna Descuento en facturacion: {ddl_err}")
-                return False
-        except Exception as e:
-            print(f"⚠️ No se pudo verificar/crear columna Descuento en facturacion: {e}")
             return False
+        except Exception as e:
+            logger.warning("No se pudo verificar columna Descuento en facturacion: %s", e)
+            return False
+
 
 @admin_bp.route('/api/ultimo_precio_cliente', methods=['GET'])
 @admin_or_bodega_required
@@ -64,25 +74,32 @@ def admin_ultimo_precio_cliente():
         return jsonify({'success': False, 'message': 'Parámetros faltantes'}), 400
         
     try:
-        with get_db_cursor(True) as cursor:
+        id_empresa = get_empresa_id()
+        with get_db_cursor(commit=False) as cursor:
             # Consultar en ambos tipos de facturas (Admin y Ruta) el último precio de este cliente
             cursor.execute("""
                 SELECT Precio FROM (
                     SELECT df.Costo AS Precio, f.Fecha_Creacion
                     FROM detalle_facturacion df
                     INNER JOIN facturacion f ON df.ID_Factura = f.ID_Factura
-                    WHERE f.IDCliente = %s AND df.ID_Producto = %s AND f.Estado = 'Activa'
+                    WHERE f.IDCliente = %s
+                      AND df.ID_Producto = %s
+                      AND f.Estado = 'Activa'
+                      AND f.ID_Empresa = %s
                     
                     UNION ALL
                     
                     SELECT dfr.Precio, fr.Fecha_Creacion
                     FROM detalle_facturacion_ruta dfr
                     INNER JOIN facturacion_ruta fr ON dfr.ID_FacturaRuta = fr.ID_FacturaRuta
-                    WHERE fr.ID_Cliente = %s AND dfr.ID_Producto = %s AND fr.Estado = 'Activa'
+                    WHERE fr.ID_Cliente = %s
+                      AND dfr.ID_Producto = %s
+                      AND fr.Estado = 'Activa'
+                      AND fr.ID_Empresa = %s
                 ) AS combinado
                 ORDER BY Fecha_Creacion DESC
                 LIMIT 1
-            """, (id_cliente, id_producto, id_cliente, id_producto))
+            """, (id_cliente, id_producto, id_empresa, id_cliente, id_producto, id_empresa))
             row = cursor.fetchone()
             
             if row:
@@ -95,9 +112,9 @@ def admin_ultimo_precio_cliente():
                     'success': True,
                     'ultimo_precio': None
                 })
-    except Exception as e:
-        print(f"Error al obtener último precio del cliente (admin): {str(e)}")
-        return jsonify({'success': False, 'error': str(e)}), 500
+    except Exception:
+        logger.exception("Error al obtener último precio del cliente %s producto %s", id_cliente, id_producto)
+        return jsonify({'success': False, 'error': 'Error interno del servidor'}), 500
 
 
 def _parse_fecha_ymd(valor):
@@ -168,10 +185,11 @@ def admin_ventas_salidas():
         fecha_fin_valor = fecha_hasta.strftime('%Y-%m-%d') if fecha_hasta else ''
         hay_filtro_fecha = bool(fecha_desde or fecha_hasta)
 
+        id_empresa = get_empresa_id()
         with get_db_cursor(commit=False) as cursor:
-            # Construir condiciones WHERE dinámicamente
-            where_conditions = []
-            params = []
+            # Construir condiciones WHERE dinámicamente (siempre filtrado por empresa)
+            where_conditions = ["f.ID_Empresa = %s"]
+            params = [id_empresa]
 
             # Condiciones de fecha usando rango indexable [fecha_desde, fecha_hasta + 1 día)
             fecha_conditions = []
@@ -244,10 +262,11 @@ def admin_ventas_salidas():
                     cm.Descripcion as Tipo_Movimiento,
                     (SELECT COUNT(*) FROM detalle_facturacion df 
                      WHERE df.ID_Factura = f.ID_Factura) as Total_Productos,
-                    COALESCE((SELECT SUM(Total) FROM detalle_facturacion df 
-                     WHERE df.ID_Factura = f.ID_Factura), 0) as Total_Venta,
+                    GREATEST(0, COALESCE((SELECT SUM(Total) FROM detalle_facturacion df 
+                     WHERE df.ID_Factura = f.ID_Factura), 0) - COALESCE(f.Descuento, 0)) as Total_Venta,
                     CASE 
                         WHEN f.Credito_Contado = 1 THEN 'CRÉDITO'
+                        WHEN f.Credito_Contado = 2 THEN 'REPARTO'
                         WHEN f.Credito_Contado = 0 THEN 'CONTADO'
                         ELSE 'CONTADO'
                     END as Tipo_Venta_Formateado,
@@ -288,19 +307,26 @@ def admin_ventas_salidas():
 
             # Condición de fecha reutilizable para KPIs y estadísticas
             fecha_sql_and = (" AND " + " AND ".join(fecha_conditions)) if fecha_conditions else ""
-            fecha_sql_where = ("WHERE " + " AND ".join(fecha_conditions)) if fecha_conditions else ""
 
-            # ========== CONSULTAS DE RESUMEN FINANCIERO OPTIMIZADAS ==========
+            # ========== CONSULTAS DE RESUMEN FINANCIERO OPTIMIZADAS (NETO DE DESCUENTOS) ==========
             cursor.execute(f"""
                 SELECT 
-                    COALESCE(SUM(df.Total), 0) as Ventas_Totales,
-                    COALESCE(SUM(CASE WHEN f.Credito_Contado = 0 THEN df.Total ELSE 0 END), 0) as Ventas_Contado,
-                    COALESCE(SUM(CASE WHEN f.Credito_Contado IN (1, 2) THEN df.Total ELSE 0 END), 0) as Ventas_Credito
-                FROM facturacion f
-                INNER JOIN detalle_facturacion df ON f.ID_Factura = df.ID_Factura
-                WHERE f.Estado = 'Activa'
-                    {fecha_sql_and}
-            """, tuple(fecha_params))
+                    COALESCE(SUM(sub.Neto), 0) as Ventas_Totales,
+                    COALESCE(SUM(CASE WHEN sub.Credito_Contado = 0 THEN sub.Neto ELSE 0 END), 0) as Ventas_Contado,
+                    COALESCE(SUM(CASE WHEN sub.Credito_Contado IN (1, 2) THEN sub.Neto ELSE 0 END), 0) as Ventas_Credito
+                FROM (
+                    SELECT
+                        f.ID_Factura,
+                        f.Credito_Contado,
+                        GREATEST(0, COALESCE(SUM(df.Total), 0) - COALESCE(f.Descuento, 0)) AS Neto
+                    FROM facturacion f
+                    INNER JOIN detalle_facturacion df ON f.ID_Factura = df.ID_Factura
+                    WHERE f.Estado = 'Activa'
+                      AND f.ID_Empresa = %s
+                        {fecha_sql_and}
+                    GROUP BY f.ID_Factura, f.Credito_Contado, f.Descuento
+                ) sub
+            """, tuple([id_empresa] + fecha_params))
             res_ventas = cursor.fetchone() or {}
             ventas_totales = float(res_ventas.get('Ventas_Totales') or 0.0)
             ventas_contado_total = float(res_ventas.get('Ventas_Contado') or 0.0)
@@ -314,8 +340,9 @@ def admin_ventas_salidas():
                 FROM cuentas_por_cobrar cpc
                 INNER JOIN facturacion f ON cpc.ID_Factura = f.ID_Factura
                 WHERE f.Estado = 'Activa'
+                  AND f.ID_Empresa = %s
                     {fecha_sql_and}
-            """, tuple(fecha_params))
+            """, tuple([id_empresa] + fecha_params))
             res_creditos = cursor.fetchone() or {}
             creditos_pendientes = float(res_creditos.get('Creditos_Pendientes') or 0.0)
             creditos_cobrados = float(res_creditos.get('Creditos_Cobrados') or 0.0)
@@ -328,14 +355,22 @@ def admin_ventas_salidas():
             # ========== ESTADÍSTICAS PARA LAS VENTAS MOSTRADAS ==========
             cursor.execute(f"""
                 SELECT 
-                    f.Estado,
-                    COUNT(DISTINCT f.ID_Factura) as cantidad,
-                    COALESCE(SUM(df.Total), 0) as total_monto
-                FROM facturacion f
-                LEFT JOIN detalle_facturacion df ON f.ID_Factura = df.ID_Factura
-                {fecha_sql_where}
-                GROUP BY f.Estado
-            """, tuple(fecha_params))
+                    sub.Estado,
+                    COUNT(*) as cantidad,
+                    COALESCE(SUM(sub.Neto), 0) as total_monto
+                FROM (
+                    SELECT
+                        f.ID_Factura,
+                        f.Estado,
+                        GREATEST(0, COALESCE(SUM(df.Total), 0) - COALESCE(f.Descuento, 0)) AS Neto
+                    FROM facturacion f
+                    LEFT JOIN detalle_facturacion df ON f.ID_Factura = df.ID_Factura
+                    WHERE f.ID_Empresa = %s
+                        {fecha_sql_and}
+                    GROUP BY f.ID_Factura, f.Estado, f.Descuento
+                ) sub
+                GROUP BY sub.Estado
+            """, tuple([id_empresa] + fecha_params))
             estadisticas_estado = cursor.fetchall()
 
             # Calcular estadísticas para las ventas mostradas en la tabla
@@ -394,868 +429,815 @@ def admin_ventas_salidas():
                                  search_filtro=search_filtro,
 
                                  estadisticas_estado=estadisticas_estado)
-    except Exception as e:
-        flash(f'Error al cargar ventas: {str(e)}', 'error')
+    except Exception:
+        logger.exception("Error al cargar ventas y salidas")
+        flash('Error interno al cargar ventas', 'danger')
         return redirect(url_for('admin.admin_dashboard'))
+
+
+def _cargar_datos_formulario_venta(id_empresa):
+    """Carga los catálogos necesarios para renderizar el formulario GET de nueva venta."""
+    with get_db_cursor(commit=False) as cursor:
+        cursor.execute("""
+            SELECT ID_TipoMovimiento, Descripcion, Letra 
+            FROM catalogo_movimientos 
+            WHERE Descripcion LIKE '%Venta%' OR Letra = 'S' 
+            LIMIT 1
+        """)
+        tipo_movimiento = cursor.fetchone()
+        if not tipo_movimiento:
+            return None, 'Error: No se encontró el tipo de movimiento para ventas en el catálogo'
+
+        cursor.execute("""
+            SELECT 
+                c.ID_Cliente, 
+                c.Nombre, 
+                c.RUC_CEDULA, 
+                c.tipo_cliente,
+                c.perfil_cliente,
+                c.Saldo_Pendiente_Total,
+                c.Saldo_Anticipos,
+                r.Nombre_Ruta
+            FROM clientes c
+            LEFT JOIN rutas r ON c.ID_Ruta = r.ID_Ruta
+            WHERE c.Estado = 'ACTIVO' AND c.ID_Empresa = %s
+            ORDER BY c.perfil_cliente, c.Nombre
+        """, (id_empresa,))
+        clientes = cursor.fetchall()
+
+        cursor.execute("""
+            SELECT ID_Bodega, Nombre
+            FROM bodegas
+            WHERE ID_Empresa = %s AND LOWER(Estado) = 'activa'
+            ORDER BY ID_Bodega
+            LIMIT 1
+        """, (id_empresa,))
+        bodega_principal = cursor.fetchone()
+        if not bodega_principal:
+            return None, 'Error: No hay bodegas activas en el sistema'
+
+        cursor.execute("""
+            SELECT ID_Bodega, Nombre
+            FROM bodegas
+            WHERE ID_Empresa = %s AND LOWER(Estado) = 'activa'
+            ORDER BY Nombre
+        """, (id_empresa,))
+        todas_bodegas = cursor.fetchall()
+
+        cursor.execute("""
+            SELECT ID_Categoria, Descripcion 
+            FROM categorias_producto 
+            ORDER BY Descripcion
+        """)
+        categorias = cursor.fetchall()
+
+        cursor.execute("""
+            SELECT 
+                p.ID_Producto, 
+                p.COD_Producto, 
+                p.Descripcion, 
+                COALESCE(ib.Existencias, 0) as Existencias,
+                p.Precio_Mercado,
+                p.Precio_Mayorista,
+                p.Precio_Ruta,
+                p.ID_Categoria,
+                c.Descripcion as Categoria,
+                b.ID_Bodega,
+                b.Nombre as BodegaNombre
+            FROM productos p
+            LEFT JOIN categorias_producto c ON p.ID_Categoria = c.ID_Categoria
+            INNER JOIN inventario_bodega ib ON p.ID_Producto = ib.ID_Producto
+            INNER JOIN bodegas b ON ib.ID_Bodega = b.ID_Bodega
+            WHERE p.Estado = 'activo'
+              AND p.ID_Empresa = %s
+              AND b.ID_Empresa = %s
+              AND LOWER(b.Estado) = 'activa'
+              AND COALESCE(ib.Existencias, 0) > 0
+            ORDER BY c.Descripcion, p.Descripcion, b.Nombre
+        """, (id_empresa, id_empresa))
+        productos = cursor.fetchall()
+
+        cursor.execute(
+            "SELECT Nombre_Empresa, RUC, Direccion, Telefono FROM empresa WHERE ID_Empresa = %s",
+            (id_empresa,)
+        )
+        empresa_data = cursor.fetchone()
+
+        cursor.execute("""
+            SELECT ID_MetodoPago, Nombre 
+            FROM metodos_pago 
+            ORDER BY ID_MetodoPago
+        """)
+        metodos_pago = cursor.fetchall()
+
+    return {
+        'id_tipo_movimiento': tipo_movimiento['ID_TipoMovimiento'],
+        'clientes': clientes,
+        'bodega_principal': bodega_principal,
+        'todas_bodegas': todas_bodegas,
+        'categorias': categorias,
+        'productos': productos,
+        'empresa': empresa_data,
+        'metodos_pago': metodos_pago,
+    }, None
 
 
 @admin_bp.route('/ventas/crear', methods=['GET', 'POST'])
 @admin_or_bodega_required
 @bitacora_decorator("CREAR_VENTA")
 def admin_crear_venta():
+    id_empresa = get_empresa_id()
+    id_usuario = current_user.id
 
+    if not id_empresa:
+        flash('No se pudo determinar la empresa', 'danger')
+        return redirect(url_for('admin.admin_ventas_salidas'))
+
+    if not id_usuario:
+        flash('Usuario no autenticado', 'danger')
+        return redirect(url_for('admin.admin_ventas_salidas'))
+
+    # GET: cargar catálogos únicamente para renderizar el formulario
+    if request.method == 'GET':
+        try:
+            datos_form, err = _cargar_datos_formulario_venta(id_empresa)
+            if err:
+                flash(err, 'danger')
+                return redirect(url_for('admin.admin_ventas_salidas'))
+            return render_template('admin/ventas/crear_venta.html', **datos_form)
+        except Exception:
+            logger.exception("Error cargando formulario de nueva venta")
+            flash('Error interno al cargar el formulario de venta', 'danger')
+            return redirect(url_for('admin.admin_ventas_salidas'))
+
+    # POST: procesar venta sin ejecutar consultas innecesarias de renderizado GET
+    es_ajax = request.headers.get('X-Requested-With') == 'XMLHttpRequest'
     try:
-        # Obtener ID de empresa y usuario desde la sesión
-        id_empresa = session.get('id_empresa', 1)
-        id_usuario = current_user.id
-        
-        if not id_empresa:
-            flash('No se pudo determinar la empresa', 'error')
-            return redirect(url_for('admin.admin_ventas_salidas'))
-        
-        if not id_usuario:
-            flash('Usuario no autenticado', 'error')
-            return redirect(url_for('admin.admin_ventas_salidas'))
+        id_cliente = (request.form.get('id_cliente') or '').strip()
+        tipo_venta = request.form.get('tipo_venta')
+        observacion = request.form.get('observacion', '')
+        fecha_vencimiento = request.form.get('fecha_vencimiento', '')
 
-        with get_db_cursor(True) as cursor:
-            # Obtener el ID_TipoMovimiento para VENTAS
+        try:
+            descuento = max(0.0, float(request.form.get('descuento', '0') or 0))
+        except (ValueError, TypeError):
+            descuento = 0.0
+
+        metodos_pago_ids = request.form.getlist('metodo_pago_id[]')
+        montos_pago = request.form.getlist('monto_pago[]')
+        referencias_pago = request.form.getlist('referencia_pago[]')
+
+        productos_ids = request.form.getlist('producto_id[]')
+        bodegas_ids = request.form.getlist('bodega_id[]')
+        cantidades = request.form.getlist('cantidad[]')
+        precios = request.form.getlist('precio[]')
+        es_extra_list = request.form.getlist('es_extra[]')
+        es_bonificacion_list = request.form.getlist('es_bonificacion[]')
+        cantidad_sueltos_list = request.form.getlist('cantidad_sueltos[]')
+
+        if not id_cliente or not tipo_venta:
+            raise ValueError('Cliente y tipo de venta son obligatorios')
+
+        if not productos_ids:
+            raise ValueError('Debe agregar al menos un producto a la venta')
+
+        with get_db_cursor(commit=True) as cursor:
+            # Tipo de movimiento de venta
             cursor.execute("""
-                SELECT ID_TipoMovimiento, Descripcion, Letra 
-                FROM catalogo_movimientos 
-                WHERE Descripcion LIKE '%Venta%' OR Letra = 'S' 
+                SELECT ID_TipoMovimiento
+                FROM catalogo_movimientos
+                WHERE Descripcion LIKE '%Venta%' OR Letra = 'S'
                 LIMIT 1
             """)
-            tipo_movimiento = cursor.fetchone()
-            
-            if not tipo_movimiento:
-                flash('Error: No se encontró el tipo de movimiento para ventas en el catálogo', 'error')
-                return redirect(url_for('admin.admin_ventas_salidas'))
-            
-            id_tipo_movimiento = tipo_movimiento['ID_TipoMovimiento']
-            
-            # Obtener clientes con su perfil y saldo pendiente
+            tipo_mov_row = cursor.fetchone()
+            if not tipo_mov_row:
+                raise ValueError('No se encontró el tipo de movimiento para ventas en el catálogo')
+            id_tipo_movimiento = tipo_mov_row['ID_TipoMovimiento']
+
+            # Bodegas activas de la empresa (para validar pertenencia y bodega principal)
+            cursor.execute("""
+                SELECT ID_Bodega, Nombre
+                FROM bodegas
+                WHERE ID_Empresa = %s AND LOWER(Estado) = 'activa'
+                ORDER BY ID_Bodega
+            """, (id_empresa,))
+            bodegas_empresa = cursor.fetchall()
+            if not bodegas_empresa:
+                raise ValueError('No hay bodegas activas configuradas para su empresa')
+            bodegas_empresa_ids = {int(b['ID_Bodega']) for b in bodegas_empresa}
+            id_bodega_principal = int(bodegas_empresa[0]['ID_Bodega'])
+
+            # Métodos de pago reales desde BD (nunca confiar en nombres enviados por el cliente)
+            cursor.execute("SELECT ID_MetodoPago, Nombre FROM metodos_pago")
+            metodos_db = {int(m['ID_MetodoPago']): m['Nombre'] for m in cursor.fetchall()}
+
+            # Bloquear cliente y validar pertenencia a la empresa
+            cursor.execute("""
+                SELECT tipo_cliente, perfil_cliente, Nombre, Saldo_Pendiente_Total, Saldo_Anticipos
+                FROM clientes
+                WHERE ID_Cliente = %s AND ID_Empresa = %s AND Estado = 'ACTIVO'
+                FOR UPDATE
+            """, (id_cliente, id_empresa))
+            cliente_data = cursor.fetchone()
+            if not cliente_data:
+                raise ValueError("Cliente no encontrado o no pertenece a su empresa")
+
+            tipo_cliente = cliente_data['tipo_cliente']
+            perfil_cliente = cliente_data['perfil_cliente']
+            nombre_cliente = cliente_data['Nombre']
+            saldo_actual_cliente = float(cliente_data['Saldo_Pendiente_Total'] or 0)
+            saldo_anticipos_cliente = float(cliente_data['Saldo_Anticipos'] or 0)
+
+            # Verificar facturas pendientes del cliente (solo para información)
             cursor.execute("""
                 SELECT 
-                    c.ID_Cliente, 
-                    c.Nombre, 
-                    c.RUC_CEDULA, 
-                    c.tipo_cliente,
-                    c.perfil_cliente,
-                    c.Saldo_Pendiente_Total,
-                    c.Saldo_Anticipos,
-                    r.Nombre_Ruta
-                FROM clientes c
-                LEFT JOIN rutas r ON c.ID_Ruta = r.ID_Ruta
-                WHERE c.Estado = 'ACTIVO' AND (c.ID_Empresa = %s OR c.ID_Empresa IS NULL)
-                ORDER BY c.perfil_cliente, c.Nombre
-            """, (id_empresa,))
-            clientes = cursor.fetchall()
-            
-            # Obtener bodega principal
-            cursor.execute("SELECT ID_Bodega, Nombre FROM bodegas WHERE Estado = 1 ORDER BY ID_Bodega LIMIT 1")
-            bodega_principal = cursor.fetchone()
-            if not bodega_principal:
-                flash('Error: No hay bodegas activas en el sistema', 'error')
-                return redirect(url_for('admin.admin_ventas_salidas'))
-            
-            id_bodega_principal = bodega_principal['ID_Bodega']
-            
-            # Obtener todas las bodegas para el filtro
-            cursor.execute("SELECT ID_Bodega, Nombre FROM bodegas WHERE Estado = 1 ORDER BY Nombre")
-            todas_bodegas = cursor.fetchall()
-            
-            # Obtener categorías de productos
-            cursor.execute("""
-                SELECT ID_Categoria, Descripcion 
-                FROM categorias_producto 
-                ORDER BY Descripcion
-            """)
-            categorias = cursor.fetchall()
-            
-            # Obtener productos con los 3 tipos de precio
-            cursor.execute("""
-                SELECT 
-                    p.ID_Producto, 
-                    p.COD_Producto, 
-                    p.Descripcion, 
-                    COALESCE(ib.Existencias, 0) as Existencias,
-                    p.Precio_Mercado,
-                    p.Precio_Mayorista,
-                    p.Precio_Ruta,
-                    p.ID_Categoria,
-                    c.Descripcion as Categoria,
-                    b.ID_Bodega,
-                    b.Nombre as BodegaNombre
-                FROM productos p
-                LEFT JOIN categorias_producto c ON p.ID_Categoria = c.ID_Categoria
-                LEFT JOIN inventario_bodega ib ON p.ID_Producto = ib.ID_Producto
-                LEFT JOIN bodegas b ON ib.ID_Bodega = b.ID_Bodega
-                WHERE p.Estado = 'activo' 
-                AND (p.ID_Empresa = %s OR p.ID_Empresa IS NULL)
-                AND COALESCE(ib.Existencias, 0) > 0
-                ORDER BY c.Descripcion, p.Descripcion, b.Nombre
-            """, (id_empresa,))
-            productos = cursor.fetchall()
-            
-            # Obtener datos de la empresa
-            cursor.execute("SELECT Nombre_Empresa, RUC, Direccion, Telefono FROM empresa WHERE ID_Empresa = %s", (id_empresa,))
-            empresa_data = cursor.fetchone()
-            
-            # Obtener métodos de pago disponibles
-            cursor.execute("""
-                SELECT ID_MetodoPago, Nombre 
-                FROM metodos_pago 
-                ORDER BY ID_MetodoPago
-            """)
-            metodos_pago = cursor.fetchall()
+                    COUNT(*) as facturas_pendientes,
+                    COALESCE(SUM(Saldo_Pendiente), 0) as total_pendiente
+                FROM cuentas_por_cobrar
+                WHERE ID_Cliente = %s
+                  AND ID_Empresa = %s
+                  AND Estado IN ('Pendiente', 'Vencida')
+                  AND Saldo_Pendiente > 0
+                  AND ID_Factura IS NOT NULL
+            """, (id_cliente, id_empresa))
+            estado_cuenta = cursor.fetchone() or {}
+            facturas_pendientes = estado_cuenta.get('facturas_pendientes') or 0
+            total_pendiente = float(estado_cuenta.get('total_pendiente') or 0)
 
-        # Si es POST, procesar el formulario
-        if request.method == 'POST':
-            
-            # Obtener datos del formulario
-            id_cliente = request.form.get('id_cliente','').strip()
-            tipo_venta = request.form.get('tipo_venta')
-            observacion = request.form.get('observacion', '')
-            fecha_vencimiento = request.form.get('fecha_vencimiento', '')
+            if facturas_pendientes > 0:
+                observacion = f"{observacion} | Cliente tiene {facturas_pendientes} factura(s) pendiente(s) por C${total_pendiente:,.2f}"
 
-            # Obtener descuento si aplica
-            try:
-                descuento = max(0.0, float(request.form.get('descuento', '0') or 0))
-            except (ValueError, TypeError):
-                descuento = 0.0
-            
-            # Obtener métodos de pago del formulario
-            metodos_pago_ids = request.form.getlist('metodo_pago_id[]')
-            metodos_pago_nombres = request.form.getlist('metodo_pago_nombre[]')
-            montos_pago = request.form.getlist('monto_pago[]')
-            referencias_pago = request.form.getlist('referencia_pago[]')
-            
-            # Obtener productos del formulario
-            productos_ids = request.form.getlist('producto_id[]')
-            bodegas_ids = request.form.getlist('bodega_id[]')
-            cantidades = request.form.getlist('cantidad[]')
-            precios = request.form.getlist('precio[]')
-            es_extra_list = request.form.getlist('es_extra[]')
-            es_bonificacion_list = request.form.getlist('es_bonificacion[]')
-            cantidad_sueltos_list = request.form.getlist('cantidad_sueltos[]')
-            
-            
-            # Validaciones básicas
-            if not id_cliente or not tipo_venta:
-                error_msg = 'Cliente y tipo de venta son obligatorios'
-                flash(error_msg, 'error')
-                return render_template('admin/ventas/crear_venta.html',
-                                    clientes=clientes,
-                                    bodega_principal=bodega_principal,
-                                    todas_bodegas=todas_bodegas,
-                                    productos=productos,
-                                    categorias=categorias,
-                                    empresa=empresa_data,
-                                    metodos_pago=metodos_pago,
-                                    id_tipo_movimiento=id_tipo_movimiento)
-            
-            if not productos_ids or len(productos_ids) == 0:
-                error_msg = 'Debe agregar al menos un producto a la venta'
-                flash(error_msg, 'error')
-                return render_template('admin/ventas/crear_venta.html',
-                                    clientes=clientes,
-                                    bodega_principal=bodega_principal,
-                                    todas_bodegas=todas_bodegas,
-                                    productos=productos,
-                                    categorias=categorias,
-                                    empresa=empresa_data,
-                                    metodos_pago=metodos_pago,
-                                    id_tipo_movimiento=id_tipo_movimiento)
-            
-            # Usar otro contexto para la transacción de la venta
-            with get_db_cursor(True) as cursor:
-                # Obtener perfil del cliente y saldo actual
-                cursor.execute("""
-                    SELECT tipo_cliente, perfil_cliente, Nombre, Saldo_Pendiente_Total, Saldo_Anticipos
-                    FROM clientes 
-                    WHERE ID_Cliente = %s
-                """, (id_cliente,))
-                
-                cliente_data = cursor.fetchone()
-                if not cliente_data:
-                    raise Exception("Cliente no encontrado")
-                
-                tipo_cliente = cliente_data['tipo_cliente']
-                perfil_cliente = cliente_data['perfil_cliente']
-                nombre_cliente = cliente_data['Nombre']
-                saldo_actual_cliente = float(cliente_data['Saldo_Pendiente_Total'] or 0)
-                saldo_anticipos_cliente = float(cliente_data['Saldo_Anticipos'] or 0)
-                
-                
-                # Verificar facturas pendientes (solo para información)
-                cursor.execute("""
-                    SELECT 
-                        COUNT(*) as facturas_pendientes,
-                        COALESCE(SUM(Saldo_Pendiente), 0) as total_pendiente
-                    FROM cuentas_por_cobrar 
-                    WHERE ID_Cliente = %s 
-                    AND Estado IN ('Pendiente', 'Vencida')
-                    AND Saldo_Pendiente > 0
-                    AND ID_Factura IS NOT NULL
-                """, (id_cliente,))
-                
-                # Definir CONSTANTES locales para validación
-                ID_CATEGORIA_HUEVOS = 1
-                
-                estado_cuenta = cursor.fetchone()
-                facturas_pendientes = estado_cuenta['facturas_pendientes'] or 0
-                total_pendiente = float(estado_cuenta['total_pendiente'] or 0)
-                
-                if facturas_pendientes > 0:
-                    observacion = f"{observacion} | Cliente tiene {facturas_pendientes} factura(s) pendiente(s) por C${total_pendiente:,.2f}"
-                
-                # Validar visibilidad de productos
-                productos_invalidos = []
-                for i, producto_id in enumerate(productos_ids):
-                    is_extra = int(es_extra_list[i]) if i < len(es_extra_list) and es_extra_list[i] else 0
-                    is_bonif = int(es_bonificacion_list[i]) if i < len(es_bonificacion_list) and es_bonificacion_list[i] else 0
-                    sueltos = float(cantidad_sueltos_list[i]) if i < len(cantidad_sueltos_list) and cantidad_sueltos_list[i] else 0
-                    
-                    cursor.execute("SELECT ID_Categoria, Descripcion, Unidad_Medida FROM productos WHERE ID_Producto = %s", (producto_id,))
-                    prod_info = cursor.fetchone()
-                    if not prod_info:
-                        continue
-                    
-                    id_categoria = prod_info['ID_Categoria']
-                    es_caja = prod_info.get('Unidad_Medida') == 1
-                    
-                    raw_cajillas_qty = float(cantidades[i]) if cantidades[i] else 0
-                    if es_caja and raw_cajillas_qty % 1 != 0:
-                        cajillas = int(raw_cajillas_qty)
-                        unidades = int(round((raw_cajillas_qty - cajillas) * 100))
-                        cajillas_qty = cajillas + (unidades / 30.0)
-                    else:
-                        cajillas_qty = raw_cajillas_qty
-                    
-                    if id_categoria == ID_CATEGORIA_HUEVOS:
-                        qty_total = cajillas_qty + (sueltos / 30.0)
-                    else:
-                        qty_total = cajillas_qty
-                        
-                    if qty_total <= 0:
-                        continue
-                        
-                    # Omitir validación de visibilidad de categorías para extras/bonificaciones
-                    if is_extra == 1 or is_bonif == 1:
-                        continue
-                    
+            ID_CATEGORIA_HUEVOS = 1
+
+            # Validar pertenencia a empresa y visibilidad de cada producto + calcular totales
+            productos_invalidos = []
+            total_venta = 0.0
+            items_venta = []
+            productos_cache = {}
+
+            for i, producto_id_raw in enumerate(productos_ids):
+                try:
+                    id_producto = int(producto_id_raw)
+                except (ValueError, TypeError):
+                    raise ValueError('ID de producto inválido')
+
+                is_extra = int(es_extra_list[i]) if i < len(es_extra_list) and es_extra_list[i] else 0
+                is_bonif = int(es_bonificacion_list[i]) if i < len(es_bonificacion_list) and es_bonificacion_list[i] else 0
+                sueltos = float(cantidad_sueltos_list[i]) if i < len(cantidad_sueltos_list) and cantidad_sueltos_list[i] else 0.0
+
+                if id_producto not in productos_cache:
+                    cursor.execute("""
+                        SELECT ID_Producto, ID_Categoria, Descripcion, Unidad_Medida
+                        FROM productos
+                        WHERE ID_Producto = %s AND ID_Empresa = %s AND Estado = 'activo'
+                    """, (id_producto, id_empresa))
+                    prod_row = cursor.fetchone()
+                    if not prod_row:
+                        raise ValueError(f"Producto ID {id_producto} no encontrado o no pertenece a su empresa")
+                    productos_cache[id_producto] = prod_row
+                prod_info = productos_cache[id_producto]
+
+                id_categoria = prod_info['ID_Categoria']
+                es_caja = prod_info.get('Unidad_Medida') == 1
+
+                raw_cajillas_qty = float(cantidades[i]) if i < len(cantidades) and cantidades[i] else 0.0
+                if es_caja and raw_cajillas_qty % 1 != 0:
+                    cajillas = int(raw_cajillas_qty)
+                    unidades = int(round((raw_cajillas_qty - cajillas) * 100))
+                    cajillas_qty = cajillas + (unidades / 30.0)
+                else:
+                    cajillas_qty = raw_cajillas_qty
+
+                cantidad_total = (cajillas_qty + (sueltos / 30.0)) if id_categoria == ID_CATEGORIA_HUEVOS else cajillas_qty
+                if cantidad_total <= 0:
+                    continue
+
+                # Validar visibilidad de categorías para líneas normales
+                if is_extra != 1 and is_bonif != 1:
                     cursor.execute("""
                         SELECT 
                             COUNT(*) as valido,
-                            p.Descripcion,
                             c.Descripcion as categoria_nombre
                         FROM productos p
                         INNER JOIN categorias_producto c ON p.ID_Categoria = c.ID_Categoria
                         INNER JOIN config_visibilidad_categorias cfg ON c.ID_Categoria = cfg.ID_Categoria
-                        LEFT JOIN inventario_bodega ib ON p.ID_Producto = ib.ID_Producto
+                        INNER JOIN inventario_bodega ib ON p.ID_Producto = ib.ID_Producto
+                        INNER JOIN bodegas b ON ib.ID_Bodega = b.ID_Bodega
                         INNER JOIN config_visibilidad_bodegas cfgbod ON ib.ID_Bodega = cfgbod.ID_Bodega
                         WHERE p.ID_Producto = %s
+                          AND p.ID_Empresa = %s
+                          AND b.ID_Empresa = %s
+                          AND LOWER(b.Estado) = 'activa'
                           AND cfg.tipo_cliente = %s
                           AND cfg.visible = 1
                           AND cfgbod.tipo_cliente = %s
                           AND cfgbod.visible = 1
                           AND p.Estado = 'activo'
-                    """, (producto_id, tipo_cliente, tipo_cliente))
-                    
+                    """, (id_producto, id_empresa, id_empresa, tipo_cliente, tipo_cliente))
                     resultado = cursor.fetchone()
                     if not resultado or resultado['valido'] == 0:
                         productos_invalidos.append({
-                            'id': producto_id,
+                            'id': id_producto,
                             'nombre': prod_info['Descripcion'],
                             'categoria': resultado['categoria_nombre'] if resultado and resultado.get('categoria_nombre') else 'Desconocida o Bodega Inaccesible'
                         })
-                
-                if productos_invalidos:
-                    productos_error = ", ".join([f"{p['nombre']} ({p['categoria']})" for p in productos_invalidos])
-                    error_msg = f"Los siguientes productos no están disponibles para este cliente ({tipo_cliente}): {productos_error}"
-                    
-                    if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
-                        return jsonify({'success': False, 'error': error_msg}), 400
-                    else:
-                        flash(error_msg, 'error')
-                        return render_template('admin/ventas/crear_venta.html',
-                                            clientes=clientes,
-                                            bodega_principal=bodega_principal,
-                                            todas_bodegas=todas_bodegas,
-                                            productos=productos,
-                                            categorias=categorias,
-                                            empresa=empresa_data,
-                                            metodos_pago=metodos_pago,
-                                            id_tipo_movimiento=id_tipo_movimiento)
-                
-                
-                # Calcular total de la venta
-                total_venta = 0
-                items_venta = []
-                
-                for i in range(len(productos_ids)):
-                    id_producto = int(productos_ids[i])
-                    is_extra = int(es_extra_list[i]) if i < len(es_extra_list) and es_extra_list[i] else 0
-                    is_bonif = int(es_bonificacion_list[i]) if i < len(es_bonificacion_list) and es_bonificacion_list[i] else 0
-                    sueltos = float(cantidad_sueltos_list[i]) if i < len(cantidad_sueltos_list) and cantidad_sueltos_list[i] else 0
-                    
-                    cursor.execute("SELECT ID_Categoria, Unidad_Medida FROM productos WHERE ID_Producto = %s", (id_producto,))
-                    prod_info = cursor.fetchone()
-                    if not prod_info:
+
+                if i < len(bodegas_ids) and bodegas_ids[i]:
+                    try:
+                        id_bodega_item = int(bodegas_ids[i])
+                    except (ValueError, TypeError):
+                        raise ValueError('ID de bodega inválido')
+                    if id_bodega_item not in bodegas_empresa_ids:
+                        raise ValueError(f"La bodega ID {id_bodega_item} no está activa o no pertenece a su empresa")
+                else:
+                    id_bodega_item = id_bodega_principal
+
+                if is_bonif == 1:
+                    precio = 0.0
+                    total_linea = 0.0
+                else:
+                    precio = float(precios[i]) if i < len(precios) and precios[i] else 0.0
+                    if precio < 0:
+                        raise ValueError('El precio de un producto no puede ser negativo')
+                    total_linea = cantidad_total * precio
+                    total_venta += total_linea
+
+                items_venta.append({
+                    'id_producto': id_producto,
+                    'id_bodega': id_bodega_item,
+                    'cantidad': cantidad_total,
+                    'precio': precio,
+                    'total_linea': total_linea
+                })
+
+            if productos_invalidos:
+                productos_error = ", ".join([f"{p['nombre']} ({p['categoria']})" for p in productos_invalidos])
+                raise ValueError(f"Los siguientes productos no están disponibles para este cliente ({tipo_cliente}): {productos_error}")
+
+            if not items_venta:
+                raise ValueError('Debe agregar al menos un producto con cantidad mayor a cero')
+
+            # --- AUTO-SPLIT DE INVENTARIO CON BLOQUEO FOR UPDATE ---
+            items_venta_split = []
+            stock_disponible_memoria = {}
+
+            for item in items_venta:
+                cantidad_restante = item['cantidad']
+                id_bodega_preferida = item['id_bodega']
+                id_producto = item['id_producto']
+                precio = item['precio']
+
+                cursor.execute("""
+                    SELECT ib.ID_Bodega, COALESCE(ib.Existencias, 0) as Stock
+                    FROM inventario_bodega ib
+                    INNER JOIN bodegas b ON ib.ID_Bodega = b.ID_Bodega
+                    WHERE ib.ID_Producto = %s
+                      AND b.ID_Empresa = %s
+                      AND LOWER(b.Estado) = 'activa'
+                      AND ib.Existencias > 0
+                    ORDER BY
+                        CASE WHEN ib.ID_Bodega = %s THEN 0 ELSE 1 END,
+                        ib.ID_Bodega ASC
+                    FOR UPDATE
+                """, (id_producto, id_empresa, id_bodega_preferida))
+
+                bodegas_con_stock = cursor.fetchall()
+
+                for bs in bodegas_con_stock:
+                    if cantidad_restante <= 0:
+                        break
+
+                    b_id = int(bs['ID_Bodega'])
+                    key = (id_producto, b_id)
+
+                    if key not in stock_disponible_memoria:
+                        stock_disponible_memoria[key] = float(bs['Stock'])
+
+                    stock_disp = stock_disponible_memoria[key]
+                    if stock_disp <= 0:
                         continue
-                        
-                    id_categoria = prod_info['ID_Categoria']
-                    es_caja = prod_info.get('Unidad_Medida') == 1
-                    
-                    raw_cajillas_qty = float(cantidades[i]) if cantidades[i] else 0
-                    if es_caja and raw_cajillas_qty % 1 != 0:
-                        cajillas = int(raw_cajillas_qty)
-                        unidades = int(round((raw_cajillas_qty - cajillas) * 100))
-                        cajillas_qty = cajillas + (unidades / 30.0)
-                    else:
-                        cajillas_qty = raw_cajillas_qty
-                    
-                    if id_categoria == ID_CATEGORIA_HUEVOS:
-                        cantidad_total = cajillas_qty + (sueltos / 30.0)
-                    else:
-                        cantidad_total = cajillas_qty
-                        
-                    if cantidad_total <= 0:
-                        continue
-                        
-                    if is_bonif == 1:
-                        precio = 0.0
-                        total_linea = 0.0
-                    else:
-                        precio = float(precios[i]) if precios[i] else 0.0
-                        total_linea = cantidad_total * precio
-                        total_venta += total_linea
-                    
-                    id_bodega_item = int(bodegas_ids[i]) if i < len(bodegas_ids) and bodegas_ids[i] else id_bodega_principal
-                    
-                    items_venta.append({
+
+                    cantidad_a_tomar = min(cantidad_restante, stock_disp)
+
+                    items_venta_split.append({
                         'id_producto': id_producto,
-                        'id_bodega': id_bodega_item,
-                        'cantidad': cantidad_total,
+                        'id_bodega': b_id,
+                        'cantidad': cantidad_a_tomar,
                         'precio': precio,
-                        'total_linea': total_linea
+                        'total_linea': cantidad_a_tomar * precio
                     })
-                
-                # --- AUTO-SPLIT DE INVENTARIO ---
-                # Si una bodega no tiene suficiente stock, dividir automáticamente
-                # y tomar de otras bodegas que sí tengan stock.
-                items_venta_split = []
-                stock_disponible_memoria = {}
-                
-                for item in items_venta:
-                    cantidad_restante = item['cantidad']
-                    id_bodega_preferida = item['id_bodega']
-                    id_producto = item['id_producto']
-                    precio = item['precio']
-                    
-                    # Consultar bodegas con stock para este producto, 
-                    # dando prioridad a la bodega seleccionada.
-                    cursor.execute("""
-                        SELECT ID_Bodega, COALESCE(Existencias, 0) as Stock 
-                        FROM inventario_bodega 
-                        WHERE ID_Producto = %s AND Existencias > 0
-                        ORDER BY 
-                            CASE WHEN ID_Bodega = %s THEN 0 ELSE 1 END, 
-                            ID_Bodega ASC
-                    """, (id_producto, id_bodega_preferida))
-                    
-                    bodegas_con_stock = cursor.fetchall()
-                    
-                    for bs in bodegas_con_stock:
-                        if cantidad_restante <= 0:
-                            break
-                            
-                        b_id = bs['ID_Bodega']
-                        key = (id_producto, b_id)
-                        
-                        # Cargar stock en memoria la primera vez
-                        if key not in stock_disponible_memoria:
-                            stock_disponible_memoria[key] = float(bs['Stock'])
-                            
-                        stock_disp = stock_disponible_memoria[key]
-                        if stock_disp <= 0:
-                            continue
-                            
-                        # Tomar lo que se pueda de esta bodega
-                        cantidad_a_tomar = min(cantidad_restante, stock_disp)
-                        
-                        items_venta_split.append({
-                            'id_producto': id_producto,
-                            'id_bodega': b_id,
-                            'cantidad': cantidad_a_tomar,
-                            'precio': precio,
-                            'total_linea': cantidad_a_tomar * precio
-                        })
-                        
-                        cantidad_restante -= cantidad_a_tomar
-                        stock_disponible_memoria[key] -= cantidad_a_tomar
-                        
-                    if cantidad_restante > 0.001:  # Margen de error para floats
-                        cursor.execute("SELECT Descripcion FROM productos WHERE ID_Producto = %s", (id_producto,))
-                        prod_row = cursor.fetchone()
-                        producto_nombre = prod_row['Descripcion'] if prod_row else f"ID:{id_producto}"
-                        raise Exception(f"Stock insuficiente para: {producto_nombre}. Faltan {cantidad_restante:,.2f} unidades en total sumando todas las bodegas.")
-                        
-                # Para la factura (cliente), agrupamos los items por producto y precio
-                items_facturacion_dict = {}
-                for item in items_venta:
-                    key = (item['id_producto'], item['precio'])
-                    if key not in items_facturacion_dict:
-                        items_facturacion_dict[key] = {
-                            'id_producto': item['id_producto'],
-                            'cantidad': 0,
-                            'precio': item['precio'],
-                            'total_linea': 0
-                        }
-                    items_facturacion_dict[key]['cantidad'] += item['cantidad']
-                    items_facturacion_dict[key]['total_linea'] += item['total_linea']
-                    
-                items_facturacion = list(items_facturacion_dict.values())
-                # ---------------------------------
-                
-                # 🔥 PROCESAR PAGOS - Calcular cuánto pagó el cliente
-                metodos_pago_list = []
-                total_pagado = 0
-                monto_efectivo = 0
-                monto_usado_saldo_favor = 0
-                
-                for i in range(len(metodos_pago_ids)):
-                    if i < len(montos_pago) and montos_pago[i]:
-                        monto = float(montos_pago[i])
-                        if monto > 0:
+
+                    cantidad_restante -= cantidad_a_tomar
+                    stock_disponible_memoria[key] -= cantidad_a_tomar
+
+                if cantidad_restante > 0.001:
+                    producto_nombre = productos_cache[id_producto]['Descripcion']
+                    raise ValueError(
+                        f"Stock insuficiente para: {producto_nombre}. Faltan {cantidad_restante:,.2f} unidades en total sumando todas las bodegas."
+                    )
+
+            # Para la factura (cliente), agrupamos los items por producto y precio
+            items_facturacion_dict = {}
+            for item in items_venta:
+                key = (item['id_producto'], item['precio'])
+                if key not in items_facturacion_dict:
+                    items_facturacion_dict[key] = {
+                        'id_producto': item['id_producto'],
+                        'cantidad': 0.0,
+                        'precio': item['precio'],
+                        'total_linea': 0.0
+                    }
+                items_facturacion_dict[key]['cantidad'] += item['cantidad']
+                items_facturacion_dict[key]['total_linea'] += item['total_linea']
+
+            items_facturacion = list(items_facturacion_dict.values())
+
+            # 🔥 PROCESAR PAGOS resolviendo nombres reales desde BD metodos_pago
+            metodos_pago_list = []
+            total_pagado = 0.0
+            monto_efectivo = 0.0
+            monto_usado_saldo_favor = 0.0
+
+            for i in range(len(metodos_pago_ids)):
+                if i < len(montos_pago) and montos_pago[i]:
+                    monto = float(montos_pago[i])
+                    if monto > 0:
+                        try:
                             id_metodo = int(metodos_pago_ids[i])
-                            nombre_metodo = metodos_pago_nombres[i] if i < len(metodos_pago_nombres) else ''
-                            
-                            metodo_pago = {
-                                'id_metodo': id_metodo,
-                                'nombre': nombre_metodo,
-                                'monto': monto,
-                                'referencia': referencias_pago[i] if i < len(referencias_pago) else ''
-                            }
-                            metodos_pago_list.append(metodo_pago)
-                            total_pagado += monto
-                            
-                            if id_metodo == 5 or 'SALDO A FAVOR' in nombre_metodo.upper():
-                                monto_usado_saldo_favor += monto
-                            
-                            if nombre_metodo.upper() in ['EFECTIVO', 'EFECTIVO CORDODAS', 'EFECTIVO DOLARES', 'CASH']:
-                                monto_efectivo += monto
-                
-                # Validar que si usó "Saldo a Favor", el cliente tenga suficiente
-                if monto_usado_saldo_favor > saldo_anticipos_cliente:
-                    raise Exception(f'El monto pagado con Saldo a Favor (C${monto_usado_saldo_favor:,.2f}) excede el saldo disponible del cliente (C${saldo_anticipos_cliente:,.2f})')
-                
-                
-                subtotal_productos = total_venta
-                if descuento > subtotal_productos:
-                    descuento = subtotal_productos
-                total_venta = max(0.0, subtotal_productos - descuento)
+                        except (ValueError, TypeError):
+                            raise ValueError('ID de método de pago inválido')
+                        if id_metodo not in metodos_db:
+                            raise ValueError(f'Método de pago no válido (ID: {id_metodo})')
+                        nombre_metodo = metodos_db[id_metodo]
 
-                exceso_pago = 0
-                if total_pagado > total_venta:
-                    exceso_pago = total_pagado - total_venta
-                
-                # 🔥 LÓGICA PRINCIPAL: Determinar el saldo a crédito
-                if tipo_venta == 'reparto':
-                    saldo_pendiente = 0
-                    total_pagado = 0
-                    monto_efectivo = 0
-                    metodos_pago_list = []
-                    metodos_pago_json = None
-                    observacion = f"{observacion} | EN REPARTO / POR CONFIRMAR"
-                    fecha_vencimiento = None
-                    exceso_pago = 0
-                    monto_usado_saldo_favor = 0
-                else:
-                    total_pago_imputable = min(total_pagado, total_venta)
-                    saldo_pendiente = total_venta - total_pago_imputable
-                    
-                    # Si hay saldo pendiente, necesitamos una fecha de vencimiento
-                    if saldo_pendiente > 0:
-                        if not fecha_vencimiento:
-                            from datetime import date, timedelta
-                            fecha_vencimiento = (date.today() + timedelta(days=30)).isoformat()
-                        
-                        # Agregar a la observación
-                        observacion = f"{observacion} | PAGO PARCIAL: Pagó C${total_pagado:,.2f}, Saldo pendiente C${saldo_pendiente:,.2f} (Vence: {fecha_vencimiento})"
-                    else:
-                        if exceso_pago > 0:
-                            observacion = f"{observacion} | PAGO EN EXCESO: Pagó C${total_pagado:,.2f}, Total Venta C${total_venta:,.2f} (Exceso C${exceso_pago:,.2f} acumulado a Saldo a Favor)"
-                        else:
-                            observacion = f"{observacion} | PAGO COMPLETO: Canceló el 100% de la factura"
-                
-                
-                # 1. Crear factura
-                import json
-                
-                # Guardar métodos de pago en JSON
-                metodos_pago_json = json.dumps(metodos_pago_list, ensure_ascii=False) if metodos_pago_list else None
-                
-                # Credito_Contado: 1 si hay saldo pendiente, 0 si pagó todo, 2 si es reparto
-                if tipo_venta == 'reparto':
-                    es_credito = 2
-                else:
-                    es_credito = 1 if saldo_pendiente > 0 else 0
-                
-                tiene_columna_descuento = _asegurar_columna_descuento_facturacion(cursor)
-                if tiene_columna_descuento:
-                    cursor.execute("""
-                        INSERT INTO facturacion (
-                            Fecha, IDCliente, Credito_Contado, Observacion, 
-                            metodos_pago, ID_Empresa, ID_Usuario_Creacion, Saldo_Anterior_Cliente, Descuento
-                        )
-                        VALUES (CURDATE(), %s, %s, %s, %s, %s, %s, %s, %s)
-                    """, (
-                        id_cliente,
-                        es_credito,
-                        observacion,
-                        metodos_pago_json,
-                        id_empresa,
-                        id_usuario,
-                        saldo_actual_cliente,
-                        descuento
-                    ))
-                else:
-                    cursor.execute("""
-                        INSERT INTO facturacion (
-                            Fecha, IDCliente, Credito_Contado, Observacion, 
-                            metodos_pago, ID_Empresa, ID_Usuario_Creacion, Saldo_Anterior_Cliente
-                        )
-                        VALUES (CURDATE(), %s, %s, %s, %s, %s, %s, %s)
-                    """, (
-                        id_cliente,
-                        es_credito,
-                        observacion,
-                        metodos_pago_json,
-                        id_empresa,
-                        id_usuario,
-                        saldo_actual_cliente
-                    ))
-                
-                # Obtener el ID de la factura
-                cursor.execute("SELECT LAST_INSERT_ID() as id_factura")
-                id_factura = cursor.fetchone()['id_factura']
-                
-                total_cajillas_huevos = 0
-                
-                # CONSTANTES
-                ID_CATEGORIA_HUEVOS = 1
-                ID_BODEGA_EMPAQUE = 1
-                
-                # 2.A Procesar Detalle de Facturación (Agrupado para no mostrar duplicados al cliente)
-                for item in items_facturacion:
-                    # Insertar detalle de facturación
-                    cursor.execute("""
-                        INSERT INTO detalle_facturacion (
-                            ID_Factura, ID_Producto, Cantidad, Costo, Total
-                        )
-                        VALUES (%s, %s, %s, %s, %s)
-                    """, (id_factura, item['id_producto'], item['cantidad'], item['precio'], item['total_linea']))
-                    
-                    # Detectar productos de huevos para separadores
-                    cursor.execute("SELECT ID_Categoria FROM productos WHERE ID_Producto = %s", (item['id_producto'],))
-                    producto_cat = cursor.fetchone()
-                    if producto_cat and producto_cat['ID_Categoria'] == ID_CATEGORIA_HUEVOS:
-                        total_cajillas_huevos += item['cantidad']
+                        metodo_pago = {
+                            'id_metodo': id_metodo,
+                            'nombre': nombre_metodo,
+                            'monto': monto,
+                            'referencia': referencias_pago[i] if i < len(referencias_pago) else ''
+                        }
+                        metodos_pago_list.append(metodo_pago)
+                        total_pagado += monto
 
-                # 2.B Actualizar Inventarios y Validar Stock Físico (Desglosado por bodega)
-                for item in items_venta_split:
-                    # Verificar stock
-                    cursor.execute("""
-                        SELECT COALESCE(Existencias, 0) as Stock 
-                        FROM inventario_bodega 
-                        WHERE ID_Bodega = %s AND ID_Producto = %s
-                    """, (item['id_bodega'], item['id_producto']))
-                    
-                    stock = cursor.fetchone()
-                    stock_actual = stock['Stock'] if stock else 0
-                    
-                    if stock_actual < item['cantidad']:
-                        cursor.execute("SELECT Descripcion FROM productos WHERE ID_Producto = %s", (item['id_producto'],))
-                        producto_nombre = cursor.fetchone()['Descripcion']
-                        raise Exception(f"Stock insuficiente para: {producto_nombre}. Bodega ID: {item['id_bodega']}. Stock actual: {stock_actual}")
-                    
-                    # Actualizar inventario
-                    cursor.execute("""
-                        UPDATE inventario_bodega 
-                        SET Existencias = Existencias - %s
-                        WHERE ID_Bodega = %s AND ID_Producto = %s
-                    """, (item['cantidad'], item['id_bodega'], item['id_producto']))
-                
-                
-                # 3. Procesar separadores (Control estricto deshabilitado a petición del usuario)
-                separadores_totales = 0
-                
+                        # Solo tratar como Saldo a Favor cuando el nombre real en BD lo indica explícitamente
+                        if _es_metodo_saldo_favor(nombre_metodo):
+                            monto_usado_saldo_favor += monto
 
-                # 4. Registrar movimiento de inventario por cada bodega involucrada
-                tipo_movimiento_str = 'CREDITO' if es_credito == 2 else ('CREDITO' if saldo_pendiente > 0 else 'CONTADO')
-                
-                # Agrupar items por bodega
-                items_por_bodega = {}
-                for item in items_venta_split:
-                    b_id = item['id_bodega']
-                    if b_id not in items_por_bodega:
-                        items_por_bodega[b_id] = []
-                    items_por_bodega[b_id].append(item)
-                
-                # Crear movimientos separados por cada bodega
-                for b_id, items_bodega in items_por_bodega.items():
-                    cursor.execute("""
-                        INSERT INTO movimientos_inventario (
-                            ID_TipoMovimiento, ID_Bodega, Fecha, Tipo_Compra,
-                            Observacion, ID_Empresa, ID_Usuario_Creacion, Estado,
-                            ID_Factura_Venta
-                        )
-                        VALUES (%s, %s, CURDATE(), %s, %s, %s, %s, 'Activa', %s)
-                    """, (
-                        id_tipo_movimiento,
-                        b_id,
-                        tipo_movimiento_str,
-                        f"{observacion} | Perfil cliente: {perfil_cliente} | Items de esta bodega",
-                        id_empresa,
-                        id_usuario,
-                        id_factura
-                    ))
-                    
-                    cursor.execute("SELECT LAST_INSERT_ID() as id_movimiento")
-                    id_movimiento = cursor.fetchone()['id_movimiento']
-                    
-                    # 5. Insertar detalles del movimiento para esta bodega
-                    for item in items_bodega:
-                        cursor.execute("""
-                            INSERT INTO detalle_movimientos_inventario (
-                                ID_Movimiento, ID_Producto, Cantidad, 
-                                Costo_Unitario, Precio_Unitario, Subtotal,
-                                ID_Usuario_Creacion
-                            )
-                            VALUES (%s, %s, %s, %s, %s, %s, %s)
-                        """, (
-                            id_movimiento,
-                            item['id_producto'],
-                            item['cantidad'],
-                            item['precio'],
-                            item['precio'],
-                            item['total_linea'],
-                            id_usuario
-                        ))
-                
-                # (Registro de movimiento de separadores eliminado)
-                
-                # 6. Registrar pago en caja (si hay efectivo)
-                if monto_efectivo > 0:
-                    descripcion_pago = f"Venta {perfil_cliente} - Factura #{id_factura} - Cliente: {nombre_cliente}"
-                    if saldo_pendiente > 0:
-                        descripcion_pago = f"Abono inicial - {descripcion_pago}"
-                    
-                    if len(metodos_pago_list) > 1:
-                        otros_metodos = [f'{p["nombre"]}: C${p["monto"]:,.2f}' 
-                                        for p in metodos_pago_list 
-                                        if p['nombre'].upper() not in ['EFECTIVO', 'EFECTIVO CORDODAS', 'EFECTIVO DOLARES', 'CASH']]
-                        if otros_metodos:
-                            descripcion_pago += f" (Efectivo únicamente - Otros métodos: {', '.join(otros_metodos)})"
-                    
-                    cursor.execute("""
-                        INSERT INTO caja_movimientos (
-                            Fecha, Tipo_Movimiento, Descripcion, Monto, 
-                            ID_Factura, ID_Usuario, Referencia_Documento
-                        )
-                        VALUES (NOW(), 'ENTRADA', %s, %s, %s, %s, %s)
-                    """, (
-                        descripcion_pago,
-                        monto_efectivo,
-                        id_factura,
-                        id_usuario,
-                        f'FAC-{id_factura:05d}'
-                    ))
-                else:
-                    pass
-                
-                # 7. Crear cuenta por cobrar si hay saldo pendiente
-                # Si el pago excedió el total de la venta actual (exceso_pago > 0), amortizar facturas pendientes anteriores del cliente
-                if exceso_pago > 0 and saldo_actual_cliente > 0:
-                    cursor.execute("""
-                        SELECT ID_Movimiento, Num_Documento, Saldo_Pendiente, Fecha_Vencimiento
-                        FROM cuentas_por_cobrar
-                        WHERE ID_Cliente = %s
-                          AND Estado IN ('Pendiente', 'Vencida')
-                          AND Saldo_Pendiente > 0
-                        ORDER BY Fecha_Vencimiento ASC, ID_Movimiento ASC
-                    """, (id_cliente,))
-                    cxc_pendientes_anteriores = cursor.fetchall()
+                        if _es_metodo_efectivo(nombre_metodo):
+                            monto_efectivo += monto
 
-                    monto_a_distribuir = exceso_pago
-                    for cxc in cxc_pendientes_anteriores:
-                        if monto_a_distribuir <= 0:
-                            break
-                        saldo_doc = float(cxc['Saldo_Pendiente'])
-                        monto_aplicar_cxc = min(monto_a_distribuir, saldo_doc)
-                        nuevo_saldo_doc = saldo_doc - monto_aplicar_cxc
-                        nuevo_estado_doc = 'Pagada' if nuevo_saldo_doc <= 0 else 'Pendiente'
+            if monto_usado_saldo_favor > saldo_anticipos_cliente:
+                raise ValueError(
+                    f'El monto pagado con Saldo a Favor (C${monto_usado_saldo_favor:,.2f}) excede el saldo disponible del cliente (C${saldo_anticipos_cliente:,.2f})'
+                )
 
-                        cursor.execute("""
-                            UPDATE cuentas_por_cobrar
-                            SET Saldo_Pendiente = %s,
-                                Estado = %s
-                            WHERE ID_Movimiento = %s
-                        """, (nuevo_saldo_doc, nuevo_estado_doc, cxc['ID_Movimiento']))
+            subtotal_productos = total_venta
+            if descuento > subtotal_productos:
+                descuento = subtotal_productos
+            total_venta = max(0.0, subtotal_productos - descuento)
 
-                        # Registrar en pagos_cuentascobrar para trazabilidad
-                        id_mp_principal = metodos_pago_list[0]['id_metodo'] if metodos_pago_list else 1
-                        cursor.execute("""
-                            INSERT INTO pagos_cuentascobrar 
-                            (ID_Movimiento, Monto, ID_MetodoPago, Comentarios, ID_Usuario_Creacion)
-                            VALUES (%s, %s, %s, %s, %s)
-                        """, (
-                            cxc['ID_Movimiento'],
-                            monto_aplicar_cxc,
-                            id_mp_principal,
-                            f"Abono excedente desde Factura #{id_factura}",
-                            id_usuario
-                        ))
+            exceso_pago = 0.0
+            if total_pagado > total_venta:
+                exceso_pago = total_pagado - total_venta
 
-                        monto_a_distribuir -= monto_aplicar_cxc
-                        saldo_actual_cliente = max(0.0, saldo_actual_cliente - monto_aplicar_cxc)
+            if tipo_venta == 'reparto':
+                saldo_pendiente = 0.0
+                total_pagado = 0.0
+                monto_efectivo = 0.0
+                metodos_pago_list = []
+                observacion = f"{observacion} | EN REPARTO / POR CONFIRMAR"
+                fecha_vencimiento = None
+                exceso_pago = 0.0
+                monto_usado_saldo_favor = 0.0
+            else:
+                total_pago_imputable = min(total_pagado, total_venta)
+                saldo_pendiente = total_venta - total_pago_imputable
 
-                    exceso_pago = monto_a_distribuir
-
-                nuevo_saldo_anticipos = max(0.0, saldo_anticipos_cliente - monto_usado_saldo_favor + exceso_pago)
-                
                 if saldo_pendiente > 0:
-                    
-                    # 🔥 ACTUALIZAR SALDO PENDIENTE CONSOLIDADO DEL CLIENTE
-                    nuevo_saldo = saldo_actual_cliente + saldo_pendiente
-                    
+                    if not fecha_vencimiento:
+                        fecha_vencimiento = (date.today() + timedelta(days=30)).isoformat()
+                    observacion = f"{observacion} | PAGO PARCIAL: Pagó C${total_pagado:,.2f}, Saldo pendiente C${saldo_pendiente:,.2f} (Vence: {fecha_vencimiento})"
+                else:
+                    if exceso_pago > 0:
+                        observacion = f"{observacion} | PAGO EN EXCESO: Pagó C${total_pagado:,.2f}, Total Venta C${total_venta:,.2f} (Exceso C${exceso_pago:,.2f} aplicado a saldo/favor)"
+                    else:
+                        observacion = f"{observacion} | PAGO COMPLETO: Canceló el 100% de la factura"
+
+            # 1. Crear factura
+            metodos_pago_json = json.dumps(metodos_pago_list, ensure_ascii=False) if metodos_pago_list else None
+            if tipo_venta == 'reparto':
+                es_credito = 2
+            else:
+                es_credito = 1 if saldo_pendiente > 0 else 0
+
+            tiene_columna_descuento = _asegurar_columna_descuento_facturacion(cursor)
+            if tiene_columna_descuento:
+                cursor.execute("""
+                    INSERT INTO facturacion (
+                        Fecha, IDCliente, Credito_Contado, Observacion, 
+                        metodos_pago, ID_Empresa, ID_Usuario_Creacion, Saldo_Anterior_Cliente, Descuento
+                    )
+                    VALUES (CURDATE(), %s, %s, %s, %s, %s, %s, %s, %s)
+                """, (
+                    id_cliente,
+                    es_credito,
+                    observacion,
+                    metodos_pago_json,
+                    id_empresa,
+                    id_usuario,
+                    saldo_actual_cliente,
+                    descuento
+                ))
+            else:
+                cursor.execute("""
+                    INSERT INTO facturacion (
+                        Fecha, IDCliente, Credito_Contado, Observacion, 
+                        metodos_pago, ID_Empresa, ID_Usuario_Creacion, Saldo_Anterior_Cliente
+                    )
+                    VALUES (CURDATE(), %s, %s, %s, %s, %s, %s, %s)
+                """, (
+                    id_cliente,
+                    es_credito,
+                    observacion,
+                    metodos_pago_json,
+                    id_empresa,
+                    id_usuario,
+                    saldo_actual_cliente
+                ))
+
+            id_factura = cursor.lastrowid
+            total_cajillas_huevos = 0
+
+            # 2.A Procesar Detalle de Facturación
+            for item in items_facturacion:
+                cursor.execute("""
+                    INSERT INTO detalle_facturacion (
+                        ID_Factura, ID_Producto, Cantidad, Costo, Total
+                    )
+                    VALUES (%s, %s, %s, %s, %s)
+                """, (id_factura, item['id_producto'], item['cantidad'], item['precio'], item['total_linea']))
+
+                if productos_cache[item['id_producto']]['ID_Categoria'] == ID_CATEGORIA_HUEVOS:
+                    total_cajillas_huevos += item['cantidad']
+
+            # 2.B Descontar inventario atómicamente con validación de stock bajo bloqueo FOR UPDATE
+            for item in items_venta_split:
+                cursor.execute("""
+                    UPDATE inventario_bodega
+                    SET Existencias = Existencias - %s
+                    WHERE ID_Bodega = %s
+                      AND ID_Producto = %s
+                      AND Existencias >= %s
+                """, (item['cantidad'], item['id_bodega'], item['id_producto'], item['cantidad']))
+                if cursor.rowcount == 0:
+                    producto_nombre = productos_cache[item['id_producto']]['Descripcion']
+                    raise ValueError(
+                        f"Stock insuficiente para: {producto_nombre} en Bodega ID {item['id_bodega']}."
+                    )
+
+            separadores_totales = 0
+
+            # 4. Registrar movimiento de inventario por cada bodega involucrada
+            tipo_movimiento_str = 'CREDITO' if es_credito == 2 else ('CREDITO' if saldo_pendiente > 0 else 'CONTADO')
+
+            items_por_bodega = {}
+            for item in items_venta_split:
+                items_por_bodega.setdefault(item['id_bodega'], []).append(item)
+
+            for b_id, items_bodega in items_por_bodega.items():
+                cursor.execute("""
+                    INSERT INTO movimientos_inventario (
+                        ID_TipoMovimiento, ID_Bodega, Fecha, Tipo_Compra,
+                        Observacion, ID_Empresa, ID_Usuario_Creacion, Estado,
+                        ID_Factura_Venta
+                    )
+                    VALUES (%s, %s, CURDATE(), %s, %s, %s, %s, 'Activa', %s)
+                """, (
+                    id_tipo_movimiento,
+                    b_id,
+                    tipo_movimiento_str,
+                    f"{observacion} | Perfil cliente: {perfil_cliente} | Items de esta bodega",
+                    id_empresa,
+                    id_usuario,
+                    id_factura
+                ))
+
+                id_movimiento = cursor.lastrowid
+
+                for item in items_bodega:
                     cursor.execute("""
-                        UPDATE clientes 
-                        SET Saldo_Pendiente_Total = %s,
-                            Saldo_Anticipos = %s,
-                            Fecha_Ultimo_Movimiento = NOW(),
-                            ID_Ultima_Factura = %s
-                        WHERE ID_Cliente = %s
-                    """, (nuevo_saldo, nuevo_saldo_anticipos, id_factura, id_cliente))
-                    
-                    
-                    # Insertar registro en cuentas por cobrar
-                    cursor.execute("""
-                        INSERT INTO cuentas_por_cobrar (
-                            Fecha, ID_Cliente, Num_Documento, Observacion,
-                            Fecha_Vencimiento, Tipo_Movimiento, Monto_Movimiento,
-                            ID_Empresa, Saldo_Pendiente, ID_Factura, ID_Usuario_Creacion
+                        INSERT INTO detalle_movimientos_inventario (
+                            ID_Movimiento, ID_Producto, Cantidad, 
+                            Costo_Unitario, Precio_Unitario, Subtotal,
+                            ID_Usuario_Creacion
                         )
-                        VALUES (CURDATE(), %s, %s, %s, %s, 
-                                1, %s, %s, %s, %s, %s)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s)
                     """, (
-                        id_cliente,
-                        f'FAC-{id_factura:05d}',
-                        f"Saldo pendiente de venta {perfil_cliente} - {observacion}",
-                        fecha_vencimiento,
-                        saldo_pendiente,
-                        id_empresa,
-                        saldo_pendiente,
-                        id_factura,
+                        id_movimiento,
+                        item['id_producto'],
+                        item['cantidad'],
+                        item['precio'],
+                        item['precio'],
+                        item['total_linea'],
                         id_usuario
                     ))
-                    
-                    try:
-                        from helpers.cruce_cuentas import procesar_compensacion_vinculada
-                        res_cruce = procesar_compensacion_vinculada(
-                            cursor,
-                            id_cliente=id_cliente,
-                            id_empresa=id_empresa,
-                            id_usuario=id_usuario,
-                            observacion=f"Compensación automática por Factura #{id_factura}"
-                        )
-                        if res_cruce.get('success') and res_cruce.get('monto_compensado', 0) > 0:
-                            flash(f"ℹ️ {res_cruce.get('mensaje')}", "info")
-                    except Exception as e_cruce:
-                        logging.error(f"Error en auto-compensación cruce: {e_cruce}")
-                else:
-                    # No hay crédito, solo actualizar última factura y saldo a favor
+
+            # 6. Registrar pago en caja (si hay efectivo)
+            if monto_efectivo > 0:
+                descripcion_pago = f"Venta {perfil_cliente} - Factura #{id_factura} - Cliente: {nombre_cliente}"
+                if saldo_pendiente > 0:
+                    descripcion_pago = f"Abono inicial - {descripcion_pago}"
+
+                if len(metodos_pago_list) > 1:
+                    otros_metodos = [
+                        f'{p["nombre"]}: C${p["monto"]:,.2f}'
+                        for p in metodos_pago_list
+                        if not _es_metodo_efectivo(p['nombre'])
+                    ]
+                    if otros_metodos:
+                        descripcion_pago += f" (Efectivo únicamente - Otros métodos: {', '.join(otros_metodos)})"
+
+                cursor.execute("""
+                    INSERT INTO caja_movimientos (
+                        Fecha, Tipo_Movimiento, Descripcion, Monto, 
+                        ID_Factura, ID_Usuario, Estado, Referencia_Documento
+                    )
+                    VALUES (NOW(), 'ENTRADA', %s, %s, %s, %s, 'ACTIVO', %s)
+                """, (
+                    descripcion_pago,
+                    monto_efectivo,
+                    id_factura,
+                    id_usuario,
+                    f'FAC-{id_factura:05d}'
+                ))
+
+            # 7. Si hubo exceso de pago, amortizar CxC pendientes anteriores del cliente
+            hoy = date.today()
+            if exceso_pago > 0 and saldo_actual_cliente > 0:
+                cursor.execute("""
+                    SELECT ID_Movimiento, Num_Documento, Saldo_Pendiente, Fecha_Vencimiento
+                    FROM cuentas_por_cobrar
+                    WHERE ID_Cliente = %s
+                      AND ID_Empresa = %s
+                      AND Estado IN ('Pendiente', 'Vencida')
+                      AND Saldo_Pendiente > 0
+                    ORDER BY Fecha_Vencimiento ASC, ID_Movimiento ASC
+                    FOR UPDATE
+                """, (id_cliente, id_empresa))
+                cxc_pendientes_anteriores = cursor.fetchall()
+
+                monto_a_distribuir = exceso_pago
+                for cxc in cxc_pendientes_anteriores:
+                    if monto_a_distribuir <= 0:
+                        break
+                    saldo_doc = float(cxc['Saldo_Pendiente'])
+                    monto_aplicar_cxc = min(monto_a_distribuir, saldo_doc)
+                    nuevo_saldo_doc = saldo_doc - monto_aplicar_cxc
+                    fecha_v = cxc.get('Fecha_Vencimiento')
+                    if isinstance(fecha_v, datetime):
+                        fecha_v = fecha_v.date()
+                    if nuevo_saldo_doc <= 0.01:
+                        nuevo_saldo_doc = 0.0
+                        nuevo_estado_doc = 'Pagada'
+                    elif fecha_v and fecha_v < hoy:
+                        nuevo_estado_doc = 'Vencida'
+                    else:
+                        nuevo_estado_doc = 'Pendiente'
+
                     cursor.execute("""
-                        UPDATE clientes 
-                        SET Saldo_Anticipos = %s,
-                            Fecha_Ultimo_Movimiento = NOW(),
-                            ID_Ultima_Factura = %s
-                        WHERE ID_Cliente = %s
-                    """, (nuevo_saldo_anticipos, id_factura, id_cliente))
-                
-                # Construir mensaje de éxito
-                if es_credito == 2:
-                    success_msg = f'✅ Venta {perfil_cliente} creada para reparto! Factura #{id_factura} - Total: C${total_venta:,.2f}'
-                elif saldo_pendiente > 0:
-                    success_msg = f'✅ Venta {perfil_cliente} creada! Factura #{id_factura} - Total: C${total_venta:,.2f} - Pagado: C${total_pagado:,.2f} - Saldo pendiente (crédito): C${saldo_pendiente:,.2f} - Vence: {fecha_vencimiento}'
-                else:
-                    success_msg = f'✅ Venta {perfil_cliente} completada! Factura #{id_factura} - Total: C${total_venta:,.2f} - Pagado: C${total_pagado:,.2f}'
-                
-                flash(success_msg, 'success')
-                
-                return jsonify({
-                    'success': True,
-                    'message': success_msg,
-                    'id_factura': id_factura,
-                    'total_venta': total_venta,
-                    'total_pagado': total_pagado,
-                    'monto_efectivo': monto_efectivo,
-                    'saldo_pendiente': saldo_pendiente,
-                    'nuevo_saldo_cliente': nuevo_saldo if saldo_pendiente > 0 else saldo_actual_cliente,
-                    'nuevo_saldo_anticipos': nuevo_saldo_anticipos,
-                    'metodos_pago': metodos_pago_list,
-                    'perfil_cliente': perfil_cliente,
-                    'cajillas_huevos': total_cajillas_huevos,
-                    'separadores': separadores_totales,
-                    'facturas_pendientes': facturas_pendientes,
-                    'total_pendiente': total_pendiente,
-                    'fecha_vencimiento': fecha_vencimiento if saldo_pendiente > 0 else None,
-                    'redirect_url': url_for('admin.admin_generar_ticket', id_factura=id_factura)
-                })
-        
-        # Si es GET, mostrar el formulario
-        return render_template('admin/ventas/crear_venta.html',
-                            clientes=clientes,
-                            bodega_principal=bodega_principal,
-                            todas_bodegas=todas_bodegas,
-                            productos=productos,
-                            categorias=categorias,
-                            empresa=empresa_data,
-                            metodos_pago=metodos_pago,
-                            id_tipo_movimiento=id_tipo_movimiento)
-            
-    except Exception as e:
-        error_msg = f' Error al procesar venta: {str(e)}'
-        print(f"{error_msg}")
-        print(f"Traceback: {traceback.format_exc()}")
-        
-        if request.method == 'POST' and request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+                        UPDATE cuentas_por_cobrar
+                        SET Saldo_Pendiente = %s,
+                            Estado = %s
+                        WHERE ID_Movimiento = %s AND ID_Empresa = %s
+                    """, (nuevo_saldo_doc, nuevo_estado_doc, cxc['ID_Movimiento'], id_empresa))
+
+                    id_mp_principal = metodos_pago_list[0]['id_metodo'] if metodos_pago_list else 1
+                    cursor.execute("""
+                        INSERT INTO pagos_cuentascobrar 
+                        (ID_Movimiento, Monto, ID_MetodoPago, Comentarios, ID_Usuario_Creacion)
+                        VALUES (%s, %s, %s, %s, %s)
+                    """, (
+                        cxc['ID_Movimiento'],
+                        monto_aplicar_cxc,
+                        id_mp_principal,
+                        f"Abono excedente desde Factura #{id_factura}",
+                        id_usuario
+                    ))
+
+                    monto_a_distribuir -= monto_aplicar_cxc
+                    saldo_actual_cliente = max(0.0, saldo_actual_cliente - monto_aplicar_cxc)
+
+                exceso_pago = monto_a_distribuir
+
+            nuevo_saldo_anticipos = max(0.0, saldo_anticipos_cliente - monto_usado_saldo_favor + exceso_pago)
+
+            if saldo_pendiente > 0:
+                nuevo_saldo = saldo_actual_cliente + saldo_pendiente
+
+                cursor.execute("""
+                    UPDATE clientes 
+                    SET Saldo_Pendiente_Total = %s,
+                        Saldo_Anticipos = %s,
+                        Fecha_Ultimo_Movimiento = NOW(),
+                        ID_Ultima_Factura = %s
+                    WHERE ID_Cliente = %s AND ID_Empresa = %s
+                """, (nuevo_saldo, nuevo_saldo_anticipos, id_factura, id_cliente, id_empresa))
+
+                cursor.execute("""
+                    INSERT INTO cuentas_por_cobrar (
+                        Fecha, ID_Cliente, Num_Documento, Observacion,
+                        Fecha_Vencimiento, Tipo_Movimiento, Monto_Movimiento,
+                        ID_Empresa, Saldo_Pendiente, ID_Factura, ID_Usuario_Creacion
+                    )
+                    VALUES (CURDATE(), %s, %s, %s, %s, 
+                            1, %s, %s, %s, %s, %s)
+                """, (
+                    id_cliente,
+                    f'FAC-{id_factura:05d}',
+                    f"Saldo pendiente de venta {perfil_cliente} - {observacion}",
+                    fecha_vencimiento,
+                    saldo_pendiente,
+                    id_empresa,
+                    saldo_pendiente,
+                    id_factura,
+                    id_usuario
+                ))
+
+                try:
+                    from helpers.cruce_cuentas import procesar_compensacion_vinculada
+                    res_cruce = procesar_compensacion_vinculada(
+                        cursor,
+                        id_cliente=id_cliente,
+                        id_empresa=id_empresa,
+                        id_usuario=id_usuario,
+                        observacion=f"Compensación automática por Factura #{id_factura}"
+                    )
+                    if res_cruce.get('success') and res_cruce.get('monto_compensado', 0) > 0:
+                        flash(f"ℹ️ {res_cruce.get('mensaje')}", "info")
+                except Exception:
+                    logger.exception("Error en auto-compensación cruce para factura #%s", id_factura)
+            else:
+                # Persistir también Saldo_Pendiente_Total (clave cuando exceso_pago amortizó CxC previas)
+                cursor.execute("""
+                    UPDATE clientes 
+                    SET Saldo_Pendiente_Total = %s,
+                        Saldo_Anticipos = %s,
+                        Fecha_Ultimo_Movimiento = NOW(),
+                        ID_Ultima_Factura = %s
+                    WHERE ID_Cliente = %s AND ID_Empresa = %s
+                """, (saldo_actual_cliente, nuevo_saldo_anticipos, id_factura, id_cliente, id_empresa))
+
+            if es_credito == 2:
+                success_msg = f'✅ Venta {perfil_cliente} creada para reparto! Factura #{id_factura} - Total: C${total_venta:,.2f}'
+            elif saldo_pendiente > 0:
+                success_msg = f'✅ Venta {perfil_cliente} creada! Factura #{id_factura} - Total: C${total_venta:,.2f} - Pagado: C${total_pagado:,.2f} - Saldo pendiente (crédito): C${saldo_pendiente:,.2f} - Vence: {fecha_vencimiento}'
+            else:
+                success_msg = f'✅ Venta {perfil_cliente} completada! Factura #{id_factura} - Total: C${total_venta:,.2f} - Pagado: C${total_pagado:,.2f}'
+
+            flash(success_msg, 'success')
+
             return jsonify({
-                'success': False,
-                'error': error_msg
-            }), 500
-        
-        flash(error_msg, 'error')
-        return render_template('admin/ventas/crear_venta.html',
-                            clientes=clientes if 'clientes' in locals() else [],
-                            bodega_principal=bodega_principal if 'bodega_principal' in locals() else None,
-                            todas_bodegas=todas_bodegas if 'todas_bodegas' in locals() else [],
-                            productos=productos if 'productos' in locals() else [],
-                            categorias=categorias if 'categorias' in locals() else [],
-                            empresa=empresa_data if 'empresa_data' in locals() else None,
-                            metodos_pago=metodos_pago if 'metodos_pago' in locals() else [],
-                            id_tipo_movimiento=id_tipo_movimiento if 'id_tipo_movimiento' in locals() else None)
+                'success': True,
+                'message': success_msg,
+                'id_factura': id_factura,
+                'total_venta': total_venta,
+                'total_pagado': total_pagado,
+                'monto_efectivo': monto_efectivo,
+                'saldo_pendiente': saldo_pendiente,
+                'nuevo_saldo_cliente': nuevo_saldo if saldo_pendiente > 0 else saldo_actual_cliente,
+                'nuevo_saldo_anticipos': nuevo_saldo_anticipos,
+                'metodos_pago': metodos_pago_list,
+                'perfil_cliente': perfil_cliente,
+                'cajillas_huevos': total_cajillas_huevos,
+                'separadores': separadores_totales,
+                'facturas_pendientes': facturas_pendientes,
+                'total_pendiente': total_pendiente,
+                'fecha_vencimiento': fecha_vencimiento if saldo_pendiente > 0 else None,
+                'redirect_url': url_for('admin.admin_generar_ticket', id_factura=id_factura)
+            })
+
+    except ValueError as ve:
+        error_msg = str(ve)
+        if es_ajax:
+            return jsonify({'success': False, 'error': error_msg}), 400
+        flash(error_msg, 'danger')
+        return redirect(url_for('admin.admin_crear_venta'))
+    except Exception:
+        logger.exception("Error interno al procesar nueva venta")
+        if es_ajax:
+            return jsonify({'success': False, 'error': 'Error interno al procesar la venta'}), 500
+        flash('Error interno al procesar la venta', 'danger')
+        return redirect(url_for('admin.admin_crear_venta'))
 
 
 @admin_bp.route('/admin/ventas/ticket/<int:id_factura>')
 @admin_or_bodega_required
 def admin_generar_ticket(id_factura):
     try:
-        from datetime import datetime
+        id_empresa = get_empresa_id()
         
-        with get_db_cursor(True) as cursor:
-            # Obtener datos de la factura (usando SOLO facturacion)
+        with get_db_cursor(commit=False) as cursor:
+            # Obtener datos de la factura filtrada por empresa
             tiene_columna_descuento = _asegurar_columna_descuento_facturacion(cursor)
             campo_descuento = "COALESCE(f.Descuento, 0) as Descuento," if tiene_columna_descuento else "0 as Descuento,"
             cursor.execute(f"""
@@ -1292,12 +1274,12 @@ def admin_generar_ticket(id_factura):
                 LEFT JOIN rutas r ON c.ID_Ruta = r.ID_Ruta
                 LEFT JOIN usuarios u ON f.ID_Usuario_Creacion = u.ID_Usuario
                 LEFT JOIN empresa e ON f.ID_Empresa = e.ID_Empresa
-                WHERE f.ID_Factura = %s
-            """, (id_factura,))
+                WHERE f.ID_Factura = %s AND f.ID_Empresa = %s
+            """, (id_factura, id_empresa))
             factura = cursor.fetchone()
             
             if not factura:
-                flash('Factura no encontrada', 'error')
+                flash('Factura no encontrada', 'danger')
                 return redirect(url_for('admin.admin_ventas_salidas'))
             
             # Obtener detalles de la factura
@@ -1320,36 +1302,30 @@ def admin_generar_ticket(id_factura):
             detalles = cursor.fetchall()
             
             if not detalles:
-                flash('La factura no tiene detalles de productos', 'error')
+                flash('La factura no tiene detalles de productos', 'danger')
                 return redirect(url_for('admin.admin_ventas_salidas'))
             
-            # Calcular total de la venta actual
             subtotal_productos = sum(float(detalle['Subtotal'] or 0) for detalle in detalles)
             descuento = float(factura.get('Descuento') or 0)
             if descuento > subtotal_productos:
                 descuento = subtotal_productos
             total_venta_actual = max(0.0, subtotal_productos - descuento)
             
-            # Marcar productos con precio 0 como Bonificación / Regalía para que el ticket refleje todo el inventario despachado
             for detalle in detalles:
                 detalle['Es_Bonificacion'] = float(detalle.get('Precio') or 0) <= 0
             
-            # (El saldo pendiente se calculará después de obtener el abono)
-            
-            # Obtener abono/cliente (si es contado, el pago es el total de la venta; si es crédito, se suma lo registrado en caja)
-            abono_cliente = 0
+            abono_cliente = 0.0
             concepto_abono = ''
             fecha_abono = ''
             
             if factura['Credito_Contado'] == 0:  # CONTADO
-                import json
                 if factura['metodos_pago']:
                     try:
-                        metodos_pago = json.loads(factura['metodos_pago'])
-                        abono_cliente = sum(float(p.get('monto', 0)) for p in metodos_pago)
+                        metodos_pago_tmp = json.loads(factura['metodos_pago'])
+                        abono_cliente = sum(float(p.get('monto', 0)) for p in metodos_pago_tmp)
                         concepto_abono = "Pago realizado en efectivo/transferencia"
                         fecha_abono = datetime.now().strftime('%d/%m/%Y %H:%M')
-                    except:
+                    except Exception:
                         abono_cliente = total_venta_actual
                         concepto_abono = "Pago en efectivo"
                         fecha_abono = datetime.now().strftime('%d/%m/%Y %H:%M')
@@ -1357,8 +1333,11 @@ def admin_generar_ticket(id_factura):
                     abono_cliente = total_venta_actual
                     concepto_abono = "Pago en efectivo"
                     fecha_abono = datetime.now().strftime('%d/%m/%Y %H:%M')
+            elif factura['Credito_Contado'] == 2:  # REPARTO
+                abono_cliente = 0.0
+                concepto_abono = "En reparto - pendiente de confirmación de entrega"
+                fecha_abono = ''
             else:  # CRÉDITO
-                # Buscar si hubo algún abono registrado para esta factura en caja_movimientos
                 cursor.execute("""
                     SELECT COALESCE(SUM(Monto), 0) as Total_Abonado
                     FROM caja_movimientos
@@ -1376,16 +1355,15 @@ def admin_generar_ticket(id_factura):
                     concepto_abono = "Venta a crédito - pendiente de pago"
                     fecha_abono = ''
             
-            # El saldo anterior guardado históricamente en la factura
             saldo_anterior = float(factura['Saldo_Anterior_Cliente'] or 0)
+            if factura['Credito_Contado'] == 2:
+                # En reparto aún no se ha liquidado como crédito ni cobrado
+                nuevo_saldo_cliente = saldo_anterior
+                saldo_total = saldo_anterior + total_venta_actual
+            else:
+                nuevo_saldo_cliente = saldo_anterior + total_venta_actual - abono_cliente
+                saldo_total = saldo_anterior + total_venta_actual
             
-            # El nuevo saldo pendiente se calcula matemáticamente para ser histórico de esta venta
-            nuevo_saldo_cliente = saldo_anterior + total_venta_actual - abono_cliente
-                
-            # Calcular saldo total acumulado antes del pago/abono
-            saldo_total = saldo_anterior + total_venta_actual
-            
-            # Obtener facturas pendientes del cliente (para mostrar en el ticket)
             cursor.execute("""
                 SELECT 
                     cxc.Num_Documento,
@@ -1393,34 +1371,33 @@ def admin_generar_ticket(id_factura):
                     cxc.Monto_Movimiento as Monto_Original,
                     cxc.Fecha_Vencimiento,
                     cxc.Estado,
-                    DATE_FORMAT(cxc.Fecha_Vencimiento, '%%d/%%m/%%Y') as Fecha_Vencimiento_Formateada
+                    DATE_FORMAT(cxc.Fecha_Vencimiento, '%d/%m/%Y') as Fecha_Vencimiento_Formateada
                 FROM cuentas_por_cobrar cxc
-                WHERE cxc.ID_Cliente = %s 
+                WHERE cxc.ID_Cliente = %s
+                AND cxc.ID_Empresa = %s
                 AND cxc.Estado IN ('Pendiente', 'Vencida')
                 AND cxc.Saldo_Pendiente > 0
                 ORDER BY 
                     CASE WHEN cxc.Fecha_Vencimiento < CURDATE() THEN 0 ELSE 1 END,
                     cxc.Fecha_Vencimiento ASC
-            """, (factura['ID_Cliente'],))
+            """, (factura['ID_Cliente'], id_empresa))
             facturas_pendientes = cursor.fetchall()
             
-            # Formatear valores para mostrar
             venta_realizada_formateada = f"C$ {total_venta_actual:,.2f}"
             saldo_anterior_formateado = f"C$ {saldo_anterior:,.2f}"
             abono_cliente_formateado = f"C$ {abono_cliente:,.2f}" if abono_cliente > 0 else ""
             nuevo_saldo_pendiente_formateado = f"C$ {nuevo_saldo_cliente:,.2f}"
             
-            # Procesar métodos de pago para el ticket
             metodos_pago = []
-            total_pagado = 0
+            total_pagado = 0.0
             
             if factura['metodos_pago']:
-                import json
                 try:
                     metodos_pago = json.loads(factura['metodos_pago'])
                     total_pagado = sum(float(p.get('monto', 0)) for p in metodos_pago)
-                except:
-                    pass
+                except Exception:
+                    metodos_pago = []
+                    total_pagado = 0.0
             
             if factura['Credito_Contado'] == 0 and not metodos_pago:
                 metodos_pago = [{
@@ -1430,7 +1407,6 @@ def admin_generar_ticket(id_factura):
                 }]
                 total_pagado = total_venta_actual
             
-            # Formatear detalles
             for detalle in detalles:
                 cantidad = float(detalle['Cantidad'])
                 if cantidad.is_integer():
@@ -1442,7 +1418,6 @@ def admin_generar_ticket(id_factura):
             
             hora_emision = datetime.now()
             
-            # Obtener información de cuenta por cobrar para crédito
             cuenta_cobrar = None
             if factura['Credito_Contado'] == 1:
                 cursor.execute("""
@@ -1452,12 +1427,12 @@ def admin_generar_ticket(id_factura):
                         Num_Documento
                     FROM cuentas_por_cobrar
                     WHERE ID_Factura = %s
+                    AND ID_Empresa = %s
                     AND Estado IN ('Pendiente', 'Vencida')
                     LIMIT 1
-                """, (id_factura,))
+                """, (id_factura, id_empresa))
                 cuenta_cobrar = cursor.fetchone()
             
-            # Preparar datos para el template
             ticket_data = {
                 'id_factura': factura['ID_Factura'],
                 'fecha': factura['Fecha'],
@@ -1490,6 +1465,7 @@ def admin_generar_ticket(id_factura):
                     'telefono': factura['Telefono_Empresa']
                 },
                 'es_credito': factura['Credito_Contado'] == 1,
+                'es_reparto': factura['Credito_Contado'] == 2,
                 'credito_contado': factura['Credito_Contado'],
                 'cuenta_cobrar': cuenta_cobrar,
                 'facturas_pendientes': facturas_pendientes
@@ -1514,20 +1490,20 @@ def admin_generar_ticket(id_factura):
                                  facturas_pendientes=facturas_pendientes,
                                  mostrar_firma_reparto=mostrar_firma_reparto)
                              
-    except Exception as e:
-        flash(f'Error al generar ticket: {str(e)}', 'error')
-        print(f"Error detallado: {traceback.format_exc()}")
+    except Exception:
+        logger.exception("Error al generar ticket para factura %s", id_factura)
+        flash('Error interno al generar ticket', 'danger')
         return redirect(url_for('admin.admin_ventas_salidas'))
 
 
 @admin_bp.route('/admin/ventas/detalles/<int:id_factura>', methods=['GET'])
+@admin_or_bodega_required
 @bitacora_decorator("DETALLES_VENTA")
 def admin_detalles_venta(id_factura):
     try:
-        # Obtener ID de empresa desde la sesión
-        id_empresa = session.get('id_empresa', 1)
+        id_empresa = get_empresa_id()
         
-        with get_db_cursor(True) as cursor:
+        with get_db_cursor(commit=False) as cursor:
             # 1. Obtener información general de la factura - INCLUYENDO MÉTODOS DE PAGO Y DESCUENTO
             tiene_columna_descuento = _asegurar_columna_descuento_facturacion(cursor)
             campo_descuento = "COALESCE(f.Descuento, 0) as Descuento," if tiene_columna_descuento else "0 as Descuento,"
@@ -1600,11 +1576,10 @@ def admin_detalles_venta(id_factura):
             factura = cursor.fetchone()
             
             if not factura:
-                flash('Factura no encontrada o no pertenece a su empresa', 'error')
+                flash('Factura no encontrada o no pertenece a su empresa', 'danger')
                 return redirect(url_for('admin.admin_ventas_salidas'))
             
             # 2. PROCESAR MÉTODOS DE PAGO
-            import json
             metodos_pago = []
             total_pagado = 0
             
@@ -1613,7 +1588,7 @@ def admin_detalles_venta(id_factura):
                     metodos_pago = json.loads(factura['metodos_pago'])
                     total_pagado = sum(float(p['monto']) for p in metodos_pago)
                 except (json.JSONDecodeError, KeyError, ValueError) as e:
-                    print(f"Error al decodificar métodos de pago: {e}")
+                    logger.warning("Error al decodificar métodos de pago en factura %s: %s", id_factura, e)
                     metodos_pago = []
                     total_pagado = 0
             
@@ -1689,10 +1664,11 @@ def admin_detalles_venta(id_factura):
                     GROUP_CONCAT(Num_Documento SEPARATOR ', ') as Documentos_Credito,
                     MAX(Fecha_Vencimiento) as Fecha_Vencimiento_Max
                 FROM cuentas_por_cobrar 
-                WHERE ID_Factura = %s 
+                WHERE ID_Factura = %s
+                  AND ID_Empresa = %s
                   AND Saldo_Pendiente > 0
-                  AND Estado = 1
-            """, (id_factura,))
+                  AND Estado IN ('Pendiente', 'Vencida')
+            """, (id_factura, id_empresa))
             
             credito_info = cursor.fetchone()
             tiene_credito_pendiente = credito_info['Tiene_Credito_Pendiente'] > 0
@@ -1703,21 +1679,11 @@ def admin_detalles_venta(id_factura):
                 try:
                     cursor.execute("""
                         SELECT 
-                            DATE_FORMAT(pc.Fecha, '%%d/%%m/%%Y %%H:%%i') as Fecha_Pago_Formateada,
+                            DATE_FORMAT(pc.Fecha, '%d/%m/%Y %H:%i') as Fecha_Pago_Formateada,
                             pc.Fecha as Fecha_Original,
                             pc.Monto as Monto_Pago,
                             pc.Comentarios as Observacion,
-                            COALESCE(mp.Nombre_Metodo, 
-                                CASE 
-                                    WHEN pc.ID_MetodoPago = 1 THEN 'Efectivo'
-                                    WHEN pc.ID_MetodoPago = 2 THEN 'Transferencia'
-                                    WHEN pc.ID_MetodoPago = 3 THEN 'Depósito Bancario'
-                                    WHEN pc.ID_MetodoPago = 4 THEN 'Tarjeta Débito'
-                                    WHEN pc.ID_MetodoPago = 5 THEN 'Tarjeta Crédito'
-                                    WHEN pc.ID_MetodoPago = 6 THEN 'Cheque'
-                                    ELSE CONCAT('Método ', pc.ID_MetodoPago)
-                                END
-                            ) as Forma_Pago,
+                            COALESCE(mp.Nombre, CONCAT('Método ', pc.ID_MetodoPago)) as Forma_Pago,
                             pc.Detalles_Metodo as Numero_Comprobante,
                             pc.ID_MetodoPago
                         FROM pagos_cuentascobrar pc
@@ -1725,14 +1691,15 @@ def admin_detalles_venta(id_factura):
                         WHERE pc.ID_Movimiento IN (
                             SELECT ID_Movimiento 
                             FROM cuentas_por_cobrar 
-                            WHERE ID_Factura = %s 
-                              AND Estado = 1
+                            WHERE ID_Factura = %s
+                              AND ID_Empresa = %s
+                              AND Estado IN ('Pendiente', 'Vencida')
                         )
                         ORDER BY pc.Fecha DESC
-                    """, (id_factura,))
+                    """, (id_factura, id_empresa))
                     pagos = cursor.fetchall()
-                except Exception as e:
-                    print(f"Error al obtener pagos: {e}")
+                except Exception:
+                    logger.exception("Error al obtener pagos de factura %s", id_factura)
                     pagos = []
             
             # 7. Obtener datos del movimiento de inventario (si existe)
@@ -1741,13 +1708,13 @@ def admin_detalles_venta(id_factura):
                 cursor.execute("""
                     SELECT 
                         mi.ID_Movimiento,
-                        DATE_FORMAT(mi.Fecha, '%%d/%%m/%%Y') as Fecha_Formateada,
+                        DATE_FORMAT(mi.Fecha, '%d/%m/%Y') as Fecha_Formateada,
                         mi.Fecha,
                         mi.Observacion,
                         mi.ID_Usuario_Creacion,
                         mi.Estado,
                         mi.ID_Bodega,
-                        DATE_FORMAT(mi.Fecha, '%%d/%%m/%%Y %%H:%%i') as Fecha_Completa,
+                        DATE_FORMAT(mi.Fecha, '%d/%m/%Y %H:%i') as Fecha_Completa,
                         cm.Descripcion as Tipo_Movimiento,
                         b.Nombre as Nombre_Bodega,
                         u.NombreUsuario as Usuario_Creacion
@@ -1777,519 +1744,22 @@ def admin_detalles_venta(id_factura):
                                  pagos=pagos,
                                  hoy=datetime.now())
                                  
-    except Exception as e:
-        flash(f'Error al cargar detalles de la venta: {str(e)}', 'error')
-        print(f"Error detallado: {traceback.format_exc()}")
+    except Exception:
+        logger.exception("Error al cargar detalles de la venta %s", id_factura)
+        flash('Error interno al cargar detalles de la venta', 'danger')
         return redirect(url_for('admin.admin_ventas_salidas'))
 
 
-@admin_bp.route('/ventas/anular/<int:id_factura>', methods=['GET', 'POST'])
+@admin_bp.route('/ventas/anular/<int:id_factura>', methods=['POST'])
 @admin_required
 @bitacora_decorator("ANULAR_VENTA")
 def admin_anular_venta(id_factura):
-    """Anular una venta/factura existente - GET para mostrar datos, POST para procesar"""
-    
-    # Obtener datos de sesión
-    id_empresa = session.get('id_empresa', 1)
-    id_usuario = current_user.id
-    
-    if not id_empresa:
-        return jsonify({'success': False, 'error': 'No se pudo determinar la empresa'}), 400
-    
-    if request.method == 'GET':
-        # ============ OBTENER DATOS PARA MOSTRAR EN MODAL ============
-        try:
-            with get_db_cursor(True) as cursor:
-                # 1. OBTENER DATOS PRINCIPALES DE LA FACTURA
-                cursor.execute("""
-                    SELECT 
-                        f.ID_Factura,
-                        f.Fecha,
-                        f.Fecha_Creacion,
-                        f.Estado,
-                        f.Credito_Contado,
-                        f.Observacion,
-                        f.IDCliente,
-                        c.Nombre as cliente_nombre,
-                        c.RUC_CEDULA as cliente_ruc,
-                        b.Nombre as bodega_nombre,
-                        u.NombreUsuario as vendedor,
-                        cpc.ID_Movimiento as id_cuenta_cobrar,
-                        cpc.Estado as estado_cuenta,
-                        cpc.Saldo_Pendiente,
-                        DATE_FORMAT(f.Fecha_Creacion, '%d/%m/%Y') as fecha_corta,
-                        DATE_FORMAT(f.Fecha_Creacion, '%d/%m/%Y') as fecha_creacion_corta,
-                        DATE_FORMAT(f.Fecha_Creacion, '%d/%m/%Y %H:%i') as fecha_completa,
-                        DATE_FORMAT(f.Fecha_Creacion, '%H:%i') as hora,
-                        (SELECT SUM(Total) FROM detalle_facturacion WHERE ID_Factura = f.ID_Factura) as total_factura,
-                        DATEDIFF(CURDATE(), DATE(f.Fecha_Creacion)) as dias_pasados
-                    FROM facturacion f
-                    LEFT JOIN clientes c ON f.IDCliente = c.ID_Cliente
-                    LEFT JOIN usuarios u ON f.ID_Usuario_Creacion = u.ID_Usuario
-                    LEFT JOIN cuentas_por_cobrar cpc ON f.ID_Factura = cpc.ID_Factura
-                    LEFT JOIN movimientos_inventario mi ON f.ID_Factura = mi.ID_Factura_Venta AND mi.Estado = 'Activa'
-                    LEFT JOIN bodegas b ON mi.ID_Bodega = b.ID_Bodega
-                    WHERE f.ID_Factura = %s 
-                    AND f.ID_Empresa = %s
-                    LIMIT 1
-                """, (id_factura, id_empresa))
-                
-                venta = cursor.fetchone()
-                
-                if not venta:
-                    return jsonify({'success': False, 'error': 'Venta/Factura no encontrada'}), 404
-                
-                if venta['Estado'] != 'Activa':
-                    return jsonify({
-                        'success': False, 
-                        'error': f'Esta venta ya está {venta["Estado"].lower()}'
-                    }), 400
-                
-                # 2. OBTENER PRODUCTOS DE LA VENTA
-                cursor.execute("""
-                    SELECT 
-                        df.ID_Producto,
-                        df.Cantidad,
-                        df.Costo as precio_unitario,
-                        df.Total as subtotal,
-                        p.COD_Producto as codigo,
-                        p.Descripcion,
-                        p.Unidad_Medida
-                    FROM detalle_facturacion df
-                    INNER JOIN productos p ON df.ID_Producto = p.ID_Producto
-                    WHERE df.ID_Factura = %s
-                    ORDER BY df.ID_Detalle
-                """, (id_factura,))
-                
-                productos = cursor.fetchall()
-                
-                # 3. OBTENER MOVIMIENTOS DE CAJA RELACIONADOS
-                cursor.execute("""
-                    SELECT 
-                        cm.ID_Movimiento,
-                        cm.Tipo_Movimiento,
-                        cm.Descripcion,
-                        cm.Monto,
-                        DATE_FORMAT(cm.Fecha, '%d/%m/%Y %H:%i') as fecha_movimiento,
-                        cm.Referencia_Documento,
-                        cm.Estado as estado_caja,
-                        cm.Es_Ajuste,
-                        cm.Movimiento_Origen,
-                        cm.Comentario_Ajuste,
-                        DATE_FORMAT(cm.Fecha_Anulacion, '%d/%m/%Y %H:%i') as fecha_anulacion_caja,
-                        ua.NombreUsuario as usuario_anula
-                    FROM caja_movimientos cm
-                    LEFT JOIN usuarios ua ON cm.ID_Usuario_Anula = ua.ID_Usuario
-                    WHERE cm.ID_Factura = %s
-                    ORDER BY 
-                        CASE WHEN cm.Estado = 'ACTIVO' THEN 0 ELSE 1 END,
-                        cm.Fecha DESC
-                    LIMIT 10
-                """, (id_factura,))
-                
-                movimientos_caja = cursor.fetchall()
-                
-                # 4. OBTENER PAGOS DE CUENTAS POR COBRAR (si es crédito)
-                pagos_cxc = []
-                if venta['Credito_Contado'] == 1:
-                    cursor.execute("""
-                        SELECT 
-                            pxc.ID_Pago,
-                            pxc.Monto,
-                            pxc.Fecha_Pago,
-                            pxc.Metodo_Pago,
-                            DATE_FORMAT(pxc.Fecha_Pago, '%d/%m/%Y') as fecha_pago_formateada
-                        FROM pagos_cxc pxc
-                        WHERE pxc.ID_Factura = %s
-                        ORDER BY pxc.Fecha_Pago DESC
-                    """, (id_factura,))
-                    pagos_cxc = cursor.fetchall()
-                
-                # 5. CALCULAR TOTALES
-                total_productos = len(productos)
-                total_cantidad = sum(float(p['Cantidad']) for p in productos)
-                total_venta = sum(float(p['subtotal']) for p in productos) if productos else 0
-                
-                # 6. FORMATEAR DATOS PARA EL FRONTEND
-                datos_venta = {
-                    'id_factura': venta['ID_Factura'],
-                    'fecha': venta['fecha_completa'],
-                    'fecha_corta': venta['fecha_corta'],
-                    'hora': venta['hora'],
-                    'fecha_raw': venta['Fecha'].isoformat() if venta['Fecha'] else None,
-                    'fecha_creacion_raw': venta['Fecha_Creacion'].isoformat() if venta['Fecha_Creacion'] else None,
-                    'estado': venta['Estado'],
-                    'tipo_venta': 'CONTADO' if venta['Credito_Contado'] == 0 else 'CRÉDITO',
-                    'tipo_venta_raw': venta['Credito_Contado'],
-                    'cliente': venta['cliente_nombre'] or 'Consumidor Final',
-                    'cliente_ruc': venta['cliente_ruc'] or 'N/A',
-                    'bodega': venta['bodega_nombre'] or 'No especificada',
-                    'vendedor': venta['vendedor'] or 'Sistema',
-                    'observacion': venta['Observacion'] or '',
-                    'total_venta': total_venta,
-                    'total_venta_formateado': f"C${total_venta:,.2f}",
-                    'total_productos': total_productos,
-                    'total_cantidad': total_cantidad,
-                    'es_factura_pasada': venta['dias_pasados'] > 0,
-                    'dias_pasados': venta['dias_pasados'],
-                    'tiene_cuenta_cobrar': venta['id_cuenta_cobrar'] is not None,
-                    'estado_cuenta': venta['estado_cuenta'],
-                    'saldo_pendiente': float(venta['Saldo_Pendiente']) if venta['Saldo_Pendiente'] else 0,
-                    'movimientos_caja': [
-                        {
-                            'id': m['ID_Movimiento'],
-                            'tipo': m['Tipo_Movimiento'],
-                            'descripcion': m['Descripcion'],
-                            'monto': float(m['Monto']),
-                            'fecha': m['fecha_movimiento'],
-                            'referencia': m['Referencia_Documento'],
-                            'estado': m['estado_caja'],
-                            'es_ajuste': bool(m['Es_Ajuste']),
-                            'movimiento_origen': m['Movimiento_Origen'],
-                            'fecha_anulacion': m['fecha_anulacion_caja'],
-                            'usuario_anula': m['usuario_anula']
-                        }
-                        for m in movimientos_caja
-                    ],
-                    'tiene_movimientos_caja': len(movimientos_caja) > 0,
-                    'pagos_cxc': [
-                        {
-                            'id': p['ID_Pago'],
-                            'monto': float(p['Monto']),
-                            'fecha_pago': p['fecha_pago_formateada'],
-                            'metodo_pago': p['Metodo_Pago']
-                        }
-                        for p in pagos_cxc
-                    ],
-                    'tiene_pagos_cxc': len(pagos_cxc) > 0,
-                    'productos': [
-                        {
-                            'id': p['ID_Producto'],
-                            'codigo': p['codigo'],
-                            'descripcion': p['Descripcion'],
-                            'cantidad': float(p['Cantidad']),
-                            'precio_unitario': float(p['precio_unitario']),
-                            'subtotal': float(p['subtotal']),
-                            'unidad_medida': p['Unidad_Medida']
-                        }
-                        for p in productos
-                    ]
-                }
-                
-                return jsonify({
-                    'success': True,
-                    'venta': datos_venta,
-                    'usuario_actual': {
-                        'id': id_usuario,
-                        'nombre': current_user.NombreUsuario if hasattr(current_user, 'NombreUsuario') else 'Usuario'
-                    }
-                })
-                
-        except Exception as e:
-            print(f" Error obteniendo datos de venta #{id_factura}: {str(e)}")
-            traceback.print_exc()
-            
-            return jsonify({
-                'success': False,
-                'error': f'Error interno al obtener datos: {str(e)}'
-            }), 500
-    
-    elif request.method == 'POST':
-        # ============ PROCESAR ANULACIÓN ============
-        try:
-            
-            # Verificar usuario
-            if not id_usuario:
-                flash('Usuario no autenticado', 'error')
-                return redirect(url_for('admin.admin_ventas_salidas'))
-
-            # Obtener datos del formulario
-            motivo_anulacion = request.form.get('motivo_anulacion', 'Anulación por usuario').strip()
-            metodo_pago_original = request.form.get('metodo_pago_original', 'efectivo')
-            hay_que_revertir_efectivo = request.form.get('revertir_efectivo', '0') == '1'
-            comentario_reversion = request.form.get('comentario_reversion', '').strip()
-            
-            if not motivo_anulacion:
-                motivo_anulacion = 'Anulación sin especificar motivo'
-            
-            with get_db_cursor(True) as cursor:
-                # 1. VERIFICAR LA FACTURA/VENTA Y OBTENER DATOS COMPLETOS
-                # IMPORTANTE: Buscar el movimiento con Estado = 'Activa' (con tilde)
-                cursor.execute("""
-                    SELECT 
-                        f.ID_Factura,
-                        f.Fecha,
-                        f.Fecha_Creacion,
-                        f.Estado,
-                        f.Credito_Contado,
-                        f.Observacion,
-                        f.IDCliente,
-                        c.Nombre as cliente_nombre,
-                        c.RUC_CEDULA as cliente_ruc,
-                        cpc.ID_Movimiento as id_cuenta_cobrar,
-                        cpc.Estado as estado_cuenta,
-                        cpc.Saldo_Pendiente,
-                        mi.ID_Movimiento as id_movimiento_original,
-                        mi.ID_Bodega as id_bodega_original,
-                        (SELECT SUM(Total) FROM detalle_facturacion WHERE ID_Factura = f.ID_Factura) as total_factura,
-                        (SELECT COUNT(*) FROM caja_movimientos WHERE ID_Factura = f.ID_Factura AND Estado = 'ACTIVO') as movimientos_caja_activos,
-                        DATEDIFF(CURDATE(), DATE(f.Fecha_Creacion)) as dias_pasados
-                    FROM facturacion f
-                    LEFT JOIN clientes c ON f.IDCliente = c.ID_Cliente
-                    LEFT JOIN cuentas_por_cobrar cpc ON f.ID_Factura = cpc.ID_Factura
-                    LEFT JOIN movimientos_inventario mi ON f.ID_Factura = mi.ID_Factura_Venta 
-                        AND (mi.Estado = 'Activa' OR mi.Estado = 'ACTIVA')
-                    WHERE f.ID_Factura = %s 
-                    AND f.ID_Empresa = %s
-                    ORDER BY mi.ID_Movimiento DESC
-                    LIMIT 1
-                """, (id_factura, id_empresa))
-                
-                venta = cursor.fetchone()
-                
-                if not venta:
-                    flash('Venta/Factura no encontrada', 'error')
-                    return redirect(url_for('admin.admin_ventas_salidas'))
-                
-                if venta['Estado'] != 'Activa':
-                    flash(f'Esta venta ya está {venta["Estado"].lower()}', 'warning')
-                    return redirect(url_for('admin.admin_ventas_salidas'))
-                
-                
-                # Forzar reversión de efectivo si hay movimientos de caja activos
-                if venta['movimientos_caja_activos'] > 0:
-                    hay_que_revertir_efectivo = True
-                
-                # Validar cuenta por cobrar si es crédito
-                if venta['Credito_Contado'] == 1 and venta['id_cuenta_cobrar']:
-                    if venta['estado_cuenta'] == 'Pagada':
-                        hay_que_revertir_efectivo = True
-                    elif venta['estado_cuenta'] == 'Anulada':
-                        flash('La cuenta por cobrar ya está anulada', 'warning')
-                        return redirect(url_for('admin.admin_ventas_salidas'))
-                
-                # 2. OBTENER LOS PRODUCTOS VENDIDOS
-                cursor.execute("""
-                    SELECT 
-                        df.ID_Producto,
-                        df.Cantidad,
-                        df.Costo,
-                        df.Total as subtotal,
-                        p.COD_Producto,
-                        p.Descripcion,
-                        p.Unidad_Medida
-                    FROM detalle_facturacion df
-                    INNER JOIN productos p ON df.ID_Producto = p.ID_Producto
-                    WHERE df.ID_Factura = %s
-                """, (id_factura,))
-                
-                productos_vendidos = cursor.fetchall()
-                
-                if not productos_vendidos:
-                    flash('No hay productos en esta venta', 'error')
-                    return redirect(url_for('admin.admin_ventas_salidas'))
-                
-                # Calcular total de la venta
-                total_venta = sum(float(p['subtotal']) for p in productos_vendidos)
-                
-                # 3. DETERMINAR BODEGA
-                id_bodega = None
-                
-                if venta['id_bodega_original']:
-                    id_bodega = venta['id_bodega_original']
-                    cursor.execute("SELECT Nombre FROM bodegas WHERE ID_Bodega = %s", (id_bodega,))
-                    bodega = cursor.fetchone()
-                    nombre_bodega = bodega['Nombre'] if bodega else "Desconocida"
-                else:
-                    cursor.execute("""
-                        SELECT ID_Bodega, Nombre FROM bodegas WHERE Estado = 1 LIMIT 1
-                    """)
-                    bodega = cursor.fetchone()
-                    if bodega:
-                        id_bodega = bodega['ID_Bodega']
-                        nombre_bodega = bodega['Nombre']
-                    else:
-                        flash('Error: No hay bodegas activas', 'error')
-                        return redirect(url_for('admin.admin_ventas_salidas'))
-                
-                # ============ CAMBIAR ESTADO DE MOVIMIENTOS DE CAJA ============
-                movimientos_caja_anulados = 0
-                monto_total_revertido = 0
-                
-                
-                cursor.execute("""
-                    SELECT ID_Movimiento, Monto, Tipo_Movimiento, Estado, Descripcion, Es_Ajuste
-                    FROM caja_movimientos 
-                    WHERE (ID_Factura = %s OR Referencia_Documento = %s) AND Estado = 'ACTIVO'
-                    ORDER BY Fecha DESC
-                """, (id_factura, f'FAC-{id_factura:05d}'))
-                
-                movimientos_existentes = cursor.fetchall()
-                
-                if movimientos_existentes:
-                    for movimiento in movimientos_existentes:
-                        cursor.execute("""
-                            UPDATE caja_movimientos 
-                            SET Estado = 'ANULADO',
-                                Fecha_Anulacion = NOW(),
-                                ID_Usuario_Anula = %s,
-                                Comentario_Ajuste = CONCAT(
-                                    COALESCE(Comentario_Ajuste, ''), 
-                                    CASE WHEN Comentario_Ajuste IS NOT NULL AND Comentario_Ajuste != '' THEN ' | ' ELSE '' END,
-                                    'ANULADO POR ANULACIÓN DE VENTA #', %s, ': ', %s
-                                )
-                            WHERE ID_Movimiento = %s AND Estado = 'ACTIVO'
-                        """, (id_usuario, id_factura, motivo_anulacion, movimiento['ID_Movimiento']))
-                        
-                        if cursor.rowcount > 0:
-                            movimientos_caja_anulados += 1
-                            monto_total_revertido += float(movimiento['Monto'] or 0)
-                
-                
-                # 4. MODIFICAR EL MOVIMIENTO DE INVENTARIO ORIGINAL (NO CREAR NUEVO)
-                if not venta['id_movimiento_original']:
-                    flash('Error: No se encontró el movimiento de inventario original', 'error')
-                    return redirect(url_for('admin.admin_ventas_salidas'))
-                
-                id_movimiento_original = venta['id_movimiento_original']
-                
-                # Preparar observación
-                observacion_anulacion = f'ANULADA - Venta #{id_factura} - Cliente: {venta["cliente_nombre"]} - Motivo: {motivo_anulacion}'
-                if comentario_reversion:
-                    observacion_anulacion += f" - {comentario_reversion}"
-                
-                # CAMBIAR el tipo de movimiento a ANULACIÓN (ID 10) y estado a 'Anulada'
-                cursor.execute("""
-                    UPDATE movimientos_inventario 
-                    SET ID_TipoMovimiento = 11,  -- Tipo ANULACIÓN
-                        Estado = 'Anulada',
-                        Observacion = %s,
-                        Fecha_Modificacion = NOW(),
-                        ID_Usuario_Modificacion = %s
-                    WHERE ID_Movimiento = %s
-                """, (observacion_anulacion, id_usuario, id_movimiento_original))
-                
-                
-                # ELIMINAR detalles anteriores
-                cursor.execute("""
-                    DELETE FROM detalle_movimientos_inventario 
-                    WHERE ID_Movimiento = %s
-                """, (id_movimiento_original,))
-                
-                
-                # INSERTAR nuevos detalles en el MISMO movimiento
-                total_devolucion = 0
-                productos_devueltos = []
-                
-                for producto in productos_vendidos:
-                    cantidad = float(producto['Cantidad'])
-                    costo = float(producto['Costo'])
-                    subtotal = float(producto['subtotal'])
-                    total_devolucion += subtotal
-                    
-                    cursor.execute("""
-                        INSERT INTO detalle_movimientos_inventario (
-                            ID_Movimiento, ID_Producto, Cantidad, 
-                            Costo_Unitario, Precio_Unitario, Subtotal,
-                            ID_Usuario_Creacion, Fecha_Creacion
-                        )
-                        VALUES (%s, %s, %s, %s, %s, %s, %s, NOW())
-                    """, (id_movimiento_original, producto['ID_Producto'], cantidad, 
-                          costo, costo, subtotal, id_usuario))
-                    
-                    # Devolver productos al inventario
-                    cursor.execute("""
-                        SELECT Existencias 
-                        FROM inventario_bodega 
-                        WHERE ID_Bodega = %s AND ID_Producto = %s
-                    """, (id_bodega, producto['ID_Producto']))
-                    
-                    inventario = cursor.fetchone()
-                    
-                    if inventario:
-                        nuevas_existencias = float(inventario['Existencias']) + cantidad
-                        cursor.execute("""
-                            UPDATE inventario_bodega 
-                            SET Existencias = %s
-                            WHERE ID_Bodega = %s AND ID_Producto = %s
-                        """, (nuevas_existencias, id_bodega, producto['ID_Producto']))
-                    else:
-                        cursor.execute("""
-                            INSERT INTO inventario_bodega (ID_Bodega, ID_Producto, Existencias)
-                            VALUES (%s, %s, %s)
-                        """, (id_bodega, producto['ID_Producto'], cantidad))
-                    
-                    productos_devueltos.append({
-                        'codigo': producto['COD_Producto'],
-                        'descripcion': producto['Descripcion'],
-                        'cantidad': cantidad,
-                        'precio': costo,
-                        'total': subtotal
-                    })
-                
-                
-                # 5. ANULAR LA FACTURA
-                nueva_observacion = f"{venta['Observacion'] or ''} | ANULADA: {motivo_anulacion}"
-                if comentario_reversion:
-                    nueva_observacion += f" | {comentario_reversion}"
-                
-                cursor.execute("""
-                    UPDATE facturacion 
-                    SET Estado = 'Anulada', Observacion = %s
-                    WHERE ID_Factura = %s
-                """, (nueva_observacion, id_factura))
-                
-                
-                # 6. ANULAR CUENTA POR COBRAR SI ES CRÉDITO
-                if venta['Credito_Contado'] == 1 and venta['id_cuenta_cobrar']:
-                    cursor.execute("""
-                        UPDATE cuentas_por_cobrar 
-                        SET Estado = 'Anulada',
-                            Saldo_Pendiente = 0,
-                            Observacion = CONCAT(
-                                COALESCE(Observacion, ''), 
-                                ' | ANULADA: ', %s, ' | Fecha: ', CURDATE()
-                            )
-                        WHERE ID_Movimiento = %s AND Estado != 'Anulada'
-                    """, (motivo_anulacion, venta['id_cuenta_cobrar']))
-                    
-                    if cursor.rowcount > 0:
-                        pass
-                
-                # 7. VERIFICACIÓN FINAL - CONFIRMAR QUE NO HAY REGISTROS DUPLICADOS
-                cursor.execute("""
-                    SELECT COUNT(*) as total, 
-                           GROUP_CONCAT(ID_Movimiento) as ids,
-                           GROUP_CONCAT(Estado) as estados,
-                           GROUP_CONCAT(ID_TipoMovimiento) as tipos
-                    FROM movimientos_inventario 
-                    WHERE ID_Factura_Venta = %s
-                """, (id_factura,))
-                
-                verificacion = cursor.fetchone()
-                
-                if verificacion['total'] > 1:
-                    pass
-                
-                # Mensaje de éxito
-                mensaje = f'✅ VENTA #{id_factura} ANULADA EXITOSAMENTE\n'
-                mensaje += f'📋 Movimiento: #{id_movimiento_original} (modificado, no duplicado)\n'
-                mensaje += f'👤 Cliente: {venta["cliente_nombre"]}\n'
-                mensaje += f'💰 Total anulado: C${total_devolucion:,.2f}\n'
-                mensaje += f'📦 Productos devueltos: {len(productos_devueltos)}\n'
-                if movimientos_caja_anulados > 0:
-                    mensaje += f'🏧 Movimientos de caja anulados: {movimientos_caja_anulados}\n'
-                
-                flash(mensaje, 'success')
-                
-                return redirect(url_for('admin.admin_ventas_salidas'))
-                
-        except Exception as e:
-            error_msg = f' Error al anular venta #{id_factura}: {str(e)}'
-            print(error_msg)
-            traceback.print_exc()
-            flash(error_msg, 'error')
-            return redirect(url_for('admin.admin_ventas_salidas'))
+    """Wrapper POST que delega la anulación de factura local a la lógica unificada."""
+    data = request.get_json(silent=True) or request.form or {}
+    motivo = (data.get('motivo') or data.get('motivo_anulacion') or 'Anulación desde detalle de venta').strip()
+    if len(motivo) < 10:
+        motivo = f"{motivo} - Anulación registrada por administrador"
+    return _ejecutar_anulacion_factura(id_factura=id_factura, tipo='local', motivo=motivo)
 
 
 @admin_bp.route('/admin/facturas/ventas', methods=['GET'])
@@ -2297,6 +1767,7 @@ def admin_anular_venta(id_factura):
 @bitacora_decorator("FACTURAS_VENTAS")
 def admin_facturas_ventas():
     try:
+        empresa_id = get_empresa_id()
         # Obtener parámetros de filtro
         vista = request.args.get('vista', 'general')  # general, vendedores, detalle_vendedor, detalle_factura
         filtro_default = 'hoy' if vista == 'vendedores' else 'mes'
@@ -2309,18 +1780,22 @@ def admin_facturas_ventas():
         id_vendedor = request.args.get('id_vendedor', '')
         estado_factura = request.args.get('estado', 'todas')  # todas, activas, anuladas
         
-        with get_db_cursor() as cursor:
-            # Rutas y vendedores activos para los filtros
-            cursor.execute("SELECT ID_Ruta, Nombre_Ruta FROM rutas WHERE Estado = 'Activa' ORDER BY Nombre_Ruta")
+        with get_db_cursor(commit=False) as cursor:
+            # Rutas y vendedores activos de la empresa para los filtros
+            cursor.execute(
+                "SELECT ID_Ruta, Nombre_Ruta FROM rutas WHERE Estado = 'Activa' AND ID_Empresa = %s ORDER BY Nombre_Ruta",
+                (empresa_id,)
+            )
             rutas_disponibles = cursor.fetchall()
             
             cursor.execute("""
                 SELECT ID_Usuario, NombreUsuario 
                 FROM usuarios 
                 WHERE ID_Rol = (SELECT ID_Rol FROM roles WHERE Nombre_Rol = 'Vendedor' LIMIT 1) 
-                  AND Estado = 'Activo' 
+                  AND Estado = 'Activo'
+                  AND ID_Empresa = %s
                 ORDER BY NombreUsuario
-            """)
+            """, (empresa_id,))
             lista_vendedores = cursor.fetchall()
 
             # Construir condición WHERE según el filtro de fechas
@@ -2350,7 +1825,7 @@ def admin_facturas_ventas():
             
             # ============ VISTA GENERAL ============
             if vista == 'general':
-                # 1. Consulta para ventas de RUTA (todas las rutas)
+                # 1. Consulta para ventas de RUTA (netas de descuento por factura)
                 query_rutas = f"""
                     SELECT 
                         'RUTA' AS tipo,
@@ -2360,7 +1835,7 @@ def admin_facturas_ventas():
                             (SELECT u.NombreUsuario 
                              FROM asignacion_vendedores av2 
                              INNER JOIN usuarios u ON av2.ID_Usuario = u.ID_Usuario
-                             WHERE av2.ID_Ruta = r.ID_Ruta 
+                             WHERE av2.ID_Ruta = r.ID_Ruta AND av2.ID_Empresa = %s
                              ORDER BY av2.Fecha_Asignacion DESC 
                              LIMIT 1),
                             'Sin asignar'
@@ -2369,132 +1844,181 @@ def admin_facturas_ventas():
                             (SELECT u.ID_Usuario 
                              FROM asignacion_vendedores av2 
                              INNER JOIN usuarios u ON av2.ID_Usuario = u.ID_Usuario
-                             WHERE av2.ID_Ruta = r.ID_Ruta 
+                             WHERE av2.ID_Ruta = r.ID_Ruta AND av2.ID_Empresa = %s
                              ORDER BY av2.Fecha_Asignacion DESC 
                              LIMIT 1),
                             NULL
                         ) AS id_vendedor,
                         r.Estado AS estado_ruta,
-                        COUNT(DISTINCT fr.ID_FacturaRuta) AS total_facturas,
-                        COALESCE(SUM(dfr.Total), 0) AS total_vendido,
-                        SUM(CASE WHEN fr.Estado = 'Anulada' THEN 1 ELSE 0 END) AS facturas_anuladas,
-                        MAX(fr.Fecha) AS ultima_fecha
+                        COUNT(fr_agg.ID_FacturaRuta) AS total_facturas,
+                        COALESCE(SUM(CASE WHEN fr_agg.Estado = 'Activa' THEN fr_agg.Neto ELSE 0 END), 0) AS total_vendido,
+                        COALESCE(SUM(CASE WHEN fr_agg.Estado = 'Anulada' THEN 1 ELSE 0 END), 0) AS facturas_anuladas,
+                        MAX(fr_agg.Fecha) AS ultima_fecha
                     FROM rutas r
-                    LEFT JOIN asignacion_vendedores av ON r.ID_Ruta = av.ID_Ruta
-                    LEFT JOIN facturacion_ruta fr ON av.ID_Asignacion = fr.ID_Asignacion 
-                        {where_condition_ruta}
-                    LEFT JOIN detalle_facturacion_ruta dfr ON fr.ID_FacturaRuta = dfr.ID_FacturaRuta
+                    LEFT JOIN (
+                        SELECT
+                            av.ID_Ruta,
+                            fr.ID_FacturaRuta,
+                            fr.Estado,
+                            fr.Fecha,
+                            GREATEST(0, COALESCE(SUM(dfr.Total), 0) - COALESCE(fr.Descuento, 0)) AS Neto
+                        FROM asignacion_vendedores av
+                        INNER JOIN facturacion_ruta fr ON av.ID_Asignacion = fr.ID_Asignacion
+                        LEFT JOIN detalle_facturacion_ruta dfr ON fr.ID_FacturaRuta = dfr.ID_FacturaRuta
+                        WHERE fr.ID_Empresa = %s
+                          {where_condition_ruta}
+                        GROUP BY av.ID_Ruta, fr.ID_FacturaRuta, fr.Estado, fr.Fecha, fr.Descuento
+                    ) fr_agg ON r.ID_Ruta = fr_agg.ID_Ruta
+                    WHERE r.ID_Empresa = %s
                     GROUP BY r.ID_Ruta, r.Nombre_Ruta, r.Estado
                     ORDER BY total_vendido DESC
                 """
                 
-                # 2. Consulta para ventas de LOCAL
+                # 2. Consulta para ventas de LOCAL (netas de descuento por factura)
                 query_local = f"""
                     SELECT 
                         'LOCAL' AS tipo,
                         'Local General' AS entidad,
                         NULL AS ID_Ruta,
-                        u.NombreUsuario AS vendedor,
-                        u.ID_Usuario AS id_vendedor,
+                        f_agg.vendedor,
+                        f_agg.id_vendedor,
                         'Activo' AS estado_ruta,
-                        COUNT(DISTINCT f.ID_Factura) AS total_facturas,
-                        COALESCE(SUM(df.Total), 0) AS total_vendido,
-                        SUM(CASE WHEN f.Estado = 'Anulada' THEN 1 ELSE 0 END) AS facturas_anuladas,
-                        MAX(f.Fecha) AS ultima_fecha
-                    FROM facturacion f
-                    INNER JOIN usuarios u ON f.ID_Usuario_Creacion = u.ID_Usuario
-                    LEFT JOIN detalle_facturacion df ON f.ID_Factura = df.ID_Factura
-                    WHERE f.Estado = 'Activa'
-                        {where_condition_local}
-                    GROUP BY u.ID_Usuario
+                        COUNT(f_agg.ID_Factura) AS total_facturas,
+                        COALESCE(SUM(f_agg.Neto), 0) AS total_vendido,
+                        COALESCE(SUM(CASE WHEN f_agg.Estado = 'Anulada' THEN 1 ELSE 0 END), 0) AS facturas_anuladas,
+                        MAX(f_agg.Fecha) AS ultima_fecha
+                    FROM (
+                        SELECT
+                            f.ID_Factura,
+                            f.Estado,
+                            f.Fecha,
+                            u.NombreUsuario AS vendedor,
+                            u.ID_Usuario AS id_vendedor,
+                            GREATEST(0, COALESCE(SUM(df.Total), 0) - COALESCE(f.Descuento, 0)) AS Neto
+                        FROM facturacion f
+                        INNER JOIN usuarios u ON f.ID_Usuario_Creacion = u.ID_Usuario
+                        LEFT JOIN detalle_facturacion df ON f.ID_Factura = df.ID_Factura
+                        WHERE f.Estado = 'Activa'
+                          AND f.ID_Empresa = %s
+                          {where_condition_local}
+                        GROUP BY f.ID_Factura, f.Estado, f.Fecha, f.Descuento, u.NombreUsuario, u.ID_Usuario
+                    ) f_agg
+                    GROUP BY f_agg.id_vendedor, f_agg.vendedor
                     ORDER BY total_vendido DESC
                 """
                 
-                # 3. Consulta para evolución de ventas (por día)
+                # 3. Consulta para evolución de ventas (por día, neto de descuento)
                 query_evolucion_ruta = f"""
-                    SELECT 
-                        fr.Fecha,
-                        SUM(dfr.Total) AS total_dia
-                    FROM facturacion_ruta fr
-                    INNER JOIN detalle_facturacion_ruta dfr ON fr.ID_FacturaRuta = dfr.ID_FacturaRuta
-                    WHERE fr.Estado = 'Activa'
-                        {where_condition_ruta}
-                    GROUP BY fr.Fecha
-                    ORDER BY fr.Fecha
+                    SELECT sub.Fecha, COALESCE(SUM(sub.Neto), 0) AS total_dia
+                    FROM (
+                        SELECT
+                            fr.ID_FacturaRuta,
+                            fr.Fecha,
+                            GREATEST(0, COALESCE(SUM(dfr.Total), 0) - COALESCE(fr.Descuento, 0)) AS Neto
+                        FROM facturacion_ruta fr
+                        INNER JOIN detalle_facturacion_ruta dfr ON fr.ID_FacturaRuta = dfr.ID_FacturaRuta
+                        WHERE fr.Estado = 'Activa'
+                          AND fr.ID_Empresa = %s
+                          {where_condition_ruta}
+                        GROUP BY fr.ID_FacturaRuta, fr.Fecha, fr.Descuento
+                    ) sub
+                    GROUP BY sub.Fecha
+                    ORDER BY sub.Fecha
                 """
                 
                 query_evolucion_local = f"""
-                    SELECT 
-                        f.Fecha,
-                        SUM(df.Total) AS total_dia
-                    FROM facturacion f
-                    INNER JOIN detalle_facturacion df ON f.ID_Factura = df.ID_Factura
-                    WHERE f.Estado = 'Activa'
-                        {where_condition_local}
-                    GROUP BY f.Fecha
-                    ORDER BY f.Fecha
+                    SELECT sub.Fecha, COALESCE(SUM(sub.Neto), 0) AS total_dia
+                    FROM (
+                        SELECT
+                            f.ID_Factura,
+                            f.Fecha,
+                            GREATEST(0, COALESCE(SUM(df.Total), 0) - COALESCE(f.Descuento, 0)) AS Neto
+                        FROM facturacion f
+                        INNER JOIN detalle_facturacion df ON f.ID_Factura = df.ID_Factura
+                        WHERE f.Estado = 'Activa'
+                          AND f.ID_Empresa = %s
+                          {where_condition_local}
+                        GROUP BY f.ID_Factura, f.Fecha, f.Descuento
+                    ) sub
+                    GROUP BY sub.Fecha
+                    ORDER BY sub.Fecha
                 """
                 
-                # 4. Top 5 vendedores
+                # 4. Top 5 vendedores (neto de descuento)
                 query_top_vendedores = f"""
                     (SELECT 
-                        u.NombreUsuario AS vendedor,
-                        u.ID_Usuario AS id_vendedor,
-                        SUM(dfr.Total) AS total_vendido,
+                        sub_r.vendedor,
+                        sub_r.id_vendedor,
+                        COALESCE(SUM(sub_r.Neto), 0) AS total_vendido,
                         'RUTA' AS origen
-                    FROM facturacion_ruta fr
-                    INNER JOIN detalle_facturacion_ruta dfr ON fr.ID_FacturaRuta = dfr.ID_FacturaRuta
-                    INNER JOIN asignacion_vendedores av ON fr.ID_Asignacion = av.ID_Asignacion
-                    INNER JOIN usuarios u ON av.ID_Usuario = u.ID_Usuario
-                    WHERE fr.Estado = 'Activa'
-                        {where_condition_ruta}
-                    GROUP BY u.ID_Usuario)
+                    FROM (
+                        SELECT
+                            fr.ID_FacturaRuta,
+                            u.NombreUsuario AS vendedor,
+                            u.ID_Usuario AS id_vendedor,
+                            GREATEST(0, COALESCE(SUM(dfr.Total), 0) - COALESCE(fr.Descuento, 0)) AS Neto
+                        FROM facturacion_ruta fr
+                        INNER JOIN detalle_facturacion_ruta dfr ON fr.ID_FacturaRuta = dfr.ID_FacturaRuta
+                        INNER JOIN asignacion_vendedores av ON fr.ID_Asignacion = av.ID_Asignacion
+                        INNER JOIN usuarios u ON av.ID_Usuario = u.ID_Usuario
+                        WHERE fr.Estado = 'Activa'
+                          AND fr.ID_Empresa = %s
+                          {where_condition_ruta}
+                        GROUP BY fr.ID_FacturaRuta, fr.Descuento, u.ID_Usuario, u.NombreUsuario
+                    ) sub_r
+                    GROUP BY sub_r.id_vendedor, sub_r.vendedor)
                     
                     UNION ALL
                     
                     (SELECT 
-                        u.NombreUsuario AS vendedor,
-                        u.ID_Usuario AS id_vendedor,
-                        SUM(df.Total) AS total_vendido,
+                        sub_l.vendedor,
+                        sub_l.id_vendedor,
+                        COALESCE(SUM(sub_l.Neto), 0) AS total_vendido,
                         'LOCAL' AS origen
-                    FROM facturacion f
-                    INNER JOIN detalle_facturacion df ON f.ID_Factura = df.ID_Factura
-                    INNER JOIN usuarios u ON f.ID_Usuario_Creacion = u.ID_Usuario
-                    WHERE f.Estado = 'Activa'
-                        {where_condition_local}
-                    GROUP BY u.ID_Usuario)
+                    FROM (
+                        SELECT
+                            f.ID_Factura,
+                            u.NombreUsuario AS vendedor,
+                            u.ID_Usuario AS id_vendedor,
+                            GREATEST(0, COALESCE(SUM(df.Total), 0) - COALESCE(f.Descuento, 0)) AS Neto
+                        FROM facturacion f
+                        INNER JOIN detalle_facturacion df ON f.ID_Factura = df.ID_Factura
+                        INNER JOIN usuarios u ON f.ID_Usuario_Creacion = u.ID_Usuario
+                        WHERE f.Estado = 'Activa'
+                          AND f.ID_Empresa = %s
+                          {where_condition_local}
+                        GROUP BY f.ID_Factura, f.Descuento, u.ID_Usuario, u.NombreUsuario
+                    ) sub_l
+                    GROUP BY sub_l.id_vendedor, sub_l.vendedor)
                     
                     ORDER BY total_vendido DESC
                     LIMIT 5
                 """
                 
-                # Ejecutar consultas
-                cursor.execute(query_rutas, params)
+                # Ejecutar consultas con parámetros alineados exactamente al orden de %s
+                cursor.execute(query_rutas, [empresa_id, empresa_id, empresa_id] + params + [empresa_id])
                 ventas_rutas = cursor.fetchall()
                 
-                cursor.execute(query_local, params)
+                cursor.execute(query_local, [empresa_id] + params)
                 ventas_local = cursor.fetchall()
                 
-                cursor.execute(query_evolucion_ruta, params if 'BETWEEN' in where_condition_ruta else [])
+                cursor.execute(query_evolucion_ruta, [empresa_id] + params)
                 evolucion_ruta = cursor.fetchall()
                 
-                cursor.execute(query_evolucion_local, params if 'BETWEEN' in where_condition_local else [])
+                cursor.execute(query_evolucion_local, [empresa_id] + params)
                 evolucion_local = cursor.fetchall()
                 
-                cursor.execute(query_top_vendedores, params + params if 'BETWEEN' in where_condition_ruta else params)
+                cursor.execute(query_top_vendedores, [empresa_id] + params + [empresa_id] + params)
                 top_vendedores = cursor.fetchall()
                 
-                # Unir resultados
                 ventas = list(ventas_rutas) + list(ventas_local)
                 
-                # Calcular totales asegurando que nunca sean None
                 total_facturas = float(sum(v.get('total_facturas') or 0 for v in ventas) or 0)
                 total_vendido = float(sum(v.get('total_vendido') or 0 for v in ventas) or 0)
                 total_rutas = float(sum(v.get('total_vendido') or 0 for v in ventas if v.get('tipo') == 'RUTA') or 0)
                 total_local = float(sum(v.get('total_vendido') or 0 for v in ventas if v.get('tipo') == 'LOCAL') or 0)
                 total_anuladas = float(sum(v.get('facturas_anuladas') or 0 for v in ventas) or 0)
 
-                # Preparar datos para gráficos
                 fechas = sorted(set([e['Fecha'] for e in evolucion_ruta] + [e['Fecha'] for e in evolucion_local]))
                 datos_ruta = []
                 datos_local = []
@@ -2505,7 +2029,6 @@ def admin_facturas_ventas():
                     datos_ruta.append(float(ruta_valor or 0))
                     datos_local.append(float(local_valor or 0))
 
-                # Datos para gráfico de torta (Ruta vs Local)
                 torta_data = [float(total_rutas or 0), float(total_local or 0)]
 
                 return render_template(
@@ -2535,7 +2058,6 @@ def admin_facturas_ventas():
             
             # ============ VISTA VENDEDORES ASIGNADOS ============
             elif vista == 'vendedores':
-                # Construir condiciones para asignaciones
                 asignacion_cond = ""
                 asignacion_params = []
                 
@@ -2552,11 +2074,10 @@ def admin_facturas_ventas():
                     asignacion_cond += " AND av.ID_Usuario = %s"
                     asignacion_params.append(id_vendedor_filtro)
 
-                # Construir las condiciones WHERE de facturación
                 where_condition_ruta_formatted = where_condition_ruta + " " if where_condition_ruta else ""
                 where_condition_local_formatted = where_condition_local + " " if where_condition_local else ""
                 
-                # 1. Vendedores de RUTA con sus asignaciones
+                # 1. Vendedores de RUTA con sus asignaciones (neto de descuentos y orden exacto de params)
                 query_vendedores_ruta = f"""
                     SELECT 
                         'RUTA' AS tipo_vendedor,
@@ -2576,31 +2097,40 @@ def admin_facturas_ventas():
                         av.Hora_Fin,
                         v.Placa AS vehiculo_placa,
                         v.Marca AS vehiculo_marca,
-                        COUNT(DISTINCT fr.ID_FacturaRuta) AS total_facturas,
-                        COALESCE(SUM(dfr.Total), 0) AS total_vendido,
-                        SUM(CASE WHEN fr.Estado = 'Activa' THEN 1 ELSE 0 END) AS facturas_activas,
-                        SUM(CASE WHEN fr.Estado = 'Anulada' THEN 1 ELSE 0 END) AS facturas_anuladas,
-                        MAX(fr.Fecha) AS ultima_venta
+                        COUNT(fr_agg.ID_FacturaRuta) AS total_facturas,
+                        COALESCE(SUM(CASE WHEN fr_agg.Estado = 'Activa' THEN fr_agg.Neto ELSE 0 END), 0) AS total_vendido,
+                        COALESCE(SUM(CASE WHEN fr_agg.Estado = 'Activa' THEN 1 ELSE 0 END), 0) AS facturas_activas,
+                        COALESCE(SUM(CASE WHEN fr_agg.Estado = 'Anulada' THEN 1 ELSE 0 END), 0) AS facturas_anuladas,
+                        MAX(fr_agg.Fecha) AS ultima_venta
                     FROM usuarios u
                     INNER JOIN asignacion_vendedores av ON u.ID_Usuario = av.ID_Usuario {asignacion_cond}
                     INNER JOIN rutas r ON av.ID_Ruta = r.ID_Ruta
                     LEFT JOIN vehiculos v ON av.ID_Vehiculo = v.ID_Vehiculo
-                    LEFT JOIN facturacion_ruta fr ON av.ID_Asignacion = fr.ID_Asignacion {where_condition_ruta_formatted}
-                    LEFT JOIN detalle_facturacion_ruta dfr ON fr.ID_FacturaRuta = dfr.ID_FacturaRuta
+                    LEFT JOIN (
+                        SELECT
+                            fr.ID_FacturaRuta,
+                            fr.ID_Asignacion,
+                            fr.Estado,
+                            fr.Fecha,
+                            GREATEST(0, COALESCE(SUM(dfr.Total), 0) - COALESCE(fr.Descuento, 0)) AS Neto
+                        FROM facturacion_ruta fr
+                        LEFT JOIN detalle_facturacion_ruta dfr ON fr.ID_FacturaRuta = dfr.ID_FacturaRuta
+                        WHERE fr.ID_Empresa = %s
+                          {where_condition_ruta_formatted}
+                        GROUP BY fr.ID_FacturaRuta, fr.ID_Asignacion, fr.Estado, fr.Fecha, fr.Descuento
+                    ) fr_agg ON av.ID_Asignacion = fr_agg.ID_Asignacion
                     WHERE u.ID_Empresa = %s
                         AND u.ID_Rol = (SELECT ID_Rol FROM roles WHERE Nombre_Rol = 'Vendedor' LIMIT 1)
                     GROUP BY u.ID_Usuario, av.ID_Asignacion, r.ID_Ruta, v.ID_Vehiculo
                     ORDER BY es_hoy DESC, av.Fecha_Asignacion DESC, (CASE WHEN av.Estado = 'Activa' THEN 1 ELSE 2 END) ASC, total_vendido DESC, u.NombreUsuario
                 """
                 
-                # 2. Vendedores de LOCAL
+                # 2. Vendedores de LOCAL (neto de descuentos)
                 cond_vendedor_local = ""
-                params_local = [session.get('empresa_id', 1)]
+                params_local = [empresa_id] + params + [empresa_id]
                 if id_vendedor_filtro:
                     cond_vendedor_local = " AND u.ID_Usuario = %s"
                     params_local.append(id_vendedor_filtro)
-                if params and len(params) > 0:
-                    params_local.extend(params)
                 
                 query_vendedores_local = f"""
                     SELECT 
@@ -2617,34 +2147,41 @@ def admin_facturas_ventas():
                         NULL AS Hora_Fin,
                         NULL AS vehiculo_placa,
                         NULL AS vehiculo_marca,
-                        COUNT(DISTINCT f.ID_Factura) AS total_facturas,
-                        COALESCE(SUM(df.Total), 0) AS total_vendido,
-                        SUM(CASE WHEN f.Estado = 'Activa' THEN 1 ELSE 0 END) AS facturas_activas,
-                        SUM(CASE WHEN f.Estado = 'Anulada' THEN 1 ELSE 0 END) AS facturas_anuladas,
-                        MAX(f.Fecha) AS ultima_venta
+                        COUNT(f_agg.ID_Factura) AS total_facturas,
+                        COALESCE(SUM(CASE WHEN f_agg.Estado = 'Activa' THEN f_agg.Neto ELSE 0 END), 0) AS total_vendido,
+                        COALESCE(SUM(CASE WHEN f_agg.Estado = 'Activa' THEN 1 ELSE 0 END), 0) AS facturas_activas,
+                        COALESCE(SUM(CASE WHEN f_agg.Estado = 'Anulada' THEN 1 ELSE 0 END), 0) AS facturas_anuladas,
+                        MAX(f_agg.Fecha) AS ultima_venta
                     FROM usuarios u
-                    INNER JOIN facturacion f ON u.ID_Usuario = f.ID_Usuario_Creacion
-                    LEFT JOIN detalle_facturacion df ON f.ID_Factura = df.ID_Factura
+                    INNER JOIN (
+                        SELECT
+                            f.ID_Factura,
+                            f.ID_Usuario_Creacion,
+                            f.Estado,
+                            f.Fecha,
+                            GREATEST(0, COALESCE(SUM(df.Total), 0) - COALESCE(f.Descuento, 0)) AS Neto
+                        FROM facturacion f
+                        LEFT JOIN detalle_facturacion df ON f.ID_Factura = df.ID_Factura
+                        WHERE f.ID_Empresa = %s
+                          {where_condition_local_formatted}
+                        GROUP BY f.ID_Factura, f.ID_Usuario_Creacion, f.Estado, f.Fecha, f.Descuento
+                    ) f_agg ON u.ID_Usuario = f_agg.ID_Usuario_Creacion
                     WHERE u.ID_Empresa = %s
                         AND u.ID_Rol = (SELECT ID_Rol FROM roles WHERE Nombre_Rol = 'Vendedor' LIMIT 1)
                         {cond_vendedor_local}
-                        {where_condition_local_formatted}
                     GROUP BY u.ID_Usuario
                     ORDER BY total_vendido DESC, u.NombreUsuario
                 """
                 
-                params_ruta = asignacion_params + [session.get('empresa_id', 1)]
-                if params and len(params) > 0:
-                    params_ruta.extend(params)
+                # Orden exacto de %s: asignacion_params -> fr.ID_Empresa -> params (rango fechas) -> u.ID_Empresa
+                params_ruta = asignacion_params + [empresa_id] + params + [empresa_id]
                 
-                # Ejecutar consultas con parámetros correctos
                 cursor.execute(query_vendedores_ruta, params_ruta)
                 vendedores_ruta = cursor.fetchall()
                 
                 cursor.execute(query_vendedores_local, params_local)
                 vendedores_local = cursor.fetchall()
                 
-                # Estadísticas generales
                 total_vendedores_ruta = len(vendedores_ruta)
                 total_vendedores_local = len(vendedores_local)
                 total_vendido_ruta = sum(v.get('total_vendido') or 0 for v in vendedores_ruta)
@@ -2673,21 +2210,19 @@ def admin_facturas_ventas():
             
             # ============ VISTA DETALLE DE VENDEDOR ============
             elif vista == 'detalle_vendedor' and id_vendedor:
-                # Verificar que el vendedor existe
                 cursor.execute("""
                     SELECT u.ID_Usuario, u.NombreUsuario, u.Estado,
                            r.Nombre_Rol
                     FROM usuarios u
                     INNER JOIN roles r ON u.ID_Rol = r.ID_Rol
                     WHERE u.ID_Usuario = %s AND u.ID_Empresa = %s
-                """, (id_vendedor, session.get('empresa_id',1)))
+                """, (id_vendedor, empresa_id))
                 
                 vendedor = cursor.fetchone()
                 if not vendedor:
                     flash("Vendedor no encontrado", "danger")
                     return redirect(url_for('admin.admin_facturas_ventas', vista='vendedores'))
                 
-                # Condición de estado para facturas
                 estado_ruta = ""
                 estado_local = ""
                 if estado_factura == 'activas':
@@ -2697,15 +2232,9 @@ def admin_facturas_ventas():
                     estado_ruta = "AND fr.Estado = 'Anulada'"
                     estado_local = "AND f.Estado = 'Anulada'"
                 
-                # Preparar parámetros
-                params_ruta_vendedor = [id_vendedor, session.get('empresa_id',1)]
-                params_local_vendedor = [id_vendedor, session.get('empresa_id',1)]
+                params_ruta_vendedor = [id_vendedor, empresa_id] + params
+                params_local_vendedor = [id_vendedor, empresa_id] + params
                 
-                if params and len(params) > 0:
-                    params_ruta_vendedor.extend(params)
-                    params_local_vendedor.extend(params)
-                
-                # Ventas de RUTA del vendedor - CORREGIDO para manejar fechas NULL
                 query_ventas_ruta = f"""
                     SELECT 
                         'RUTA' AS tipo_venta,
@@ -2720,7 +2249,7 @@ def admin_facturas_ventas():
                         c.ID_Cliente,
                         r.Nombre_Ruta,
                         COUNT(dfr.ID_DetalleRuta) AS cantidad_productos,
-                        COALESCE(SUM(dfr.Total), 0) AS total_factura
+                        GREATEST(0, COALESCE(SUM(dfr.Total), 0) - COALESCE(fr.Descuento, 0)) AS total_factura
                     FROM facturacion_ruta fr
                     INNER JOIN asignacion_vendedores av ON fr.ID_Asignacion = av.ID_Asignacion
                     INNER JOIN clientes c ON fr.ID_Cliente = c.ID_Cliente
@@ -2730,11 +2259,10 @@ def admin_facturas_ventas():
                         AND fr.ID_Empresa = %s
                         {where_condition_ruta}
                         {estado_ruta}
-                    GROUP BY fr.ID_FacturaRuta
+                    GROUP BY fr.ID_FacturaRuta, fr.Descuento
                     ORDER BY COALESCE(fr.Fecha, fr.Fecha_Creacion, '1900-01-01') DESC, fr.Fecha_Creacion DESC
                 """
                 
-                # Ventas de LOCAL del vendedor - CORREGIDO para manejar fechas NULL
                 query_ventas_local = f"""
                     SELECT 
                         'LOCAL' AS tipo_venta,
@@ -2749,7 +2277,7 @@ def admin_facturas_ventas():
                         c.ID_Cliente,
                         'Local General' AS Nombre_Ruta,
                         COUNT(df.ID_Detalle) AS cantidad_productos,
-                        COALESCE(SUM(df.Total), 0) AS total_factura
+                        GREATEST(0, COALESCE(SUM(df.Total), 0) - COALESCE(f.Descuento, 0)) AS total_factura
                     FROM facturacion f
                     LEFT JOIN clientes c ON f.IDCliente = c.ID_Cliente
                     LEFT JOIN detalle_facturacion df ON f.ID_Factura = df.ID_Factura
@@ -2757,21 +2285,18 @@ def admin_facturas_ventas():
                         AND f.ID_Empresa = %s
                         {where_condition_local}
                         {estado_local}
-                    GROUP BY f.ID_Factura
+                    GROUP BY f.ID_Factura, f.Descuento
                     ORDER BY COALESCE(f.Fecha, f.Fecha_Creacion, '1900-01-01') DESC, f.Fecha_Creacion DESC
                 """
                 
-                # Ejecutar consultas
                 cursor.execute(query_ventas_ruta, params_ruta_vendedor)
                 ventas_ruta_vendedor = cursor.fetchall()
                 
                 cursor.execute(query_ventas_local, params_local_vendedor)
                 ventas_local_vendedor = cursor.fetchall()
                 
-                # Combinar todas las ventas
                 todas_ventas = list(ventas_ruta_vendedor) + list(ventas_local_vendedor)
                 
-                # Estadísticas
                 total_ventas = len(todas_ventas)
                 total_ventas_activas = sum(1 for v in todas_ventas if v['Estado'] == 'Activa')
                 total_ventas_anuladas = sum(1 for v in todas_ventas if v['Estado'] == 'Anulada')
@@ -2805,7 +2330,6 @@ def admin_facturas_ventas():
                     return redirect(url_for('admin.admin_facturas_ventas'))
                 
                 if tipo_factura == 'ruta':
-                    # Cabecera de factura de ruta
                     cursor.execute("""
                         SELECT 
                             fr.*,
@@ -2824,10 +2348,9 @@ def admin_facturas_ventas():
                         INNER JOIN rutas r ON av.ID_Ruta = r.ID_Ruta
                         LEFT JOIN vehiculos v ON av.ID_Vehiculo = v.ID_Vehiculo
                         WHERE fr.ID_FacturaRuta = %s AND fr.ID_Empresa = %s
-                    """, (id_factura, session.get('empresa_id',1)))
+                    """, (id_factura, empresa_id))
                     factura_detalle = cursor.fetchone()
                     
-                    # Detalle de productos
                     cursor.execute("""
                         SELECT 
                             dfr.*,
@@ -2853,7 +2376,7 @@ def admin_facturas_ventas():
                         INNER JOIN usuarios u ON f.ID_Usuario_Creacion = u.ID_Usuario
                         LEFT JOIN clientes c ON f.IDCliente = c.ID_Cliente
                         WHERE f.ID_Factura = %s AND f.ID_Empresa = %s
-                    """, (id_factura, session.get('empresa_id',1)))
+                    """, (id_factura, empresa_id))
                     factura_detalle = cursor.fetchone()
                     
                     cursor.execute("""
@@ -2872,7 +2395,6 @@ def admin_facturas_ventas():
                     flash("Factura no encontrada", "danger")
                     return redirect(url_for('admin.admin_facturas_ventas'))
                 
-                # Verificar si ya fue anulada y obtener info
                 anulacion_info = None
                 if factura_detalle['Estado'] == 'Anulada':
                     cursor.execute("""
@@ -2885,8 +2407,9 @@ def admin_facturas_ventas():
                     """, (id_factura, tipo_factura))
                     anulacion_info = cursor.fetchone()
                 
-                # Total de la factura
-                total_factura = sum(d['Total'] or 0 for d in detalles_factura)
+                subtotal_factura = sum(float(d['Total'] or 0) for d in detalles_factura)
+                descuento_factura = float(factura_detalle.get('Descuento') or 0)
+                total_factura = max(0.0, subtotal_factura - min(descuento_factura, subtotal_factura))
                 
                 return render_template(
                     'admin/ventas/facturas_ventas.html',
@@ -2901,63 +2424,42 @@ def admin_facturas_ventas():
                     estado_actual=estado_factura
                 )
             
-            # Vista por defecto
             return redirect(url_for('admin.admin_facturas_ventas', vista='general'))
             
-    except Exception as e:
-        flash(f"Error al cargar ventas: {str(e)}", "danger")
+    except Exception:
+        logger.exception("Error al cargar facturas de ventas")
+        flash("Error interno al cargar ventas", "danger")
         return redirect(url_for('admin.admin_dashboard'))
 
 
-@admin_bp.route('/admin/factura/anular', methods=['POST'])
-@admin_required
-@bitacora_decorator("FACTURA_ANULAR")
-def admin_anular_factura():
-    """
-    Anular una factura y devolver productos al inventario
-    Lógica: MODIFICA el movimiento original, NO crea uno nuevo
-    """
+def _ejecutar_anulacion_factura(id_factura, tipo, motivo, id_vendedor=''):
+    """Lógica transaccional única para anular una factura (ruta o local) sin duplicación."""
     try:
-        # Obtener datos
-        if request.is_json:
-            data = request.get_json()
-        else:
-            data = request.form
-        
-        if not data:
-            return jsonify({'success': False, 'message': 'No se recibieron datos'}), 400
-        
-        id_factura = data.get('id_factura')
-        tipo = data.get('tipo', 'ruta')
-        motivo = data.get('motivo', '').strip()
-        id_vendedor = data.get('id_vendedor', '')
-        
-        # Validaciones
         if not id_factura:
-            return jsonify({'success': False, 'message': 'ID de factura requerido'}), 400
+            return jsonify({'success': False, 'message': 'ID de factura requerido', 'error': 'ID de factura requerido'}), 400
         if not motivo:
-            return jsonify({'success': False, 'message': 'Debe proporcionar un motivo de anulación'}), 400
+            return jsonify({'success': False, 'message': 'Debe proporcionar un motivo de anulación', 'error': 'Debe proporcionar un motivo de anulación'}), 400
         if len(motivo) < 10:
-            return jsonify({'success': False, 'message': 'El motivo debe tener al menos 10 caracteres'}), 400
+            return jsonify({'success': False, 'message': 'El motivo debe tener al menos 10 caracteres', 'error': 'El motivo debe tener al menos 10 caracteres'}), 400
         
         try:
             id_factura = int(id_factura)
-        except ValueError:
-            return jsonify({'success': False, 'message': 'ID de factura inválido'}), 400
-        
-        with get_db_cursor() as cursor:
-            user_id = current_user.id
-            empresa_id = session.get('empresa_id', 1)
-            
-            if not user_id or not empresa_id:
-                return jsonify({'success': False, 'message': 'Sesión inválida'}), 401
-            
-            # ============ OBTENER DATOS DE LA FACTURA ============
+        except (ValueError, TypeError):
+            return jsonify({'success': False, 'message': 'ID de factura inválido', 'error': 'ID de factura inválido'}), 400
+
+        user_id = current_user.id
+        empresa_id = get_empresa_id()
+        if not user_id or not empresa_id:
+            return jsonify({'success': False, 'message': 'Sesión inválida', 'error': 'Sesión inválida'}), 401
+
+        with get_db_cursor(commit=True) as cursor:
+            # ============ 1. BLOQUEAR Y OBTENER DATOS DE LA FACTURA ============
             if tipo == 'ruta':
                 cursor.execute("""
                     SELECT 
                         fr.ID_FacturaRuta,
                         fr.Estado,
+                        fr.ID_Cliente,
                         fr.ID_Asignacion,
                         fr.ID_Movimiento,
                         fr.ID_Pedido,
@@ -2966,11 +2468,13 @@ def admin_anular_factura():
                     FROM facturacion_ruta fr
                     INNER JOIN asignacion_vendedores av ON fr.ID_Asignacion = av.ID_Asignacion
                     WHERE fr.ID_FacturaRuta = %s AND fr.ID_Empresa = %s
+                    FOR UPDATE
                 """, (id_factura, empresa_id))
                 factura = cursor.fetchone()
                 
                 if not factura:
-                    return jsonify({'success': False, 'message': 'Factura de ruta #{} no encontrada'.format(id_factura)}), 404
+                    msg = f'Factura de ruta #{id_factura} no encontrada'
+                    return jsonify({'success': False, 'message': msg, 'error': msg}), 404
                 
                 cursor.execute("""
                     SELECT 
@@ -2986,7 +2490,6 @@ def admin_anular_factura():
                     WHERE dfr.ID_FacturaRuta = %s
                 """, (id_factura,))
                 detalles = cursor.fetchall()
-                
             else:
                 cursor.execute("""
                     SELECT 
@@ -2996,11 +2499,13 @@ def admin_anular_factura():
                         f.ID_Pedido
                     FROM facturacion f
                     WHERE f.ID_Factura = %s AND f.ID_Empresa = %s
+                    FOR UPDATE
                 """, (id_factura, empresa_id))
                 factura = cursor.fetchone()
                 
                 if not factura:
-                    return jsonify({'success': False, 'message': 'Factura de local #{} no encontrada'.format(id_factura)}), 404
+                    msg = f'Factura de local #{id_factura} no encontrada'
+                    return jsonify({'success': False, 'message': msg, 'error': msg}), 404
                 
                 cursor.execute("""
                     SELECT 
@@ -3017,340 +2522,218 @@ def admin_anular_factura():
                 detalles = cursor.fetchall()
             
             if factura['Estado'] == 'Anulada':
-                return jsonify({'success': False, 'message': 'Esta factura ya está anulada'}), 400
+                msg = 'Esta factura ya está anulada'
+                return jsonify({'success': False, 'message': msg, 'error': msg}), 400
             
             if not detalles:
-                return jsonify({'success': False, 'message': 'La factura no tiene productos registrados'}), 400
-            
-            # ============ INICIAR TRANSACCIÓN ============
-            cursor.execute("START TRANSACTION")
-            
-            try:
-                motivo_completo = '[ANULADA {}] {}'.format(datetime.now().strftime("%Y-%m-%d %H:%M:%S"), motivo)
-                
-                # ============ 1. ANULAR LA FACTURA ============
-                if tipo == 'ruta':
-                    cursor.execute("""
-                        UPDATE facturacion_ruta 
-                        SET Estado = 'Anulada', 
-                            Observacion = CONCAT(IFNULL(Observacion, ''), '\n', %s)
-                        WHERE ID_FacturaRuta = %s AND ID_Empresa = %s
-                    """, (motivo_completo, id_factura, empresa_id))
-                else:
-                    cursor.execute("""
-                        UPDATE facturacion 
-                        SET Estado = 'Anulada', 
-                            Observacion = CONCAT(IFNULL(Observacion, ''), '\n', %s)
-                        WHERE ID_Factura = %s AND ID_Empresa = %s
-                    """, (motivo_completo, id_factura, empresa_id))
-                
-                # ============ 2. PROCESAR MOVIMIENTO E INVENTARIO ============
-                if tipo == 'ruta':
-                    # Anular movimiento de ruta si existe
-                    if factura.get('ID_Movimiento'):
-                        cursor.execute("""
-                            UPDATE movimientos_ruta_cabecera 
-                            SET Estado = 'ANULADO', 
-                                Motivo_Anulacion = %s, 
-                                Fecha_Anulacion = NOW(), 
-                                ID_Usuario_Anula = %s
-                            WHERE ID_Movimiento = %s AND Estado = 'ACTIVO'
-                        """, (motivo, user_id, factura['ID_Movimiento']))
-                    
-                    # Devolver al inventario de ruta
-                    for detalle in detalles:
-                        id_producto = detalle['ID_Producto']
-                        cantidad = float(detalle['Cantidad'])
-                        
-                        cursor.execute("""
-                            SELECT Cantidad FROM inventario_ruta 
-                            WHERE ID_Asignacion = %s AND ID_Producto = %s
-                        """, (factura['ID_Asignacion'], id_producto))
-                        inv = cursor.fetchone()
-                        
-                        if inv:
-                            cursor.execute("""
-                                UPDATE inventario_ruta 
-                                SET Cantidad = Cantidad + %s, Fecha_Actualizacion = NOW()
-                                WHERE ID_Asignacion = %s AND ID_Producto = %s
-                            """, (cantidad, factura['ID_Asignacion'], id_producto))
-                        else:
-                            cursor.execute("""
-                                INSERT INTO inventario_ruta 
-                                (ID_Asignacion, ID_Producto, Cantidad, Fecha_Actualizacion)
-                                VALUES (%s, %s, %s, NOW())
-                            """, (factura['ID_Asignacion'], id_producto, cantidad))
-                    
-                    # Si tiene vehículo, también devolver a bodega
-                    if factura.get('ID_Vehiculo'):
-                        cursor.execute("""
-                            SELECT ID_Bodega, Nombre FROM bodegas 
-                            WHERE ID_Empresa = %s AND Estado = 'Activa' LIMIT 1
-                        """, (empresa_id,))
-                        bodega = cursor.fetchone()
-                        
-                        if bodega:
-                            for detalle in detalles:
-                                id_producto = detalle['ID_Producto']
-                                cantidad = float(detalle['Cantidad'])
-                                
-                                cursor.execute("""
-                                    SELECT Existencias FROM inventario_bodega 
-                                    WHERE ID_Bodega = %s AND ID_Producto = %s
-                                """, (bodega['ID_Bodega'], id_producto))
-                                inv_bodega = cursor.fetchone()
-                                
-                                if inv_bodega:
-                                    cursor.execute("""
-                                        UPDATE inventario_bodega 
-                                        SET Existencias = Existencias + %s
-                                        WHERE ID_Bodega = %s AND ID_Producto = %s
-                                    """, (cantidad, bodega['ID_Bodega'], id_producto))
-                                else:
-                                    cursor.execute("""
-                                        INSERT INTO inventario_bodega 
-                                        (ID_Bodega, ID_Producto, Existencias)
-                                        VALUES (%s, %s, %s)
-                                    """, (bodega['ID_Bodega'], id_producto, cantidad))
-                
-                else:
-                    # ============ LOCAL: MODIFICAR MOVIMIENTO ORIGINAL ============
-                    # Buscar el movimiento original
-                    cursor.execute("""
-                        SELECT ID_Movimiento, ID_Bodega, Estado, ID_TipoMovimiento
-                        FROM movimientos_inventario 
-                        WHERE ID_Factura_Venta = %s AND ID_Empresa = %s 
-                        AND (Estado = 'Activa' OR Estado = 'ACTIVA')
-                    """, (id_factura, empresa_id))
-                    movimientos_originales = cursor.fetchall()
-                    
-                    if not movimientos_originales:
-                        raise Exception("No se encontró el movimiento de inventario original para la factura #{}".format(id_factura))
-                    
-                    observacion_anulacion = 'ANULADA - Factura #{} - Motivo: {}'.format(id_factura, motivo)
-                    
-                    for movimiento_original in movimientos_originales:
-                        id_mov = movimiento_original['ID_Movimiento']
-                        id_bodega = movimiento_original['ID_Bodega']
-                        
-                        # MODIFICAR el movimiento original - cambiar tipo a ANULACIÓN (11) y estado a 'Anulada'
-                        cursor.execute("""
-                            UPDATE movimientos_inventario 
-                            SET ID_TipoMovimiento = 11,
-                                Estado = 'Anulada',
-                                Observacion = CONCAT(IFNULL(Observacion, ''), ' | ', %s),
-                                Fecha_Modificacion = NOW(),
-                                ID_Usuario_Modificacion = %s
-                            WHERE ID_Movimiento = %s
-                        """, (observacion_anulacion, user_id, id_mov))
-                        
-                        # Obtener los detalles de este movimiento específico para devolver al inventario de su bodega
-                        cursor.execute("""
-                            SELECT ID_Producto, Cantidad 
-                            FROM detalle_movimientos_inventario 
-                            WHERE ID_Movimiento = %s
-                        """, (id_mov,))
-                        detalles_mov = cursor.fetchall()
-                        
-                        for d_mov in detalles_mov:
-                            id_producto = d_mov['ID_Producto']
-                            cantidad = float(d_mov['Cantidad'])
-                            
-                            # Devolver al inventario de la bodega específica
-                            cursor.execute("""
-                                UPDATE inventario_bodega 
-                                SET Existencias = Existencias + %s
-                                WHERE ID_Bodega = %s AND ID_Producto = %s
-                            """, (cantidad, id_bodega, id_producto))
-                
-                # ============ 3. ANULAR MOVIMIENTOS DE CAJA (EFECTIVO) Y ABONOS ============
-                monto_caja_anulado = 0.0
-                if tipo == 'ruta':
-                    # Obtener cuentas por cobrar asociadas a esta factura de ruta primero
-                    cursor.execute("""
-                        SELECT ID_Movimiento, Saldo_Pendiente, ID_Cliente 
-                        FROM cuentas_por_cobrar 
-                        WHERE (ID_FacturaRuta = %s OR Num_Documento = %s) AND Estado != 'Anulada'
-                    """, (id_factura, f"FAC-R{id_factura}"))
-                    cxc_ruta_rows = cursor.fetchall()
-                    ids_cxc_ruta = set(c['ID_Movimiento'] for c in cxc_ruta_rows)
+                msg = 'La factura no tiene productos registrados'
+                return jsonify({'success': False, 'message': msg, 'error': msg}), 400
 
-                    # Anular en movimientos_caja_ruta (Caja del vendedor de la ruta: venta y abono)
+            clientes_a_recalcular = set()
+            id_cli_factura = factura.get('ID_Cliente') if tipo == 'ruta' else factura.get('IDCliente')
+            if id_cli_factura:
+                clientes_a_recalcular.add(int(id_cli_factura))
+
+            motivo_completo = f'[ANULADA {datetime.now().strftime("%Y-%m-%d %H:%M:%S")}] {motivo}'
+            
+            # ============ 2. MARCAR FACTURA COMO ANULADA ============
+            if tipo == 'ruta':
+                cursor.execute("""
+                    UPDATE facturacion_ruta 
+                    SET Estado = 'Anulada', 
+                        Observacion = CONCAT(IFNULL(Observacion, ''), '\n', %s)
+                    WHERE ID_FacturaRuta = %s AND ID_Empresa = %s
+                """, (motivo_completo, id_factura, empresa_id))
+            else:
+                cursor.execute("""
+                    UPDATE facturacion 
+                    SET Estado = 'Anulada', 
+                        Observacion = CONCAT(IFNULL(Observacion, ''), '\n', %s)
+                    WHERE ID_Factura = %s AND ID_Empresa = %s
+                """, (motivo_completo, id_factura, empresa_id))
+            
+            # ============ 3. PROCESAR MOVIMIENTO E INVENTARIO ============
+            movimientos_originales = []
+            if tipo == 'ruta':
+                if factura.get('ID_Movimiento'):
                     cursor.execute("""
-                        SELECT ID_Movimiento, Monto, Tipo, ID_Cliente 
-                        FROM movimientos_caja_ruta 
+                        UPDATE movimientos_ruta_cabecera 
+                        SET Estado = 'ANULADO', 
+                            Motivo_Anulacion = %s, 
+                            Fecha_Anulacion = NOW(), 
+                            ID_Usuario_Anula = %s
+                        WHERE ID_Movimiento = %s AND Estado = 'ACTIVO'
+                    """, (motivo, user_id, factura['ID_Movimiento']))
+                
+                # Devolver stock ÚNICAMENTE a inventario_ruta (nunca duplicar devolución en inventario_bodega)
+                for detalle in detalles:
+                    id_producto = detalle['ID_Producto']
+                    cantidad = float(detalle['Cantidad'])
+                    
+                    cursor.execute("""
+                        SELECT Cantidad FROM inventario_ruta 
+                        WHERE ID_Asignacion = %s AND ID_Producto = %s
+                        FOR UPDATE
+                    """, (factura['ID_Asignacion'], id_producto))
+                    inv = cursor.fetchone()
+                    
+                    if inv:
+                        cursor.execute("""
+                            UPDATE inventario_ruta 
+                            SET Cantidad = Cantidad + %s, Fecha_Actualizacion = NOW()
+                            WHERE ID_Asignacion = %s AND ID_Producto = %s
+                        """, (cantidad, factura['ID_Asignacion'], id_producto))
+                    else:
+                        cursor.execute("""
+                            INSERT INTO inventario_ruta 
+                            (ID_Asignacion, ID_Producto, Cantidad, Fecha_Actualizacion)
+                            VALUES (%s, %s, %s, NOW())
+                        """, (factura['ID_Asignacion'], id_producto, cantidad))
+            else:
+                cursor.execute("""
+                    SELECT ID_Movimiento, ID_Bodega, Estado, ID_TipoMovimiento
+                    FROM movimientos_inventario 
+                    WHERE ID_Factura_Venta = %s AND ID_Empresa = %s 
+                    AND LOWER(Estado) = 'activa'
+                    FOR UPDATE
+                """, (id_factura, empresa_id))
+                movimientos_originales = cursor.fetchall()
+                
+                if not movimientos_originales:
+                    raise ValueError(f"No se encontró el movimiento de inventario original para la factura #{id_factura}")
+                
+                observacion_anulacion = f'ANULADA - Factura #{id_factura} - Motivo: {motivo}'
+                
+                for movimiento_original in movimientos_originales:
+                    id_mov = movimiento_original['ID_Movimiento']
+                    id_bodega = movimiento_original['ID_Bodega']
+                    
+                    cursor.execute("""
+                        UPDATE movimientos_inventario 
+                        SET ID_TipoMovimiento = 11,
+                            Estado = 'Anulada',
+                            Observacion = CONCAT(IFNULL(Observacion, ''), ' | ', %s),
+                            Fecha_Modificacion = NOW(),
+                            ID_Usuario_Modificacion = %s
+                        WHERE ID_Movimiento = %s
+                    """, (observacion_anulacion, user_id, id_mov))
+                    
+                    cursor.execute("""
+                        SELECT ID_Producto, Cantidad 
+                        FROM detalle_movimientos_inventario 
+                        WHERE ID_Movimiento = %s
+                    """, (id_mov,))
+                    detalles_mov = cursor.fetchall()
+                    
+                    for d_mov in detalles_mov:
+                        id_producto = d_mov['ID_Producto']
+                        cantidad = float(d_mov['Cantidad'])
+                        cursor.execute("""
+                            INSERT INTO inventario_bodega (ID_Bodega, ID_Producto, Existencias)
+                            VALUES (%s, %s, %s)
+                            ON DUPLICATE KEY UPDATE Existencias = Existencias + VALUES(Existencias)
+                        """, (id_bodega, id_producto, cantidad))
+            
+            # ============ 4. ANULAR MOVIMIENTOS DE CAJA (EFECTIVO) Y ABONOS ============
+            monto_caja_anulado = 0.0
+            hoy = date.today()
+            if tipo == 'ruta':
+                cursor.execute("""
+                    SELECT ID_Movimiento, Saldo_Pendiente, ID_Cliente 
+                    FROM cuentas_por_cobrar 
+                    WHERE (ID_FacturaRuta = %s OR Num_Documento = %s)
+                      AND ID_Empresa = %s
+                      AND Estado != 'Anulada'
+                    FOR UPDATE
+                """, (id_factura, f"FAC-R{id_factura}", empresa_id))
+                cxc_ruta_rows = cursor.fetchall()
+                ids_cxc_ruta = set(c['ID_Movimiento'] for c in cxc_ruta_rows)
+
+                cursor.execute("""
+                    SELECT ID_Movimiento, Monto, Tipo, ID_Cliente 
+                    FROM movimientos_caja_ruta 
+                    WHERE ID_FacturaRuta = %s AND Estado = 'ACTIVO'
+                    FOR UPDATE
+                """, (id_factura,))
+                movs_caja_ruta = cursor.fetchall()
+                movs_caja_ruta_ids = [m['ID_Movimiento'] for m in movs_caja_ruta]
+                
+                for mcr in movs_caja_ruta:
+                    monto_caja_anulado += float(mcr['Monto'] or 0)
+                
+                if movs_caja_ruta:
+                    cursor.execute("""
+                        UPDATE movimientos_caja_ruta 
+                        SET Estado = 'ANULADO'
                         WHERE ID_FacturaRuta = %s AND Estado = 'ACTIVO'
                     """, (id_factura,))
-                    movs_caja_ruta = cursor.fetchall()
-                    movs_caja_ruta_ids = [m['ID_Movimiento'] for m in movs_caja_ruta]
+                
+                abonos_relacionados = []
+                if movs_caja_ruta_ids:
+                    format_ids = ','.join(['%s'] * len(movs_caja_ruta_ids))
+                    cursor.execute(f"""
+                        SELECT ID_Detalle, ID_Cliente, Monto_Aplicado, ID_CuentaCobrar
+                        FROM abonos_detalle
+                        WHERE ID_Movimiento_Caja IN ({format_ids})
+                    """, tuple(movs_caja_ruta_ids))
+                    abonos_relacionados = cursor.fetchall()
+
+                abonos_cxc = []
+                if ids_cxc_ruta:
+                    format_cxc = ','.join(['%s'] * len(ids_cxc_ruta))
+                    cursor.execute(f"""
+                        SELECT ID_Detalle, ID_Cliente, Monto_Aplicado, ID_CuentaCobrar
+                        FROM abonos_detalle
+                        WHERE ID_CuentaCobrar IN ({format_cxc})
+                    """, tuple(ids_cxc_ruta))
+                    abonos_cxc = cursor.fetchall()
+
+                for ab in abonos_relacionados:
+                    id_cxc_abono = ab.get('ID_CuentaCobrar')
+                    monto_abono = float(ab.get('Monto_Aplicado') or 0)
+                    id_cli_abono = ab.get('ID_Cliente')
+                    if id_cli_abono:
+                        clientes_a_recalcular.add(int(id_cli_abono))
                     
-                    for mcr in movs_caja_ruta:
-                        monto_caja_anulado += float(mcr['Monto'] or 0)
-                    
-                    if movs_caja_ruta:
+                    if monto_abono > 0 and id_cxc_abono and id_cxc_abono not in ids_cxc_ruta:
                         cursor.execute("""
-                            UPDATE movimientos_caja_ruta 
-                            SET Estado = 'ANULADO'
-                            WHERE ID_FacturaRuta = %s AND Estado = 'ACTIVO'
-                        """, (id_factura,))
-                    
-                    # Anular/eliminar abonos relacionados a la factura o a sus movimientos de caja de ruta
-                    abonos_relacionados = []
-                    if movs_caja_ruta_ids:
-                        format_ids = ','.join(['%s'] * len(movs_caja_ruta_ids))
-                        cursor.execute(f"""
-                            SELECT ID_Detalle, ID_Cliente, Monto_Aplicado, ID_CuentaCobrar
-                            FROM abonos_detalle
-                            WHERE ID_Movimiento_Caja IN ({format_ids})
-                        """, tuple(movs_caja_ruta_ids))
-                        abonos_relacionados = cursor.fetchall()
-
-                    # También buscar abonos vinculados a la cuenta por cobrar de esta factura
-                    abonos_cxc = []
-                    if ids_cxc_ruta:
-                        format_cxc = ','.join(['%s'] * len(ids_cxc_ruta))
-                        cursor.execute(f"""
-                            SELECT ID_Detalle, ID_Cliente, Monto_Aplicado, ID_CuentaCobrar
-                            FROM abonos_detalle
-                            WHERE ID_CuentaCobrar IN ({format_cxc})
-                        """, tuple(ids_cxc_ruta))
-                        abonos_cxc = cursor.fetchall()
-
-                    # Si el abono realizado en esta venta se aplicó a una factura anterior o saldo general,
-                    # al anularse la venta y su efectivo en caja, esa deuda previa DEBE RESTAURARSE
-                    for ab in abonos_relacionados:
-                        id_cxc_abono = ab.get('ID_CuentaCobrar')
-                        monto_abono = float(ab.get('Monto_Aplicado') or 0)
-                        id_cli_abono = ab.get('ID_Cliente')
-                        
-                        if monto_abono > 0:
-                            if id_cxc_abono and id_cxc_abono not in ids_cxc_ruta:
-                                # Restaurar saldo de la cuenta anterior que había recibido el abono
-                                cursor.execute("""
-                                    UPDATE cuentas_por_cobrar
-                                    SET Saldo_Pendiente = Saldo_Pendiente + %s,
-                                        Estado = 'Pendiente'
-                                    WHERE ID_Movimiento = %s
-                                """, (monto_abono, id_cxc_abono))
-                                # Restaurar saldo pendiente del cliente
-                                if id_cli_abono:
-                                    cursor.execute("""
-                                        UPDATE clientes
-                                        SET Saldo_Pendiente_Total = COALESCE(Saldo_Pendiente_Total, 0) + %s,
-                                            Fecha_Ultimo_Movimiento = NOW()
-                                        WHERE ID_Cliente = %s
-                                    """, (monto_abono, id_cli_abono))
-                            elif not id_cxc_abono and id_cli_abono:
-                                # Era abono a saldo general del cliente: restaurar saldo
-                                cursor.execute("""
-                                    UPDATE clientes
-                                    SET Saldo_Pendiente_Total = COALESCE(Saldo_Pendiente_Total, 0) + %s,
-                                        Fecha_Ultimo_Movimiento = NOW()
-                                    WHERE ID_Cliente = %s
-                                """, (monto_abono, id_cli_abono))
-
-                    # Combinar abonos evitando duplicados por ID_Detalle y eliminar de abonos_detalle
-                    todos_abonos = {ab['ID_Detalle']: ab for ab in (abonos_relacionados + abonos_cxc)}
-                    if todos_abonos:
-                        detalles_eliminar = list(todos_abonos.keys())
-                        format_abonos = ','.join(['%s'] * len(detalles_eliminar))
-                        cursor.execute(f"""
-                            DELETE FROM abonos_detalle
-                            WHERE ID_Detalle IN ({format_abonos})
-                        """, tuple(detalles_eliminar))
-                    
-                    # Buscar y anular si existiera algún registro en caja_movimientos general para la factura de ruta
-                    cursor.execute("""
-                        SELECT ID_Movimiento, Monto 
-                        FROM caja_movimientos 
-                        WHERE (Referencia_Documento = %s OR Referencia_Documento = %s)
-                        AND Estado = 'ACTIVO'
-                    """, (f'RUT-{id_factura:05d}', f'RUT-{id_factura}'))
-                    movs_caja = cursor.fetchall()
-                    for mc in movs_caja:
-                        monto_caja_anulado += float(mc['Monto'] or 0)
-                    
-                    if movs_caja:
+                            SELECT Fecha_Vencimiento
+                            FROM cuentas_por_cobrar
+                            WHERE ID_Movimiento = %s AND ID_Empresa = %s
+                            FOR UPDATE
+                        """, (id_cxc_abono, empresa_id))
+                        cxc_prev = cursor.fetchone()
+                        fecha_v = cxc_prev.get('Fecha_Vencimiento') if cxc_prev else None
+                        if isinstance(fecha_v, datetime):
+                            fecha_v = fecha_v.date()
+                        estado_rest = 'Vencida' if (fecha_v and fecha_v < hoy) else 'Pendiente'
                         cursor.execute("""
-                            UPDATE caja_movimientos 
-                            SET Estado = 'ANULADO',
-                                Fecha_Anulacion = NOW(),
-                                ID_Usuario_Anula = %s,
-                                Comentario_Ajuste = CONCAT(
-                                    COALESCE(Comentario_Ajuste, ''), 
-                                    CASE WHEN Comentario_Ajuste IS NOT NULL AND Comentario_Ajuste != '' THEN ' | ' ELSE '' END,
-                                    %s
-                                )
-                            WHERE (Referencia_Documento = %s OR Referencia_Documento = %s)
-                            AND Estado = 'ACTIVO'
-                        """, (user_id, f'ANULADO POR ANULACIÓN DE FACTURA RUTA #{id_factura}: {motivo}', f'RUT-{id_factura:05d}', f'RUT-{id_factura}'))
-                else:
-                    # Factura local: anular movimientos de caja asociados a la factura
-                    cursor.execute("""
-                        SELECT ID_Movimiento, Monto 
-                        FROM caja_movimientos 
-                        WHERE (ID_Factura = %s OR Referencia_Documento = %s)
-                        AND Estado = 'ACTIVO'
-                    """, (id_factura, f'FAC-{id_factura:05d}'))
-                    movs_caja = cursor.fetchall()
-                    for mc in movs_caja:
-                        monto_caja_anulado += float(mc['Monto'] or 0)
-                    
-                    if movs_caja:
-                        cursor.execute("""
-                            UPDATE caja_movimientos 
-                            SET Estado = 'ANULADO',
-                                Fecha_Anulacion = NOW(),
-                                ID_Usuario_Anula = %s,
-                                Comentario_Ajuste = CONCAT(
-                                    COALESCE(Comentario_Ajuste, ''), 
-                                    CASE WHEN Comentario_Ajuste IS NOT NULL AND Comentario_Ajuste != '' THEN ' | ' ELSE '' END,
-                                    %s
-                                )
-                            WHERE (ID_Factura = %s OR Referencia_Documento = %s)
-                            AND Estado = 'ACTIVO'
-                        """, (user_id, f'ANULADO POR ANULACIÓN DE FACTURA #{id_factura}: {motivo}', id_factura, f'FAC-{id_factura:05d}'))
+                            UPDATE cuentas_por_cobrar
+                            SET Saldo_Pendiente = Saldo_Pendiente + %s,
+                                Estado = %s
+                            WHERE ID_Movimiento = %s AND ID_Empresa = %s
+                        """, (monto_abono, estado_rest, id_cxc_abono, empresa_id))
 
-                # ============ 4. ANULAR CUENTAS POR COBRAR ASOCIADAS ============
-                if tipo == 'ruta':
-                    cursor.execute("""
-                        SELECT ID_Movimiento, Saldo_Pendiente, ID_Cliente 
-                        FROM cuentas_por_cobrar 
-                        WHERE (ID_FacturaRuta = %s OR Num_Documento = %s) AND Estado != 'Anulada'
-                    """, (id_factura, f"FAC-R{id_factura}"))
-                else:
-                    cursor.execute("""
-                        SELECT ID_Movimiento, Saldo_Pendiente, ID_Cliente 
-                        FROM cuentas_por_cobrar 
-                        WHERE ID_Factura = %s AND Estado != 'Anulada'
-                    """, (id_factura,))
-                cxc_list = cursor.fetchall()
-
-                for cxc in cxc_list:
-                    id_cxc = cxc['ID_Movimiento']
-                    saldo_cxc = float(cxc['Saldo_Pendiente'] or 0)
-                    id_cliente = cxc['ID_Cliente']
-                    
-                    cursor.execute("""
-                        UPDATE cuentas_por_cobrar 
-                        SET Estado = 'Anulada',
-                            Saldo_Pendiente = 0,
-                            Observacion = CONCAT(
-                                COALESCE(Observacion, ''), 
-                                ' | [ANULADA POR ANULACION DE FACTURA #', %s, ': ', %s, ']'
-                            )
-                        WHERE ID_Movimiento = %s
-                    """, (id_factura, motivo, id_cxc))
-                    
-                    if saldo_cxc > 0 and id_cliente:
-                        cursor.execute("""
-                            UPDATE clientes 
-                            SET Saldo_Pendiente_Total = GREATEST(0, COALESCE(Saldo_Pendiente_Total, 0) - %s),
-                                Fecha_Ultimo_Movimiento = NOW()
-                            WHERE ID_Cliente = %s
-                        """, (saldo_cxc, id_cliente))
-                    
-                    # Anular posibles movimientos en caja generados por pagos de esta CxC
+                todos_abonos = {ab['ID_Detalle']: ab for ab in (abonos_relacionados + abonos_cxc)}
+                if todos_abonos:
+                    detalles_eliminar = list(todos_abonos.keys())
+                    format_abonos = ','.join(['%s'] * len(detalles_eliminar))
+                    cursor.execute(f"""
+                        DELETE FROM abonos_detalle
+                        WHERE ID_Detalle IN ({format_abonos})
+                    """, tuple(detalles_eliminar))
+                
+                cursor.execute("""
+                    SELECT ID_Movimiento, Monto 
+                    FROM caja_movimientos 
+                    WHERE (Referencia_Documento = %s OR Referencia_Documento = %s)
+                    AND Estado = 'ACTIVO'
+                """, (f'RUT-{id_factura:05d}', f'RUT-{id_factura}'))
+                movs_caja = cursor.fetchall()
+                for mc in movs_caja:
+                    monto_caja_anulado += float(mc['Monto'] or 0)
+                
+                if movs_caja:
                     cursor.execute("""
                         UPDATE caja_movimientos 
                         SET Estado = 'ANULADO',
@@ -3358,72 +2741,223 @@ def admin_anular_factura():
                             ID_Usuario_Anula = %s,
                             Comentario_Ajuste = CONCAT(
                                 COALESCE(Comentario_Ajuste, ''), 
-                                ' | ANULADO POR ANULACIÓN DE CXC #', %s, ' (FACTURA #', %s, ')'
+                                CASE WHEN Comentario_Ajuste IS NOT NULL AND Comentario_Ajuste != '' THEN ' | ' ELSE '' END,
+                                %s
                             )
-                        WHERE ID_Pagos_cxc IN (SELECT ID_Pago FROM pagos_cxc WHERE ID_Movimiento = %s)
+                        WHERE (Referencia_Documento = %s OR Referencia_Documento = %s)
                         AND Estado = 'ACTIVO'
-                    """, (user_id, id_cxc, id_factura, id_cxc))
-
-                # ============ 5. CANCELAR PEDIDO SI EXISTE ============
-                if factura.get('ID_Pedido'):
-                    cursor.execute("""
-                        UPDATE pedidos 
-                        SET Estado = 'Cancelado',
-                            Observacion = CONCAT(IFNULL(Observacion, ''), 
-                                '\n[CANCELADO POR ANULACION DE FACTURA #', %s, ']')
-                        WHERE ID_Pedido = %s
-                    """, (id_factura, factura['ID_Pedido']))
-                
-                # ============ 6. REGISTRAR EN LOG ============
+                    """, (user_id, f'ANULADO POR ANULACIÓN DE FACTURA RUTA #{id_factura}: {motivo}', f'RUT-{id_factura:05d}', f'RUT-{id_factura}'))
+            else:
+                # Factura local: anular movimientos de caja asociados a la factura
                 cursor.execute("""
-                    INSERT INTO log_anulaciones 
-                    (ID_Factura, Tipo, Motivo, ID_Usuario_Anula, Fecha_Anulacion, ID_Empresa)
-                    VALUES (%s, %s, %s, %s, NOW(), %s)
-                """, (id_factura, tipo, motivo, user_id, empresa_id))
+                    SELECT ID_Movimiento, Monto 
+                    FROM caja_movimientos 
+                    WHERE (ID_Factura = %s OR Referencia_Documento = %s)
+                    AND Estado = 'ACTIVO'
+                """, (id_factura, f'FAC-{id_factura:05d}'))
+                movs_caja = cursor.fetchall()
+                for mc in movs_caja:
+                    monto_caja_anulado += float(mc['Monto'] or 0)
                 
-                # ============ CONFIRMAR ============
-                cursor.execute("COMMIT")
+                if movs_caja:
+                    cursor.execute("""
+                        UPDATE caja_movimientos 
+                        SET Estado = 'ANULADO',
+                            Fecha_Anulacion = NOW(),
+                            ID_Usuario_Anula = %s,
+                            Comentario_Ajuste = CONCAT(
+                                COALESCE(Comentario_Ajuste, ''), 
+                                CASE WHEN Comentario_Ajuste IS NOT NULL AND Comentario_Ajuste != '' THEN ' | ' ELSE '' END,
+                                %s
+                            )
+                        WHERE (ID_Factura = %s OR Referencia_Documento = %s)
+                        AND Estado = 'ACTIVO'
+                    """, (user_id, f'ANULADO POR ANULACIÓN DE FACTURA #{id_factura}: {motivo}', id_factura, f'FAC-{id_factura:05d}'))
+
+                # Revertir pagos excedentes que esta factura haya aplicado a CxC previas del cliente
+                cursor.execute("""
+                    SELECT pc.ID_Pago, pc.ID_Movimiento, pc.Monto, cxc.ID_Cliente, cxc.Fecha_Vencimiento
+                    FROM pagos_cuentascobrar pc
+                    INNER JOIN cuentas_por_cobrar cxc ON pc.ID_Movimiento = cxc.ID_Movimiento
+                    WHERE pc.Comentarios = %s
+                      AND cxc.ID_Empresa = %s
+                      AND cxc.Estado != 'Anulada'
+                    FOR UPDATE
+                """, (f"Abono excedente desde Factura #{id_factura}", empresa_id))
+                pagos_excedente = cursor.fetchall()
+                for pe in pagos_excedente:
+                    monto_pe = float(pe['Monto'] or 0)
+                    fecha_v = pe.get('Fecha_Vencimiento')
+                    if isinstance(fecha_v, datetime):
+                        fecha_v = fecha_v.date()
+                    estado_rest = 'Vencida' if (fecha_v and fecha_v < hoy) else 'Pendiente'
+                    cursor.execute("""
+                        UPDATE cuentas_por_cobrar
+                        SET Saldo_Pendiente = Saldo_Pendiente + %s,
+                            Estado = %s
+                        WHERE ID_Movimiento = %s AND ID_Empresa = %s
+                    """, (monto_pe, estado_rest, pe['ID_Movimiento'], empresa_id))
+                    cursor.execute("DELETE FROM pagos_cuentascobrar WHERE ID_Pago = %s", (pe['ID_Pago'],))
+                    if pe.get('ID_Cliente'):
+                        clientes_a_recalcular.add(int(pe['ID_Cliente']))
+
+            # ============ 5. ANULAR CUENTAS POR COBRAR ASOCIADAS Y REVERTIR SUS PAGOS ============
+            if tipo == 'ruta':
+                cursor.execute("""
+                    SELECT ID_Movimiento, Saldo_Pendiente, ID_Cliente 
+                    FROM cuentas_por_cobrar 
+                    WHERE (ID_FacturaRuta = %s OR Num_Documento = %s)
+                      AND ID_Empresa = %s
+                      AND Estado != 'Anulada'
+                    FOR UPDATE
+                """, (id_factura, f"FAC-R{id_factura}", empresa_id))
+            else:
+                cursor.execute("""
+                    SELECT ID_Movimiento, Saldo_Pendiente, ID_Cliente 
+                    FROM cuentas_por_cobrar 
+                    WHERE ID_Factura = %s
+                      AND ID_Empresa = %s
+                      AND Estado != 'Anulada'
+                    FOR UPDATE
+                """, (id_factura, empresa_id))
+            cxc_list = cursor.fetchall()
+
+            for cxc in cxc_list:
+                id_cxc = cxc['ID_Movimiento']
+                id_cliente_cxc = cxc['ID_Cliente']
+                if id_cliente_cxc:
+                    clientes_a_recalcular.add(int(id_cliente_cxc))
                 
-                # Mensaje de éxito
-                total_cantidad = sum(float(d['Cantidad']) for d in detalles)
-                total_monto = sum(float(d['Total']) for d in detalles if d['Total'])
+                cursor.execute("""
+                    UPDATE cuentas_por_cobrar 
+                    SET Estado = 'Anulada',
+                        Saldo_Pendiente = 0,
+                        Observacion = CONCAT(
+                            COALESCE(Observacion, ''), 
+                            ' | [ANULADA POR ANULACION DE FACTURA #', %s, ': ', %s, ']'
+                        )
+                    WHERE ID_Movimiento = %s AND ID_Empresa = %s
+                """, (id_factura, motivo, id_cxc, empresa_id))
                 
-                # Registrar detalle completo en la bitácora de auditoría
-                from helpers.bitacora import registrar_bitacora
-                registrar_bitacora(
-                    id_usuario=user_id,
-                    modulo="FACTURA_ANULAR",
-                    accion=f"ANULACIÓN FACTURA ({tipo.upper()}) #{id_factura} | Monto: C${total_monto:,.2f} | Unids: {total_cantidad} | Motivo: {motivo}"
-                )
-                
-                caja_msg = f' y C${monto_caja_anulado:,.2f} anulados de caja' if monto_caja_anulado > 0 else ''
-                
-                if tipo == 'ruta':
-                    mensaje = 'Factura de ruta #{} anulada. {} unidades devueltas al inventario{}.'.format(
-                        id_factura, total_cantidad, caja_msg)
-                else:
-                    movimientos_ids = ', '.join([str(m['ID_Movimiento']) for m in movimientos_originales])
-                    mensaje = 'Factura de local #{} anulada. Movimientos [{}] modificados. {} unidades devueltas. Monto: C${:,.2f}{}.'.format(
-                        id_factura, movimientos_ids, total_cantidad, total_monto, caja_msg)
-                
-                if id_vendedor:
-                    redirect_url = url_for('admin.admin_facturas_ventas', vista='detalle_vendedor',
-                                          id_vendedor=id_vendedor, filtro=request.args.get('filtro', 'mes'))
-                else:
-                    redirect_url = url_for('admin.admin_facturas_ventas', vista='general',
-                                          filtro=request.args.get('filtro', 'mes'))
-                
-                return jsonify({'success': True, 'message': mensaje, 'redirect': redirect_url})
-                
-            except Exception as e:
-                cursor.execute("ROLLBACK")
-                raise e
-                
-    except Exception as e:
-        print("Error al anular factura: {}".format(str(e)))
-        import traceback
-        traceback.print_exc()
-        return jsonify({'success': False, 'message': 'Error al anular factura: {}'.format(str(e))}), 500
+                # Anular movimientos en caja generados por pagos de esta CxC
+                cursor.execute("""
+                    SELECT ID_Movimiento, Monto
+                    FROM caja_movimientos
+                    WHERE ID_Pagos_cxc IN (SELECT ID_Pago FROM pagos_cuentascobrar WHERE ID_Movimiento = %s)
+                      AND Estado = 'ACTIVO'
+                """, (id_cxc,))
+                movs_cxc_caja = cursor.fetchall()
+                for mc in movs_cxc_caja:
+                    monto_caja_anulado += float(mc['Monto'] or 0)
+
+                cursor.execute("""
+                    UPDATE caja_movimientos 
+                    SET Estado = 'ANULADO',
+                        Fecha_Anulacion = NOW(),
+                        ID_Usuario_Anula = %s,
+                        Comentario_Ajuste = CONCAT(
+                            COALESCE(Comentario_Ajuste, ''), 
+                            ' | ANULADO POR ANULACIÓN DE CXC #', %s, ' (FACTURA #', %s, ')'
+                        )
+                    WHERE ID_Pagos_cxc IN (SELECT ID_Pago FROM pagos_cuentascobrar WHERE ID_Movimiento = %s)
+                    AND Estado = 'ACTIVO'
+                """, (user_id, id_cxc, id_factura, id_cxc))
+
+                # Revertir pagos registrados directamente contra esta CxC anulada
+                cursor.execute("DELETE FROM pagos_cuentascobrar WHERE ID_Movimiento = %s", (id_cxc,))
+
+                # Revertir abonos_general aplicados a esta CxC anulada
+                cursor.execute("DELETE FROM abonos_general WHERE ID_CuentaCobrar = %s", (id_cxc,))
+
+            # Recalcular Saldo_Pendiente_Total exacto para todos los clientes afectados
+            for id_cli in clientes_a_recalcular:
+                cursor.execute("""
+                    SELECT COALESCE(SUM(Saldo_Pendiente), 0) AS saldo_real
+                    FROM cuentas_por_cobrar
+                    WHERE ID_Cliente = %s
+                      AND ID_Empresa = %s
+                      AND Estado IN ('Pendiente', 'Vencida')
+                """, (id_cli, empresa_id))
+                saldo_row = cursor.fetchone()
+                saldo_real = float(saldo_row['saldo_real'] if saldo_row else 0)
+                cursor.execute("""
+                    UPDATE clientes
+                    SET Saldo_Pendiente_Total = %s,
+                        Fecha_Ultimo_Movimiento = NOW()
+                    WHERE ID_Cliente = %s AND ID_Empresa = %s
+                """, (saldo_real, id_cli, empresa_id))
+
+            # ============ 6. CANCELAR PEDIDO SI EXISTE ============
+            if factura.get('ID_Pedido'):
+                cursor.execute("""
+                    UPDATE pedidos 
+                    SET Estado = 'Cancelado',
+                        Observacion = CONCAT(IFNULL(Observacion, ''), 
+                            '\n[CANCELADO POR ANULACION DE FACTURA #', %s, ']')
+                    WHERE ID_Pedido = %s
+                """, (id_factura, factura['ID_Pedido']))
+            
+            # ============ 7. REGISTRAR EN LOG ============
+            cursor.execute("""
+                INSERT INTO log_anulaciones 
+                (ID_Factura, Tipo, Motivo, ID_Usuario_Anula, Fecha_Anulacion, ID_Empresa)
+                VALUES (%s, %s, %s, %s, NOW(), %s)
+            """, (id_factura, tipo, motivo, user_id, empresa_id))
+
+        # Transacción confirmada automáticamente por get_db_cursor(commit=True)
+        total_cantidad = sum(float(d['Cantidad']) for d in detalles)
+        total_monto = sum(float(d['Total']) for d in detalles if d['Total'])
+        
+        from helpers.bitacora import registrar_bitacora
+        registrar_bitacora(
+            id_usuario=user_id,
+            modulo="FACTURA_ANULAR",
+            accion=f"ANULACIÓN FACTURA ({tipo.upper()}) #{id_factura} | Monto: C${total_monto:,.2f} | Unids: {total_cantidad} | Motivo: {motivo}"
+        )
+        
+        caja_msg = f' y C${monto_caja_anulado:,.2f} anulados de caja' if monto_caja_anulado > 0 else ''
+        
+        if tipo == 'ruta':
+            mensaje = f'Factura de ruta #{id_factura} anulada. {total_cantidad} unidades devueltas al inventario de ruta{caja_msg}.'
+        else:
+            movimientos_ids = ', '.join([str(m['ID_Movimiento']) for m in movimientos_originales])
+            mensaje = f'Factura de local #{id_factura} anulada. Movimientos [{movimientos_ids}] modificados. {total_cantidad} unidades devueltas. Monto: C${total_monto:,.2f}{caja_msg}.'
+        
+        if id_vendedor:
+            redirect_url = url_for('admin.admin_facturas_ventas', vista='detalle_vendedor',
+                                  id_vendedor=id_vendedor, filtro=request.args.get('filtro', 'mes'))
+        else:
+            redirect_url = url_for('admin.admin_facturas_ventas', vista='general',
+                                  filtro=request.args.get('filtro', 'mes'))
+        
+        return jsonify({'success': True, 'message': mensaje, 'redirect': redirect_url})
+
+    except ValueError as ve:
+        msg = str(ve)
+        return jsonify({'success': False, 'message': msg, 'error': msg}), 400
+    except Exception:
+        logger.exception("Error interno al anular factura %s (tipo=%s)", id_factura, tipo)
+        return jsonify({'success': False, 'message': 'Error interno al anular la factura', 'error': 'Error interno al anular la factura'}), 500
+
+
+@admin_bp.route('/admin/factura/anular', methods=['POST'])
+@admin_required
+@bitacora_decorator("FACTURA_ANULAR")
+def admin_anular_factura():
+    """Anular una factura y devolver productos al inventario."""
+    if request.is_json:
+        data = request.get_json(silent=True)
+    else:
+        data = request.form
+
+    if not data:
+        return jsonify({'success': False, 'message': 'No se recibieron datos'}), 400
+
+    id_factura = data.get('id_factura')
+    tipo = data.get('tipo', 'ruta')
+    motivo = (data.get('motivo') or '').strip()
+    id_vendedor = data.get('id_vendedor', '')
+    return _ejecutar_anulacion_factura(id_factura=id_factura, tipo=tipo, motivo=motivo, id_vendedor=id_vendedor)
 
 
 @admin_bp.route('/admin/ventas/buscar-clientes')
@@ -3431,16 +2965,16 @@ def admin_anular_factura():
 def buscar_clientes():
     """
     API para buscar clientes (autocompletado)
-    AHORA INCLUYE: perfil_cliente para determinar qué precio aplicar
-    Retorna clientes activos que coincidan con nombre, documento o teléfono
+    Retorna clientes activos de la empresa que coincidan con nombre, documento o teléfono
     """
     try:
+        id_empresa = get_empresa_id()
         termino = request.args.get('q', '')
         
         if not termino or len(termino) < 2:
             return jsonify([])
         
-        with get_db_cursor(True) as cursor:
+        with get_db_cursor(commit=False) as cursor:
             sql = """
             SELECT 
                 ID_Cliente,
@@ -3449,23 +2983,22 @@ def buscar_clientes():
                 Telefono,
                 Direccion,
                 tipo_cliente as Tipo,
-                perfil_cliente as Perfil,  -- NUEVO: incluimos el perfil
-                ID_Ruta  -- NUEVO: incluimos la ruta asignada
+                perfil_cliente as Perfil,
+                ID_Ruta
             FROM clientes 
             WHERE Estado = 'ACTIVO'
-            AND (Nombre LIKE %s OR RUC_CEDULA LIKE %s OR Telefono LIKE %s)
+              AND ID_Empresa = %s
+              AND (Nombre LIKE %s OR RUC_CEDULA LIKE %s OR Telefono LIKE %s)
             ORDER BY Nombre
             LIMIT 20
             """
             
             termino_busqueda = f"%{termino}%"
-            cursor.execute(sql, (termino_busqueda, termino_busqueda, termino_busqueda))
+            cursor.execute(sql, (id_empresa, termino_busqueda, termino_busqueda, termino_busqueda))
             clientes = cursor.fetchall()
             
-            # Convertir a lista de diccionarios incluyendo el perfil
             resultados = []
             for cliente in clientes:
-                # Determinar qué tipo de precio aplica según el perfil
                 tipo_precio = {
                     'Ruta': 'Precio de Ruta',
                     'Mayorista': 'Precio Mayorista',
@@ -3481,35 +3014,35 @@ def buscar_clientes():
                     'telefono': cliente['Telefono'],
                     'direccion': cliente['Direccion'],
                     'tipo': cliente['Tipo'],
-                    'perfil': cliente['Perfil'],  # NUEVO
-                    'id_ruta': cliente['ID_Ruta'],  # NUEVO
-                    'tipo_precio': tipo_precio  # NUEVO: para mostrar en el frontend
+                    'perfil': cliente['Perfil'],
+                    'id_ruta': cliente['ID_Ruta'],
+                    'tipo_precio': tipo_precio
                 })
             
             return jsonify(resultados)
             
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+    except Exception:
+        logger.exception("Error en buscar_clientes")
+        return jsonify({'error': 'Error interno del servidor'}), 500
 
 
 @admin_bp.route('/ventas/buscar-productos')
 @admin_required
 def buscar_productos():
     """
-    API para buscar productos (autocompletado)
-    AHORA INCLUYE: TODOS los precios (Mercado, Mayorista, Ruta)
-    para poder elegir según el perfil del cliente
+    API para buscar productos (autocompletado) de la empresa actual con todos los precios
     """
     try:
+        id_empresa = get_empresa_id()
         termino = request.args.get('q', '')
         tipo_cliente = request.args.get('tipo_cliente', '')
-        perfil_cliente = request.args.get('perfil_cliente', 'Mercado')  # NUEVO: perfil del cliente
+        perfil_cliente = request.args.get('perfil_cliente', 'Mercado')
         
         if not termino or len(termino) < 2:
             return jsonify([])
         
-        with get_db_cursor(True) as cursor:
-            # Si hay tipo_cliente, filtrar por categorías visibles
+        with get_db_cursor(commit=False) as cursor:
+            termino_busqueda = f"%{termino}%"
             if tipo_cliente:
                 sql = """
                 SELECT 
@@ -3527,12 +3060,16 @@ def buscar_productos():
                 FROM productos p
                 LEFT JOIN unidades_medida u ON p.Unidad_Medida = u.ID_Unidad
                 LEFT JOIN categorias_producto cp ON p.ID_Categoria = cp.ID_Categoria
-                LEFT JOIN inventario_bodega ib ON p.ID_Producto = ib.ID_Producto
+                INNER JOIN inventario_bodega ib ON p.ID_Producto = ib.ID_Producto
+                INNER JOIN bodegas b ON ib.ID_Bodega = b.ID_Bodega
                 INNER JOIN config_visibilidad_categorias cv ON p.ID_Categoria = cv.ID_Categoria
                 WHERE (p.Descripcion LIKE %s OR p.COD_Producto LIKE %s)
-                AND p.Estado = 'activo'
-                AND cv.tipo_cliente = %s
-                AND cv.visible = 1
+                  AND p.Estado = 'activo'
+                  AND p.ID_Empresa = %s
+                  AND b.ID_Empresa = %s
+                  AND LOWER(b.Estado) = 'activa'
+                  AND cv.tipo_cliente = %s
+                  AND cv.visible = 1
                 GROUP BY p.ID_Producto, p.Descripcion, p.COD_Producto, 
                          p.Precio_Mercado, p.Precio_Mayorista, p.Precio_Ruta,
                          p.Unidad_Medida, u.Descripcion, u.Abreviatura, cp.Descripcion
@@ -3540,8 +3077,7 @@ def buscar_productos():
                 ORDER BY p.Descripcion
                 LIMIT 20
                 """
-                termino_busqueda = f"%{termino}%"
-                cursor.execute(sql, (termino_busqueda, termino_busqueda, tipo_cliente))
+                cursor.execute(sql, (termino_busqueda, termino_busqueda, id_empresa, id_empresa, tipo_cliente))
             else:
                 sql = """
                 SELECT 
@@ -3559,9 +3095,13 @@ def buscar_productos():
                 FROM productos p
                 LEFT JOIN unidades_medida u ON p.Unidad_Medida = u.ID_Unidad
                 LEFT JOIN categorias_producto cp ON p.ID_Categoria = cp.ID_Categoria
-                LEFT JOIN inventario_bodega ib ON p.ID_Producto = ib.ID_Producto
+                INNER JOIN inventario_bodega ib ON p.ID_Producto = ib.ID_Producto
+                INNER JOIN bodegas b ON ib.ID_Bodega = b.ID_Bodega
                 WHERE (p.Descripcion LIKE %s OR p.COD_Producto LIKE %s)
-                AND p.Estado = 'activo'
+                  AND p.Estado = 'activo'
+                  AND p.ID_Empresa = %s
+                  AND b.ID_Empresa = %s
+                  AND LOWER(b.Estado) = 'activa'
                 GROUP BY p.ID_Producto, p.Descripcion, p.COD_Producto, 
                          p.Precio_Mercado, p.Precio_Mayorista, p.Precio_Ruta,
                          p.Unidad_Medida, u.Descripcion, u.Abreviatura, cp.Descripcion
@@ -3569,24 +3109,16 @@ def buscar_productos():
                 ORDER BY p.Descripcion
                 LIMIT 20
                 """
-                termino_busqueda = f"%{termino}%"
-                cursor.execute(sql, (termino_busqueda, termino_busqueda))
+                cursor.execute(sql, (termino_busqueda, termino_busqueda, id_empresa, id_empresa))
             
             productos = cursor.fetchall()
             
-            # Convertir a lista de diccionarios con TODOS los precios
             resultados = []
             for producto in productos:
-                # Determinar el precio según el perfil del cliente (si se proporciona)
-                precio_segun_perfil = 0
                 if perfil_cliente == 'Ruta':
                     precio_segun_perfil = float(producto['Precio_Ruta'] or 0)
                 elif perfil_cliente == 'Mayorista':
                     precio_segun_perfil = float(producto['Precio_Mayorista'] or 0)
-                elif perfil_cliente == 'Mercado':
-                    precio_segun_perfil = float(producto['Precio_Mercado'] or 0)
-                elif perfil_cliente == 'Especial':
-                    precio_segun_perfil = float(producto['Precio_Mercado'] or 0)
                 else:
                     precio_segun_perfil = float(producto['Precio_Mercado'] or 0)
                 
@@ -3594,13 +3126,11 @@ def buscar_productos():
                     'id': producto['ID_Producto'],
                     'nombre': producto['Nombre_Producto'],
                     'codigo': producto['COD_Producto'],
-                    # Todos los precios disponibles
                     'precio_mercado': float(producto['Precio_Mercado'] or 0),
                     'precio_mayorista': float(producto['Precio_Mayorista'] or 0),
                     'precio_ruta': float(producto['Precio_Ruta'] or 0),
-                    # Precio según el perfil solicitado
                     'precio': precio_segun_perfil,
-                    'perfil_aplicado': perfil_cliente,  # Para saber qué perfil se usó
+                    'perfil_aplicado': perfil_cliente,
                     'stock': float(producto['Stock_Total']) if producto['Stock_Total'] else 0,
                     'unidad_medida': producto['Unidad_Medida'],
                     'unidad_descripcion': producto['Unidad_Descripcion'] or 'Unidad',
@@ -3610,8 +3140,9 @@ def buscar_productos():
             
             return jsonify(resultados)
             
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+    except Exception:
+        logger.exception("Error en buscar_productos")
+        return jsonify({'error': 'Error interno del servidor'}), 500
 
 
 @admin_bp.route('/ventas/obtener-categorias-visibles')
@@ -3619,7 +3150,6 @@ def buscar_productos():
 def obtener_categorias_visibles():
     """
     API para obtener categorías visibles según tipo de cliente
-    Útil para cargar selectores dinámicos en formularios
     """
     try:
         tipo_cliente = request.args.get('tipo_cliente')
@@ -3627,8 +3157,7 @@ def obtener_categorias_visibles():
         if not tipo_cliente:
             return jsonify({'error': 'Tipo de cliente no especificado'}), 400
         
-        with get_db_cursor(True) as cursor:
-            # Obtener categorías visibles para el tipo de cliente
+        with get_db_cursor(commit=False) as cursor:
             sql_categorias = """
             SELECT 
                 cp.ID_Categoria,
@@ -3643,37 +3172,34 @@ def obtener_categorias_visibles():
             cursor.execute(sql_categorias, (tipo_cliente,))
             categorias = cursor.fetchall()
             
-            # Convertir a lista de diccionarios
-            categorias_lista = []
-            for categoria in categorias:
-                categorias_lista.append({
-                    'id': categoria['ID_Categoria'],
-                    'nombre': categoria['Nombre_Categoria']
-                })
+            categorias_lista = [
+                {'id': categoria['ID_Categoria'], 'nombre': categoria['Nombre_Categoria']}
+                for categoria in categorias
+            ]
             
             return jsonify({'categorias': categorias_lista})
             
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+    except Exception:
+        logger.exception("Error en obtener_categorias_visibles")
+        return jsonify({'error': 'Error interno del servidor'}), 500
 
 
 @admin_bp.route('/ventas/obtener-productos-categoria')
 @admin_required
 def obtener_productos_categoria():
     """
-    API para obtener productos de una categoría específica
-    AHORA INCLUYE: TODOS los precios y filtra por perfil_cliente
+    API para obtener productos de una categoría específica de la empresa actual
     """
     try:
+        id_empresa = get_empresa_id()
         categoria_id = request.args.get('categoria_id')
         tipo_cliente = request.args.get('tipo_cliente')
-        perfil_cliente = request.args.get('perfil_cliente', 'Mercado')  # NUEVO
+        perfil_cliente = request.args.get('perfil_cliente', 'Mercado')
         
         if not categoria_id or not tipo_cliente:
             return jsonify({'error': 'Parámetros incompletos'}), 400
         
-        with get_db_cursor(True) as cursor:
-            # Verificar que la categoría es visible para este tipo de cliente
+        with get_db_cursor(commit=False) as cursor:
             sql_visibilidad = """
             SELECT visible FROM config_visibilidad_categorias 
             WHERE ID_Categoria = %s AND tipo_cliente = %s
@@ -3684,7 +3210,6 @@ def obtener_productos_categoria():
             if not config or not config['visible']:
                 return jsonify({'productos': []})
             
-            # Obtener productos activos de esta categoría con TODOS los precios
             sql_productos = """
             SELECT 
                 p.ID_Producto,
@@ -3702,9 +3227,13 @@ def obtener_productos_categoria():
             FROM productos p
             LEFT JOIN unidades_medida u ON p.Unidad_Medida = u.ID_Unidad
             LEFT JOIN categorias_producto c ON p.ID_Categoria = c.ID_Categoria
-            LEFT JOIN inventario_bodega ib ON p.ID_Producto = ib.ID_Producto
-            WHERE p.ID_Categoria = %s 
-            AND p.Estado = 'activo'
+            INNER JOIN inventario_bodega ib ON p.ID_Producto = ib.ID_Producto
+            INNER JOIN bodegas b ON ib.ID_Bodega = b.ID_Bodega
+            WHERE p.ID_Categoria = %s
+              AND p.Estado = 'activo'
+              AND p.ID_Empresa = %s
+              AND b.ID_Empresa = %s
+              AND LOWER(b.Estado) = 'activa'
             GROUP BY p.ID_Producto, p.Descripcion, p.COD_Producto, 
                      p.Precio_Mercado, p.Precio_Mayorista, p.Precio_Ruta,
                      p.ID_Categoria, p.Unidad_Medida, u.Descripcion, u.Abreviatura, 
@@ -3713,29 +3242,25 @@ def obtener_productos_categoria():
             ORDER BY p.Descripcion
             """
             
-            cursor.execute(sql_productos, (categoria_id,))
+            cursor.execute(sql_productos, (categoria_id, id_empresa, id_empresa))
             productos = cursor.fetchall()
             
-            # Convertir a lista de diccionarios con todos los precios
             productos_lista = []
             for producto in productos:
-                # Calcular precio según perfil para mostrar por defecto
                 if perfil_cliente == 'Ruta':
                     precio_segun_perfil = float(producto['Precio_Ruta'] or 0)
                 elif perfil_cliente == 'Mayorista':
                     precio_segun_perfil = float(producto['Precio_Mayorista'] or 0)
-                else:  # Mercado o Especial
+                else:
                     precio_segun_perfil = float(producto['Precio_Mercado'] or 0)
                 
                 productos_lista.append({
                     'id': producto['ID_Producto'],
                     'nombre': producto['Nombre_Producto'],
                     'codigo': producto['COD_Producto'],
-                    # Todos los precios
                     'precio_mercado': float(producto['Precio_Mercado'] or 0),
                     'precio_mayorista': float(producto['Precio_Mayorista'] or 0),
                     'precio_ruta': float(producto['Precio_Ruta'] or 0),
-                    # Precio según perfil (para mostrar por defecto)
                     'precio': precio_segun_perfil,
                     'perfil_aplicado': perfil_cliente,
                     'stock': float(producto['Stock_Total']) if producto['Stock_Total'] else 0,
@@ -3748,46 +3273,20 @@ def obtener_productos_categoria():
             
             return jsonify({'productos': productos_lista})
             
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+    except Exception:
+        logger.exception("Error en obtener_productos_categoria")
+        return jsonify({'error': 'Error interno del servidor'}), 500
 
 
 @admin_bp.route('/ventas/obtener-stock-producto/<int:producto_id>')
 @admin_required
 def obtener_stock_producto(producto_id):
     """
-    API para obtener stock detallado de un producto por bodega
-    AHORA INCLUYE: información de precios del producto
+    API para obtener stock detallado de un producto por bodega de la empresa actual
     """
     try:
-        with get_db_cursor(True) as cursor:
-            # Obtener stock por bodega
-            sql_stock = """
-            SELECT 
-                ib.ID_Bodega,
-                b.Nombre_Bodega,
-                ib.Existencias
-            FROM inventario_bodega ib
-            LEFT JOIN bodegas b ON ib.ID_Bodega = b.ID_Bodega
-            WHERE ib.ID_Producto = %s
-            AND ib.Existencias > 0
-            ORDER BY b.Nombre_Bodega
-            """
-            
-            cursor.execute(sql_stock, (producto_id,))
-            stock_bodegas = cursor.fetchall()
-            
-            # Calcular stock total
-            sql_total = """
-            SELECT COALESCE(SUM(Existencias), 0) as Stock_Total
-            FROM inventario_bodega 
-            WHERE ID_Producto = %s
-            """
-            cursor.execute(sql_total, (producto_id,))
-            stock_total_result = cursor.fetchone()
-            stock_total = stock_total_result['Stock_Total'] if stock_total_result else 0
-            
-            # Obtener información completa del producto (con todos los precios)
+        id_empresa = get_empresa_id()
+        with get_db_cursor(commit=False) as cursor:
             sql_producto = """
             SELECT 
                 Descripcion, 
@@ -3798,50 +3297,74 @@ def obtener_stock_producto(producto_id):
                 Unidad_Medida,
                 Stock_Minimo
             FROM productos 
-            WHERE ID_Producto = %s
+            WHERE ID_Producto = %s AND ID_Empresa = %s
             """
-            cursor.execute(sql_producto, (producto_id,))
+            cursor.execute(sql_producto, (producto_id, id_empresa))
             producto_info = cursor.fetchone()
+            if not producto_info:
+                return jsonify({'error': 'Producto no encontrado'}), 404
+
+            sql_stock = """
+            SELECT 
+                ib.ID_Bodega,
+                b.Nombre,
+                b.Nombre as Nombre_Bodega,
+                ib.Existencias
+            FROM inventario_bodega ib
+            INNER JOIN bodegas b ON ib.ID_Bodega = b.ID_Bodega
+            WHERE ib.ID_Producto = %s
+              AND b.ID_Empresa = %s
+              AND LOWER(b.Estado) = 'activa'
+              AND ib.Existencias > 0
+            ORDER BY b.Nombre
+            """
+            cursor.execute(sql_stock, (producto_id, id_empresa))
+            stock_bodegas = cursor.fetchall()
+            
+            stock_total = sum(float(b['Existencias'] or 0) for b in stock_bodegas)
             
             return jsonify({
-                'producto': producto_info['Descripcion'] if producto_info else 'Producto desconocido',
-                'codigo': producto_info['COD_Producto'] if producto_info else '',
+                'producto': producto_info['Descripcion'],
+                'codigo': producto_info['COD_Producto'] or '',
                 'precios': {
-                    'mercado': float(producto_info['Precio_Mercado'] or 0) if producto_info else 0,
-                    'mayorista': float(producto_info['Precio_Mayorista'] or 0) if producto_info else 0,
-                    'ruta': float(producto_info['Precio_Ruta'] or 0) if producto_info else 0
+                    'mercado': float(producto_info['Precio_Mercado'] or 0),
+                    'mayorista': float(producto_info['Precio_Mayorista'] or 0),
+                    'ruta': float(producto_info['Precio_Ruta'] or 0)
                 },
-                'unidad_medida': producto_info['Unidad_Medida'] if producto_info else None,
-                'stock_minimo': float(producto_info['Stock_Minimo'] or 5) if producto_info else 5,
+                'unidad_medida': producto_info['Unidad_Medida'],
+                'stock_minimo': float(producto_info['Stock_Minimo'] or 5),
                 'stock_total': float(stock_total),
                 'bodegas': stock_bodegas
             })
             
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+    except Exception:
+        logger.exception("Error en obtener_stock_producto para producto %s", producto_id)
+        return jsonify({'error': 'Error interno del servidor'}), 500
 
 
 @admin_bp.route('/admin/ventas/obtener-bodegas-empresa/<int:empresa_id>')
 @admin_required
 def obtener_bodegas_empresa(empresa_id):
     """
-    API para obtener bodegas activas de una empresa
+    API para obtener bodegas activas de la empresa del usuario autenticado
     """
     try:
-        with get_db_cursor(True) as cursor:
+        id_empresa_actual = get_empresa_id()
+        with get_db_cursor(commit=False) as cursor:
             sql = """
-            SELECT ID_Bodega, Nombre_Bodega 
+            SELECT ID_Bodega, Nombre, Nombre as Nombre_Bodega
             FROM bodegas 
-            WHERE ID_Empresa = %s AND Estado = 'ACTIVO'
-            ORDER BY Nombre_Bodega
+            WHERE ID_Empresa = %s AND LOWER(Estado) = 'activa'
+            ORDER BY Nombre
             """
-            cursor.execute(sql, (empresa_id,))
+            cursor.execute(sql, (id_empresa_actual,))
             bodegas = cursor.fetchall()
             
             return jsonify({'bodegas': bodegas})
             
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+    except Exception:
+        logger.exception("Error en obtener_bodegas_empresa")
+        return jsonify({'error': 'Error interno del servidor'}), 500
 
 
 @admin_bp.route('/admin/ventas/obtener-precio-segun-perfil')
@@ -3849,39 +3372,40 @@ def obtener_bodegas_empresa(empresa_id):
 def obtener_precio_segun_perfil():
     """
     API para obtener el precio de un producto según el perfil del cliente
-    Útil para actualizar precios dinámicamente en el frontend
     """
     try:
+        id_empresa = get_empresa_id()
         producto_id = request.args.get('producto_id')
         perfil_cliente = request.args.get('perfil_cliente', 'Mercado')
         
         if not producto_id:
             return jsonify({'error': 'ID de producto requerido'}), 400
         
-        with get_db_cursor(True) as cursor:
+        with get_db_cursor(commit=False) as cursor:
             sql = """
             SELECT 
                 Precio_Mercado,
                 Precio_Mayorista,
                 Precio_Ruta
             FROM productos 
-            WHERE ID_Producto = %s AND Estado = 'activo'
+            WHERE ID_Producto = %s
+              AND ID_Empresa = %s
+              AND Estado = 'activo'
             """
             
-            cursor.execute(sql, (producto_id,))
+            cursor.execute(sql, (producto_id, id_empresa))
             producto = cursor.fetchone()
             
             if not producto:
                 return jsonify({'error': 'Producto no encontrado'}), 404
             
-            # Determinar qué precio aplicar según el perfil
             if perfil_cliente == 'Ruta':
                 precio = float(producto['Precio_Ruta'] or 0)
                 tipo_precio = 'Precio Ruta'
             elif perfil_cliente == 'Mayorista':
                 precio = float(producto['Precio_Mayorista'] or 0)
                 tipo_precio = 'Precio Mayorista'
-            else:  # Mercado o Especial
+            else:
                 precio = float(producto['Precio_Mercado'] or 0)
                 tipo_precio = 'Precio Mercado'
             
@@ -3898,8 +3422,9 @@ def obtener_precio_segun_perfil():
                 }
             })
             
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+    except Exception:
+        logger.exception("Error en obtener_precio_segun_perfil")
+        return jsonify({'error': 'Error interno del servidor'}), 500
 
 
 @admin_bp.route('/admin/ventas/productos-por-categoria/<int:id_categoria>')
@@ -3909,17 +3434,20 @@ def obtener_productos_por_categoria_venta(id_categoria):
     Endpoint para obtener productos filtrados por categoría (con los 3 precios)
     """
     try:
-        id_empresa = session.get('id_empresa', 1)
+        id_empresa = get_empresa_id()
         
-        # Obtener la bodega principal
-        with get_db_cursor(True) as cursor:
-            cursor.execute("SELECT ID_Bodega FROM bodegas WHERE Estado = 1 ORDER BY ID_Bodega LIMIT 1")
+        with get_db_cursor(commit=False) as cursor:
+            cursor.execute("""
+                SELECT ID_Bodega
+                FROM bodegas
+                WHERE ID_Empresa = %s AND LOWER(Estado) = 'activa'
+                ORDER BY ID_Bodega
+                LIMIT 1
+            """, (id_empresa,))
             bodega_result = cursor.fetchone()
             id_bodega = bodega_result['ID_Bodega'] if bodega_result else 1
-        
-        
-        with get_db_cursor(True) as cursor:
-            if id_categoria == 0:  # Todas las categorías
+
+            if id_categoria == 0:
                 cursor.execute("""
                     SELECT 
                         p.ID_Producto, 
@@ -3934,9 +3462,9 @@ def obtener_productos_por_categoria_venta(id_categoria):
                     FROM productos p
                     LEFT JOIN categorias_producto c ON p.ID_Categoria = c.ID_Categoria
                     LEFT JOIN inventario_bodega ib ON p.ID_Producto = ib.ID_Producto AND ib.ID_Bodega = %s
-                    WHERE p.Estado = 'activo' 
-                    AND (p.ID_Empresa = %s OR p.ID_Empresa IS NULL)
-                    AND COALESCE(ib.Existencias, 0) > 0
+                    WHERE p.Estado = 'activo'
+                      AND p.ID_Empresa = %s
+                      AND COALESCE(ib.Existencias, 0) > 0
                     ORDER BY c.Descripcion, p.Descripcion
                 """, (id_bodega, id_empresa))
             else:
@@ -3954,18 +3482,17 @@ def obtener_productos_por_categoria_venta(id_categoria):
                     FROM productos p
                     LEFT JOIN categorias_producto c ON p.ID_Categoria = c.ID_Categoria
                     LEFT JOIN inventario_bodega ib ON p.ID_Producto = ib.ID_Producto AND ib.ID_Bodega = %s
-                    WHERE p.Estado = 'activo' 
-                    AND p.ID_Categoria = %s 
-                    AND (p.ID_Empresa = %s OR p.ID_Empresa IS NULL)
-                    AND COALESCE(ib.Existencias, 0) > 0
+                    WHERE p.Estado = 'activo'
+                      AND p.ID_Categoria = %s
+                      AND p.ID_Empresa = %s
+                      AND COALESCE(ib.Existencias, 0) > 0
                     ORDER BY p.Descripcion
                 """, (id_bodega, id_categoria, id_empresa))
             
             productos = cursor.fetchall()
             
-            productos_list = []
-            for producto in productos:
-                productos_list.append({
+            productos_list = [
+                {
                     'ID_Producto': producto['ID_Producto'],
                     'COD_Producto': producto['COD_Producto'],
                     'Descripcion': producto['Descripcion'],
@@ -3975,15 +3502,15 @@ def obtener_productos_por_categoria_venta(id_categoria):
                     'Precio_Ruta': float(producto['Precio_Ruta'] or 0),
                     'ID_Categoria': producto['ID_Categoria'],
                     'Categoria': producto['Categoria']
-                })
+                }
+                for producto in productos
+            ]
             
             return jsonify(productos_list)
             
-    except Exception as e:
-        print(f" [VENTAS] Error al obtener productos por categoría: {str(e)}")
-        import traceback
-        print(f" [VENTAS] Traceback: {traceback.format_exc()}")
-        return jsonify({'error': str(e)}), 500
+    except Exception:
+        logger.exception("Error al obtener productos por categoría %s", id_categoria)
+        return jsonify({'error': 'Error interno del servidor'}), 500
 
 
 @admin_bp.route('/ventas/todos-productos')
@@ -3993,15 +3520,9 @@ def obtener_todos_productos_venta():
     Endpoint para obtener TODOS los productos activos con stock (con los 3 precios)
     """
     try:
-        id_empresa = session.get('id_empresa', 1)
+        id_empresa = get_empresa_id()
         
-        # Obtener la bodega principal
-        with get_db_cursor(True) as cursor:
-            cursor.execute("SELECT ID_Bodega FROM bodegas WHERE Estado = 1 ORDER BY ID_Bodega LIMIT 1")
-            bodega_result = cursor.fetchone()
-            id_bodega = bodega_result['ID_Bodega'] if bodega_result else 1
-        
-        with get_db_cursor(True) as cursor:
+        with get_db_cursor(commit=False) as cursor:
             cursor.execute("""
                 SELECT 
                     p.ID_Producto, 
@@ -4017,19 +3538,20 @@ def obtener_todos_productos_venta():
                     b.Nombre as BodegaNombre
                 FROM productos p
                 LEFT JOIN categorias_producto c ON p.ID_Categoria = c.ID_Categoria
-                LEFT JOIN inventario_bodega ib ON p.ID_Producto = ib.ID_Producto
-                LEFT JOIN bodegas b ON ib.ID_Bodega = b.ID_Bodega
-                WHERE p.Estado = 'activo' 
-                AND (p.ID_Empresa = %s OR p.ID_Empresa IS NULL)
-                AND COALESCE(ib.Existencias, 0) > 0
+                INNER JOIN inventario_bodega ib ON p.ID_Producto = ib.ID_Producto
+                INNER JOIN bodegas b ON ib.ID_Bodega = b.ID_Bodega
+                WHERE p.Estado = 'activo'
+                  AND p.ID_Empresa = %s
+                  AND b.ID_Empresa = %s
+                  AND LOWER(b.Estado) = 'activa'
+                  AND COALESCE(ib.Existencias, 0) > 0
                 ORDER BY c.Descripcion, p.Descripcion, b.Nombre
-            """, (id_empresa,))
+            """, (id_empresa, id_empresa))
             
             productos = cursor.fetchall()
             
-            productos_list = []
-            for producto in productos:
-                productos_list.append({
+            productos_list = [
+                {
                     'ID_Producto': producto['ID_Producto'],
                     'COD_Producto': producto['COD_Producto'],
                     'Descripcion': producto['Descripcion'],
@@ -4041,32 +3563,32 @@ def obtener_todos_productos_venta():
                     'Categoria': producto['Categoria'],
                     'ID_Bodega': producto['ID_Bodega'],
                     'BodegaNombre': producto['BodegaNombre']
-                })
+                }
+                for producto in productos
+            ]
             
             return jsonify(productos_list)
             
-    except Exception as e:
-        print(f" [VENTAS] Error al obtener todos los productos: {str(e)}")
-        import traceback
-        traceback.print_exc()
-        return jsonify({'error': str(e)}), 500
+    except Exception:
+        logger.exception("Error al obtener todos los productos de venta")
+        return jsonify({'error': 'Error interno del servidor'}), 500
 
 
 @admin_bp.route('/admin/ventas/bodega-principal')
 @admin_or_bodega_required
 def obtener_bodega_principal():
     """
-    Endpoint para obtener la bodega principal
+    Endpoint para obtener la bodega principal de la empresa actual
     """
     try:
-        id_empresa = session.get('id_empresa', 1)
+        id_empresa = get_empresa_id()
         
-        with get_db_cursor(True) as cursor:
+        with get_db_cursor(commit=False) as cursor:
             cursor.execute("""
                 SELECT ID_Bodega, Nombre 
                 FROM bodegas 
-                WHERE Estado = 1 
-                AND (ID_Empresa = %s OR ID_Empresa IS NULL)
+                WHERE LOWER(Estado) = 'activa'
+                  AND ID_Empresa = %s
                 ORDER BY ID_Bodega 
                 LIMIT 1
             """, (id_empresa,))
@@ -4081,9 +3603,9 @@ def obtener_bodega_principal():
             else:
                 return jsonify({'error': 'No hay bodegas activas'}), 404
                 
-    except Exception as e:
-        print(f" [BODEGA] Error al obtener bodega principal: {str(e)}")
-        return jsonify({'error': str(e)}), 500
+    except Exception:
+        logger.exception("Error al obtener bodega principal")
+        return jsonify({'error': 'Error interno del servidor'}), 500
 
 
 @admin_bp.route('/ventas/verificar-stock/<int:id_producto>')
@@ -4093,22 +3615,27 @@ def verificar_stock_producto(id_producto):
     Endpoint para verificar stock en tiempo real y obtener precios del producto
     """
     try:
-        id_empresa = session.get('id_empresa', 1)
-        
-        # Obtener bodega_id de los parámetros GET, o usar la principal
+        id_empresa = get_empresa_id()
         bodega_id_param = request.args.get('bodega_id')
         
-        if bodega_id_param and bodega_id_param.isdigit():
-            id_bodega = int(bodega_id_param)
-        else:
-            # Obtener la bodega principal
-            with get_db_cursor(True) as cursor:
-                cursor.execute("SELECT ID_Bodega FROM bodegas WHERE Estado = 1 ORDER BY ID_Bodega LIMIT 1")
+        with get_db_cursor(commit=False) as cursor:
+            if bodega_id_param and bodega_id_param.isdigit():
+                id_bodega = int(bodega_id_param)
+                cursor.execute("""
+                    SELECT ID_Bodega FROM bodegas
+                    WHERE ID_Bodega = %s AND ID_Empresa = %s AND LOWER(Estado) = 'activa'
+                """, (id_bodega, id_empresa))
+                if not cursor.fetchone():
+                    return jsonify({'success': False, 'error': 'Bodega no válida'}), 404
+            else:
+                cursor.execute("""
+                    SELECT ID_Bodega FROM bodegas
+                    WHERE ID_Empresa = %s AND LOWER(Estado) = 'activa'
+                    ORDER BY ID_Bodega LIMIT 1
+                """, (id_empresa,))
                 bodega_result = cursor.fetchone()
                 id_bodega = bodega_result['ID_Bodega'] if bodega_result else 1
-        
-        
-        with get_db_cursor(True) as cursor:
+            
             cursor.execute("""
                 SELECT 
                     p.ID_Producto,
@@ -4119,28 +3646,30 @@ def verificar_stock_producto(id_producto):
                     p.Precio_Ruta,
                     COALESCE(ib.Existencias, 0) as Existencias,
                     b.Nombre as Bodega,
-                    (SELECT COALESCE(SUM(ib2.Existencias), 0) FROM inventario_bodega ib2 WHERE ib2.ID_Producto = p.ID_Producto) as Existencias_Totales
+                    (SELECT COALESCE(SUM(ib2.Existencias), 0)
+                     FROM inventario_bodega ib2
+                     INNER JOIN bodegas b2 ON ib2.ID_Bodega = b2.ID_Bodega
+                     WHERE ib2.ID_Producto = p.ID_Producto
+                       AND b2.ID_Empresa = %s
+                       AND LOWER(b2.Estado) = 'activa') as Existencias_Totales
                 FROM productos p
                 LEFT JOIN inventario_bodega ib ON p.ID_Producto = ib.ID_Producto AND ib.ID_Bodega = %s
                 LEFT JOIN bodegas b ON ib.ID_Bodega = b.ID_Bodega
                 WHERE p.ID_Producto = %s 
-                AND (p.ID_Empresa = %s OR p.ID_Empresa IS NULL)
-                AND p.Estado = 'activo'
-            """, (id_bodega, id_producto, id_empresa))
+                  AND p.ID_Empresa = %s
+                  AND p.Estado = 'activo'
+            """, (id_empresa, id_bodega, id_producto, id_empresa))
             
             producto = cursor.fetchone()
             
             if producto:
-                stock = float(producto['Existencias'])
-                stock_total = float(producto['Existencias_Totales'])
-                
                 return jsonify({
                     'success': True,
                     'id_producto': producto['ID_Producto'],
                     'codigo': producto['COD_Producto'],
                     'descripcion': producto['Descripcion'],
-                    'existencias': stock,
-                    'existencias_totales': stock_total,
+                    'existencias': float(producto['Existencias']),
+                    'existencias_totales': float(producto['Existencias_Totales']),
                     'bodega': producto['Bodega'],
                     'precios': {
                         'mercado': float(producto['Precio_Mercado'] or 0),
@@ -4151,11 +3680,9 @@ def verificar_stock_producto(id_producto):
             else:
                 return jsonify({'success': False, 'error': 'Producto no encontrado'}), 404
                 
-    except Exception as e:
-        print(f" [STOCK] Error al verificar stock: {str(e)}")
-        import traceback
-        traceback.print_exc()
-        return jsonify({'success': False, 'error': str(e)}), 500
+    except Exception:
+        logger.exception("Error al verificar stock para producto %s", id_producto)
+        return jsonify({'success': False, 'error': 'Error interno del servidor'}), 500
 
 
 @admin_bp.route('/admin/ventas/categorias-productos')
@@ -4165,7 +3692,7 @@ def obtener_categorias_productos_venta():
     Endpoint para obtener todas las categorías
     """
     try:
-        with get_db_cursor(True) as cursor:
+        with get_db_cursor(commit=False) as cursor:
             cursor.execute("""
                 SELECT ID_Categoria, Descripcion 
                 FROM categorias_producto 
@@ -4173,402 +3700,480 @@ def obtener_categorias_productos_venta():
             """)
             categorias = cursor.fetchall()
             
-            categorias_list = []
-            for categoria in categorias:
-                categorias_list.append({
-                    'id': categoria['ID_Categoria'],
-                    'descripcion': categoria['Descripcion']
-                })
+            categorias_list = [
+                {'id': categoria['ID_Categoria'], 'descripcion': categoria['Descripcion']}
+                for categoria in categorias
+            ]
             
             return jsonify(categorias_list)
             
-    except Exception as e:
-        print(f" [VENTAS] Error al obtener categorías: {str(e)}")
-        return jsonify({'error': str(e)}), 500
+    except Exception:
+        logger.exception("Error al obtener categorías de productos")
+        return jsonify({'error': 'Error interno del servidor'}), 500
 
 
 @admin_bp.route('/ventas/confirmar-entrega/<int:id_factura>', methods=['GET', 'POST'])
 @admin_or_bodega_required
 @bitacora_decorator("CONFIRMAR_ENTREGA")
 def admin_confirmar_entrega(id_factura):
+    id_empresa = get_empresa_id()
+    id_usuario = current_user.id
+
+    ID_SEPARADOR = 11
+    ID_CATEGORIA_HUEVOS = 1
+    ID_BODEGA_EMPAQUE = 1
+
+    # GET request: solo lectura
+    if request.method == 'GET':
+        try:
+            with get_db_cursor(commit=False) as cursor:
+                cursor.execute("""
+                    SELECT f.*, c.Nombre as Cliente, c.RUC_CEDULA as RUC_Cliente,
+                           c.tipo_cliente, c.perfil_cliente, c.Saldo_Pendiente_Total
+                    FROM facturacion f
+                    LEFT JOIN clientes c ON f.IDCliente = c.ID_Cliente
+                    WHERE f.ID_Factura = %s AND f.ID_Empresa = %s
+                """, (id_factura, id_empresa))
+                factura = cursor.fetchone()
+
+                if not factura:
+                    flash('Factura no encontrada', 'danger')
+                    return redirect(url_for('admin.admin_ventas_salidas'))
+
+                if factura['Estado'] != 'Activa':
+                    flash('La factura no está activa', 'danger')
+                    return redirect(url_for('admin.admin_ventas_salidas'))
+
+                if factura['Credito_Contado'] != 2:
+                    flash('Esta factura ya ha sido liquidada / no está en reparto', 'danger')
+                    return redirect(url_for('admin.admin_ventas_salidas'))
+
+                cursor.execute("""
+                    SELECT df.*, p.Descripcion, p.COD_Producto, p.ID_Categoria
+                    FROM detalle_facturacion df
+                    INNER JOIN productos p ON df.ID_Producto = p.ID_Producto
+                    WHERE df.ID_Factura = %s
+                    ORDER BY df.ID_Detalle ASC
+                """, (id_factura,))
+                detalles = cursor.fetchall()
+
+                cursor.execute("SELECT ID_MetodoPago, Nombre FROM metodos_pago ORDER BY ID_MetodoPago")
+                metodos_pago = cursor.fetchall()
+
+            return render_template(
+                'admin/ventas/confirmar_entrega.html',
+                factura=factura,
+                detalles=detalles,
+                metodos_pago=metodos_pago,
+                total_productos=len(detalles),
+                total_cajillas_huevos=sum(float(d['Cantidad']) for d in detalles if d['ID_Categoria'] == ID_CATEGORIA_HUEVOS)
+            )
+        except Exception:
+            logger.exception("Error al cargar pantalla de confirmación para factura %s", id_factura)
+            flash('Error interno al cargar pantalla de confirmación', 'danger')
+            return redirect(url_for('admin.admin_ventas_salidas'))
+
+    # POST: lectura + escritura en una sola transacción atómica con bloqueos FOR UPDATE
     try:
-        id_empresa = session.get('id_empresa', 1)
-        id_usuario = current_user.id
-        
-        # CONSTANTES de huevo y separadores
-        ID_SEPARADOR = 11
-        ID_CATEGORIA_HUEVOS = 1
-        ID_BODEGA_EMPAQUE = 1
-        
-        with get_db_cursor(True) as cursor:
-            # 1. Obtener factura y cliente
+        tipo_venta = request.form.get('tipo_venta')  # 'contado' o 'credito'
+        fecha_vencimiento = request.form.get('fecha_vencimiento')
+        observacion_adicional = request.form.get('observacion_adicional', '')
+
+        metodos_pago_ids = request.form.getlist('metodo_pago_id[]')
+        montos_pago = request.form.getlist('monto_pago[]')
+        referencias_pago = request.form.getlist('referencia_pago[]')
+
+        if tipo_venta not in ('contado', 'credito'):
+            return jsonify({'success': False, 'error': 'Debe seleccionar el tipo de venta (Contado o Crédito)'}), 400
+
+        with get_db_cursor(commit=True) as cursor:
+            # 1. Bloquear factura de la empresa
             cursor.execute("""
                 SELECT f.*, c.Nombre as Cliente, c.RUC_CEDULA as RUC_Cliente,
-                       c.tipo_cliente, c.perfil_cliente, c.Saldo_Pendiente_Total
+                       c.tipo_cliente, c.perfil_cliente
                 FROM facturacion f
                 LEFT JOIN clientes c ON f.IDCliente = c.ID_Cliente
                 WHERE f.ID_Factura = %s AND f.ID_Empresa = %s
+                FOR UPDATE
             """, (id_factura, id_empresa))
             factura = cursor.fetchone()
-            
+
             if not factura:
-                flash('Factura no encontrada', 'error')
-                return redirect(url_for('admin.admin_ventas_salidas'))
-                
+                return jsonify({'success': False, 'error': 'Factura no encontrada'}), 404
             if factura['Estado'] != 'Activa':
-                flash('La factura no está activa', 'error')
-                return redirect(url_for('admin.admin_ventas_salidas'))
-                
+                return jsonify({'success': False, 'error': 'La factura no está activa'}), 400
             if factura['Credito_Contado'] != 2:
-                flash('Esta factura ya ha sido liquidada / no está en reparto', 'error')
-                return redirect(url_for('admin.admin_ventas_salidas'))
-                
-            # Obtener detalles de la factura (productos)
+                return jsonify({'success': False, 'error': 'Esta factura ya ha sido liquidada / no está en reparto'}), 400
+
+            # Bloquear cliente
+            if factura.get('IDCliente'):
+                cursor.execute("""
+                    SELECT ID_Cliente, Saldo_Pendiente_Total
+                    FROM clientes
+                    WHERE ID_Cliente = %s AND ID_Empresa = %s
+                    FOR UPDATE
+                """, (factura['IDCliente'], id_empresa))
+                cursor.fetchone()
+
+            # Obtener detalles ordenados por ID_Detalle
             cursor.execute("""
                 SELECT df.*, p.Descripcion, p.COD_Producto, p.ID_Categoria
                 FROM detalle_facturacion df
                 INNER JOIN productos p ON df.ID_Producto = p.ID_Producto
                 WHERE df.ID_Factura = %s
+                ORDER BY df.ID_Detalle ASC
             """, (id_factura,))
             detalles = cursor.fetchall()
-            
-            # Obtener métodos de pago
-            cursor.execute("SELECT ID_MetodoPago, Nombre FROM metodos_pago ORDER BY ID_MetodoPago")
-            metodos_pago = cursor.fetchall()
-            
-        if request.method == 'POST':
-            tipo_venta = request.form.get('tipo_venta') # 'contado' o 'credito'
-            fecha_vencimiento = request.form.get('fecha_vencimiento')
-            observacion_adicional = request.form.get('observacion_adicional', '')
-            
-            # Métodos de pago
-            metodos_pago_ids = request.form.getlist('metodo_pago_id[]')
-            metodos_pago_nombres = request.form.getlist('metodo_pago_nombre[]')
-            montos_pago = request.form.getlist('monto_pago[]')
-            referencias_pago = request.form.getlist('referencia_pago[]')
-            
-            # Validar tipo_venta
-            if tipo_venta not in ['contado', 'credito']:
-                flash('Debe seleccionar el tipo de venta (Contado o Crédito)', 'error')
-                return redirect(url_for('admin.admin_confirmar_entrega', id_factura=id_factura))
-            # Obtener bodega principal de la factura desde el movimiento original
-            with get_db_cursor(True) as cursor:
+
+            # Métodos de pago reales desde BD
+            cursor.execute("SELECT ID_MetodoPago, Nombre FROM metodos_pago")
+            metodos_db = {int(m['ID_MetodoPago']): m['Nombre'] for m in cursor.fetchall()}
+
+            # Obtener bodega principal de la factura desde el movimiento original activo
+            cursor.execute("""
+                SELECT ID_Bodega FROM movimientos_inventario 
+                WHERE ID_Factura_Venta = %s
+                  AND ID_Empresa = %s
+                  AND LOWER(Estado) = 'activa'
+                LIMIT 1
+            """, (id_factura, id_empresa))
+            bodega_info = cursor.fetchone()
+            id_bodega_principal = bodega_info['ID_Bodega'] if bodega_info else 1
+
+            # Obtener tipo de movimiento de devolución
+            cursor.execute("""
+                SELECT ID_TipoMovimiento FROM catalogo_movimientos 
+                WHERE Descripcion LIKE '%Devolución Venta%' 
+                LIMIT 1
+            """)
+            tipo_dev_info = cursor.fetchone()
+            id_tipo_devolucion = tipo_dev_info['ID_TipoMovimiento'] if tipo_dev_info else 11
+
+            # Contar ocurrencias por ID_Producto para mapear de forma segura cuando haya líneas duplicadas/bonificación
+            conteo_por_producto = {}
+            for det in detalles:
+                pid = det['ID_Producto']
+                conteo_por_producto[pid] = conteo_por_producto.get(pid, 0) + 1
+            indice_por_producto = {}
+
+            subtotal_venta_final = Decimal('0.00')
+            total_cajillas_huevos_final = 0.0
+            devoluciones_a_realizar = []
+
+            for det in detalles:
+                id_detalle = det['ID_Detalle']
+                id_producto = det['ID_Producto']
+                if id_producto == ID_SEPARADOR:
+                    continue
+
+                cant_original = Decimal(str(det['Cantidad']))
+                precio = Decimal(str(det['Costo']))
+
+                # Priorizar campo por ID_Detalle; fallback seguro por ID_Producto (indexado si hay duplicados)
+                campo_detalle = f'cantidad_detalle_{id_detalle}'
+                if campo_detalle in request.form:
+                    cant_entregada_str = request.form.get(campo_detalle, str(cant_original))
+                else:
+                    lista_prod = request.form.getlist(f'cantidad_{id_producto}')
+                    occ_idx = indice_por_producto.get(id_producto, 0)
+                    indice_por_producto[id_producto] = occ_idx + 1
+                    if len(lista_prod) > occ_idx:
+                        cant_entregada_str = lista_prod[occ_idx]
+                    elif len(lista_prod) == 1 and conteo_por_producto.get(id_producto, 1) == 1:
+                        cant_entregada_str = lista_prod[0]
+                    else:
+                        cant_entregada_str = str(cant_original)
+
+                try:
+                    cant_entregada = Decimal(str(cant_entregada_str))
+                except (InvalidOperation, ValueError):
+                    raise ValueError(f"Cantidad entregada inválida para {det['Descripcion']}")
+
+                if cant_entregada < 0:
+                    raise ValueError("La cantidad entregada no puede ser negativa")
+                if cant_entregada > cant_original:
+                    raise ValueError(
+                        f"La cantidad entregada ({cant_entregada}) no puede ser mayor a la cantidad original ({cant_original})"
+                    )
+
+                cant_devuelta = cant_original - cant_entregada
+                total_linea = cant_entregada * precio
+                subtotal_venta_final += total_linea
+
+                # Actualizar estrictamente por ID_Detalle para evitar colisiones entre líneas del mismo producto
                 cursor.execute("""
-                    SELECT ID_Bodega FROM movimientos_inventario 
-                    WHERE ID_Factura_Venta = %s AND Estado = 1 LIMIT 1
-                """, (id_factura,))
-                bodega_info = cursor.fetchone()
-                id_bodega_principal = bodega_info['ID_Bodega'] if bodega_info else 1
-                
-                # Obtener tipo de movimiento de devolución (priorizando "Devolución Venta")
-                cursor.execute("""
-                    SELECT ID_TipoMovimiento FROM catalogo_movimientos 
-                    WHERE Descripcion LIKE '%Devolución Venta%' 
-                    LIMIT 1
-                """)
-                tipo_dev_info = cursor.fetchone()
-                id_tipo_devolucion = tipo_dev_info['ID_TipoMovimiento'] if tipo_dev_info else 11
-                
-                # Procesar cada detalle original
-                total_venta_final = Decimal('0.00')
-                total_cajillas_huevos_final = 0
-                devoluciones_a_realizar = [] # lista de dicts
-                
-                for det in detalles:
-                    id_producto = det['ID_Producto']
-                    if id_producto == ID_SEPARADOR:
-                        continue # Los separadores los calculamos al final
-                        
-                    cant_original = Decimal(str(det['Cantidad']))
-                    precio = Decimal(str(det['Costo']))
-                    
-                    # Leer cantidad entregada del form
-                    cant_entregada_str = request.form.get(f'cantidad_{id_producto}', str(cant_original))
-                    cant_entregada = Decimal(cant_entregada_str)
-                    
-                    if cant_entregada < 0:
-                        raise Exception("La cantidad entregada no puede ser negativa")
-                    if cant_entregada > cant_original:
-                        raise Exception(f"La cantidad entregada ({cant_entregada}) no puede ser mayor a la cantidad original ({cant_original})")
-                        
-                    cant_devuelta = cant_original - cant_entregada
-                    
-                    # Calcular el total de la línea
-                    total_linea = cant_entregada * precio
-                    total_venta_final += total_linea
-                    
-                    # Actualizar detalle de factura
+                    UPDATE detalle_facturacion 
+                    SET Cantidad = %s, Total = %s
+                    WHERE ID_Detalle = %s AND ID_Factura = %s
+                """, (float(cant_entregada), float(total_linea), id_detalle, id_factura))
+
+                if cant_devuelta > 0:
+                    devoluciones_a_realizar.append({
+                        'id_producto': id_producto,
+                        'cantidad': cant_devuelta,
+                        'precio': precio,
+                        'subtotal': cant_devuelta * precio
+                    })
+                    cursor.execute("""
+                        INSERT INTO inventario_bodega (ID_Bodega, ID_Producto, Existencias)
+                        VALUES (%s, %s, %s)
+                        ON DUPLICATE KEY UPDATE Existencias = Existencias + VALUES(Existencias)
+                    """, (id_bodega_principal, id_producto, float(cant_devuelta)))
+
+                if det['ID_Categoria'] == ID_CATEGORIA_HUEVOS:
+                    total_cajillas_huevos_final += float(cant_entregada)
+
+            # Aplicar descuento de la factura al total final
+            descuento_factura = Decimal(str(factura.get('Descuento') or 0))
+            if descuento_factura < Decimal('0'):
+                descuento_factura = Decimal('0')
+            if descuento_factura > subtotal_venta_final:
+                descuento_factura = subtotal_venta_final
+            total_venta_final = max(Decimal('0.00'), subtotal_venta_final - descuento_factura)
+
+            # Procesar separadores si corresponde
+            separadores_detalle = next((d for d in detalles if d['ID_Producto'] == ID_SEPARADOR), None)
+            if separadores_detalle:
+                cant_separadores_original = Decimal(str(separadores_detalle['Cantidad']))
+                separadores_entre_cajillas = total_cajillas_huevos_final
+                separadores_base_extra = (total_cajillas_huevos_final // 10) * 2
+                new_separadores_qty = Decimal(str(separadores_entre_cajillas + separadores_base_extra))
+
+                if new_separadores_qty < cant_separadores_original:
+                    separadores_devueltos = cant_separadores_original - new_separadores_qty
+
                     cursor.execute("""
                         UPDATE detalle_facturacion 
-                        SET Cantidad = %s, Total = %s
-                        WHERE ID_Factura = %s AND ID_Producto = %s
-                    """, (float(cant_entregada), float(total_linea), id_factura, id_producto))
-                    
-                    if cant_devuelta > 0:
-                        devoluciones_a_realizar.append({
-                            'id_producto': id_producto,
-                            'cantidad': cant_devuelta,
-                            'precio': precio,
-                            'subtotal': cant_devuelta * precio
-                        })
-                        # Devolver stock a la bodega principal
-                        cursor.execute("""
-                            UPDATE inventario_bodega 
-                            SET Existencias = Existencias + %s
-                            WHERE ID_Bodega = %s AND ID_Producto = %s
-                        """, (float(cant_devuelta), id_bodega_principal, id_producto))
-                        
-                    if det['ID_Categoria'] == ID_CATEGORIA_HUEVOS:
-                        total_cajillas_huevos_final += float(cant_entregada)
-                        
-                # Procesar separadores si corresponde
-                separadores_detalle = next((d for d in detalles if d['ID_Producto'] == ID_SEPARADOR), None)
-                if separadores_detalle:
-                    cant_separadores_original = Decimal(str(separadores_detalle['Cantidad']))
-                    
-                    # Calcular nuevos separadores
-                    separadores_entre_cajillas = total_cajillas_huevos_final
-                    separadores_base_extra = (total_cajillas_huevos_final // 10) * 2
-                    new_separadores_qty = Decimal(str(separadores_entre_cajillas + separadores_base_extra))
-                    
-                    if new_separadores_qty < cant_separadores_original:
-                        separadores_devueltos = cant_separadores_original - new_separadores_qty
-                        
-                        # Actualizar detalle de separadores en la factura
-                        cursor.execute("""
-                            UPDATE detalle_facturacion 
-                            SET Cantidad = %s, Total = 0
-                            WHERE ID_Factura = %s AND ID_Producto = %s
-                        """, (float(new_separadores_qty), id_factura, ID_SEPARADOR))
-                        
-                        # Devolver separadores a la bodega de empaque (ID_BODEGA_EMPAQUE)
-                        cursor.execute("""
-                            UPDATE inventario_bodega 
-                            SET Existencias = Existencias + %s
-                            WHERE ID_Bodega = %s AND ID_Producto = %s
-                        """, (float(separadores_devueltos), ID_BODEGA_EMPAQUE, ID_SEPARADOR))
-                        
-                        devoluciones_a_realizar.append({
-                            'id_producto': ID_SEPARADOR,
-                            'cantidad': separadores_devueltos,
-                            'precio': Decimal('0.00'),
-                            'subtotal': Decimal('0.00')
-                        })
-                        
-                # Registrar movimiento de inventario por devolución si hubo cambios
-                if devoluciones_a_realizar:
-                    observacion_dev = f"Devolución parcial por ajuste en entrega - Factura #{id_factura}"
+                        SET Cantidad = %s, Total = 0
+                        WHERE ID_Detalle = %s AND ID_Factura = %s
+                    """, (float(new_separadores_qty), separadores_detalle['ID_Detalle'], id_factura))
+
                     cursor.execute("""
-                        INSERT INTO movimientos_inventario (
-                            ID_TipoMovimiento, ID_Bodega, Fecha, Tipo_Compra,
-                            Observacion, ID_Empresa, ID_Usuario_Creacion, Estado,
-                            ID_Factura_Venta
-                        )
-                        VALUES (%s, %s, CURDATE(), NULL, %s, %s, %s, 1, %s)
-                    """, (id_tipo_devolucion, id_bodega_principal, observacion_dev, id_empresa, id_usuario, id_factura))
-                    
-                    cursor.execute("SELECT LAST_INSERT_ID() as id_mov_dev")
-                    id_mov_dev = cursor.fetchone()['id_mov_dev']
-                    
-                    for dev in devoluciones_a_realizar:
-                        cursor.execute("""
-                            INSERT INTO detalle_movimientos_inventario (
-                                ID_Movimiento, ID_Producto, Cantidad, 
-                                Costo_Unitario, Precio_Unitario, Subtotal,
-                                ID_Usuario_Creacion
-                            )
-                            VALUES (%s, %s, %s, %s, %s, %s, %s)
-                        """, (id_mov_dev, dev['id_producto'], float(dev['cantidad']), 
-                              float(dev['precio']), float(dev['precio']), float(dev['subtotal']), id_usuario))
-                              
-                # Modificar el movimiento de inventario original (VENTA) para reflejar las nuevas cantidades reales entregadas
+                        INSERT INTO inventario_bodega (ID_Bodega, ID_Producto, Existencias)
+                        VALUES (%s, %s, %s)
+                        ON DUPLICATE KEY UPDATE Existencias = Existencias + VALUES(Existencias)
+                    """, (ID_BODEGA_EMPAQUE, ID_SEPARADOR, float(separadores_devueltos)))
+
+                    devoluciones_a_realizar.append({
+                        'id_producto': ID_SEPARADOR,
+                        'cantidad': separadores_devueltos,
+                        'precio': Decimal('0.00'),
+                        'subtotal': Decimal('0.00')
+                    })
+
+            # Registrar movimiento de inventario por devolución si hubo cambios (Estado = 'Activa')
+            if devoluciones_a_realizar:
+                observacion_dev = f"Devolución parcial por ajuste en entrega - Factura #{id_factura}"
                 cursor.execute("""
-                    SELECT ID_Movimiento FROM movimientos_inventario 
-                    WHERE ID_Factura_Venta = %s AND ID_TipoMovimiento != %s AND Estado = 1 LIMIT 1
-                """, (id_factura, id_tipo_devolucion))
-                mov_venta = cursor.fetchone()
-                if mov_venta:
-                    id_mov_venta = mov_venta['ID_Movimiento']
-                    # Actualizar tipo de compra
-                    tipo_compra_final = 'CREDITO' if tipo_venta == 'credito' else 'CONTADO'
+                    INSERT INTO movimientos_inventario (
+                        ID_TipoMovimiento, ID_Bodega, Fecha, Tipo_Compra,
+                        Observacion, ID_Empresa, ID_Usuario_Creacion, Estado,
+                        ID_Factura_Venta
+                    )
+                    VALUES (%s, %s, CURDATE(), NULL, %s, %s, %s, 'Activa', %s)
+                """, (id_tipo_devolucion, id_bodega_principal, observacion_dev, id_empresa, id_usuario, id_factura))
+
+                id_mov_dev = cursor.lastrowid
+
+                for dev in devoluciones_a_realizar:
                     cursor.execute("""
-                        UPDATE movimientos_inventario 
-                        SET Tipo_Compra = %s
-                        WHERE ID_Movimiento = %s
-                    """, (tipo_compra_final, id_mov_venta))
-                    
-                    # Eliminar detalles viejos e insertar los nuevos de venta reales
-                    cursor.execute("DELETE FROM detalle_movimientos_inventario WHERE ID_Movimiento = %s", (id_mov_venta,))
-                    
-                    # Obtener detalles actualizados de la factura
-                    cursor.execute("SELECT ID_Producto, Cantidad, Costo, Total FROM detalle_facturacion WHERE ID_Factura = %s", (id_factura,))
-                    detalles_nuevos = cursor.fetchall()
-                    for dn in detalles_nuevos:
-                        cursor.execute("""
-                            INSERT INTO detalle_movimientos_inventario (
-                                ID_Movimiento, ID_Producto, Cantidad, 
-                                Costo_Unitario, Precio_Unitario, Subtotal,
-                                ID_Usuario_Creacion
-                            )
-                            VALUES (%s, %s, %s, %s, %s, %s, %s)
-                        """, (id_mov_venta, dn['ID_Producto'], dn['Cantidad'], dn['Costo'], dn['Costo'], dn['Total'], id_usuario))
-                        
-                # Actualizar observaciones de la factura
-                nueva_obs = factura['Observacion'] or ''
-                if 'EN REPARTO / POR CONFIRMAR' in nueva_obs:
-                    nueva_obs = nueva_obs.replace('EN REPARTO / POR CONFIRMAR', f'ENTREGA CONFIRMADA ({tipo_venta.upper()})')
-                else:
-                    nueva_obs += f" | ENTREGA CONFIRMADA ({tipo_venta.upper()})"
-                    
-                if observacion_adicional:
-                    nueva_obs += f" | {observacion_adicional}"
-                    
-                # PROCESAR PAGOS/CXC según tipo de venta final
-                import json
-                metodos_pago_list = []
-                total_pagado = Decimal('0.00')
-                monto_efectivo = Decimal('0.00')
-                
-                if tipo_venta == 'contado':
-                    for i in range(len(metodos_pago_ids)):
-                        if i < len(montos_pago) and montos_pago[i]:
-                            monto = Decimal(montos_pago[i])
-                            if monto > 0:
-                                nombre_metodo = metodos_pago_nombres[i] if i < len(metodos_pago_nombres) else ''
-                                metodos_pago_list.append({
-                                    'id_metodo': int(metodos_pago_ids[i]),
-                                    'nombre': nombre_metodo,
-                                    'monto': float(monto),
-                                    'referencia': referencias_pago[i] if i < len(referencias_pago) else ''
-                                })
-                                total_pagado += monto
-                                if nombre_metodo.upper() in ['EFECTIVO', 'EFECTIVO CORDODAS', 'EFECTIVO DOLARES', 'CASH']:
-                                    monto_efectivo += monto
-                                    
-                    # Si no se ingresaron pagos detallados, asumir efectivo por defecto
-                    if not metodos_pago_list:
-                        total_pagado = total_venta_final
-                        monto_efectivo = total_venta_final
-                        metodos_pago_list.append({
-                            'id_metodo': 1,
-                            'nombre': 'Efectivo',
-                            'monto': float(total_venta_final),
-                            'referencia': ''
-                        })
-                        
-                    if total_pagado > total_venta_final:
-                        raise Exception("El total pagado no puede exceder el monto de la venta")
-                        
-                    # Registrar pago en caja si hay efectivo
-                    if monto_efectivo > 0:
-                        desc_pago = f"Pago entrega - Factura #{id_factura} - Cliente: {factura['Cliente']}"
-                        cursor.execute("""
-                            INSERT INTO caja_movimientos (
-                                Fecha, Tipo_Movimiento, Descripcion, Monto, 
-                                ID_Factura, ID_Usuario, Referencia_Documento
-                            )
-                            VALUES (NOW(), 'ENTRADA', %s, %s, %s, %s, %s)
-                        """, (desc_pago, float(monto_efectivo), id_factura, id_usuario, f'FAC-{id_factura:05d}'))
-                        
-                    # Actualizar cliente
-                    cursor.execute("""
-                        UPDATE clientes 
-                        SET Fecha_Ultimo_Movimiento = NOW(),
-                            ID_Ultima_Factura = %s
-                        WHERE ID_Cliente = %s
-                    """, (id_factura, factura['IDCliente']))
-                    
-                elif tipo_venta == 'credito':
-                    saldo_pendiente = total_venta_final
-                    if not fecha_vencimiento:
-                        from datetime import date, timedelta
-                        fecha_vencimiento = (date.today() + timedelta(days=30)).isoformat()
-                        
-                    # Crear cuenta por cobrar
-                    cursor.execute("""
-                        INSERT INTO cuentas_por_cobrar (
-                            Fecha, ID_Cliente, Num_Documento, Observacion,
-                            Fecha_Vencimiento, Tipo_Movimiento, Monto_Movimiento,
-                            ID_Empresa, Saldo_Pendiente, ID_Factura, ID_Usuario_Creacion
+                        INSERT INTO detalle_movimientos_inventario (
+                            ID_Movimiento, ID_Producto, Cantidad, 
+                            Costo_Unitario, Precio_Unitario, Subtotal,
+                            ID_Usuario_Creacion
                         )
-                        VALUES (CURDATE(), %s, %s, %s, %s, 1, %s, %s, %s, %s, %s)
-                    """, (factura['IDCliente'], f'FAC-{id_factura:05d}', f"Saldo de entrega factura #{id_factura}",
-                          fecha_vencimiento, float(saldo_pendiente), id_empresa, float(saldo_pendiente), id_factura, id_usuario))
-                          
-                    # Actualizar saldo del cliente
-                    nuevo_saldo_cliente = float(factura['Saldo_Pendiente_Total'] or 0) + float(saldo_pendiente)
-                    cursor.execute("""
-                        UPDATE clientes 
-                        SET Saldo_Pendiente_Total = %s,
-                            Fecha_Ultimo_Movimiento = NOW(),
-                            ID_Ultima_Factura = %s
-                        WHERE ID_Cliente = %s
-                    """, (nuevo_saldo_cliente, id_factura, factura['IDCliente']))
-                    
-                    try:
-                        from helpers.cruce_cuentas import procesar_compensacion_vinculada
-                        res_cruce = procesar_compensacion_vinculada(
-                            cursor,
-                            id_cliente=factura['IDCliente'],
-                            id_empresa=id_empresa,
-                            id_usuario=id_usuario,
-                            observacion=f"Compensación automática por Entrega Factura #{id_factura}"
-                        )
-                        if res_cruce.get('success') and res_cruce.get('monto_compensado', 0) > 0:
-                            flash(f"ℹ️ {res_cruce.get('mensaje')}", "info")
-                    except Exception as e_cruce:
-                        logging.error(f"Error en auto-compensación cruce: {e_cruce}")
-                    
-                # Finalizar factura
-                metodos_pago_json = json.dumps(metodos_pago_list, ensure_ascii=False) if metodos_pago_list else None
-                es_credito_final = 1 if tipo_venta == 'credito' else 0
-                
+                        VALUES (%s, %s, %s, %s, %s, %s, %s)
+                    """, (
+                        id_mov_dev, dev['id_producto'], float(dev['cantidad']),
+                        float(dev['precio']), float(dev['precio']), float(dev['subtotal']), id_usuario
+                    ))
+
+            # Actualizar el movimiento de inventario original (VENTA)
+            cursor.execute("""
+                SELECT ID_Movimiento FROM movimientos_inventario 
+                WHERE ID_Factura_Venta = %s
+                  AND ID_Empresa = %s
+                  AND ID_TipoMovimiento != %s
+                  AND LOWER(Estado) = 'activa'
+                LIMIT 1
+            """, (id_factura, id_empresa, id_tipo_devolucion))
+            mov_venta = cursor.fetchone()
+            if mov_venta:
+                id_mov_venta = mov_venta['ID_Movimiento']
+                tipo_compra_final = 'CREDITO' if tipo_venta == 'credito' else 'CONTADO'
                 cursor.execute("""
-                    UPDATE facturacion 
-                    SET Credito_Contado = %s,
-                        Observacion = %s,
-                        metodos_pago = %s
-                    WHERE ID_Factura = %s
-                """, (es_credito_final, nueva_obs, metodos_pago_json, id_factura))
-                
-                flash(f'✅ Entrega de Factura #{id_factura} confirmada exitosamente como {tipo_venta.upper()}!', 'success')
-                return jsonify({
-                    'success': True,
-                    'redirect_url': url_for('admin.admin_generar_ticket', id_factura=id_factura)
-                })
-                
-        # GET request: renderizar formulario de liquidación
-        return render_template('admin/ventas/confirmar_entrega.html',
-                             factura=factura,
-                             detalles=detalles,
-                             metodos_pago=metodos_pago,
-                             total_productos=len(detalles),
-                             total_cajillas_huevos=sum(float(d['Cantidad']) for d in detalles if d['ID_Categoria'] == ID_CATEGORIA_HUEVOS))
-                             
-    except Exception as e:
-        print(f"Error al confirmar entrega: {str(e)}")
-        import traceback
-        traceback.print_exc()
-        if request.method == 'POST':
-            return jsonify({'success': False, 'error': str(e)}), 500
-        flash(f'Error al cargar pantalla de confirmación: {str(e)}', 'error')
-        return redirect(url_for('admin.admin_ventas_salidas'))
+                    UPDATE movimientos_inventario 
+                    SET Tipo_Compra = %s
+                    WHERE ID_Movimiento = %s
+                """, (tipo_compra_final, id_mov_venta))
+
+                cursor.execute("DELETE FROM detalle_movimientos_inventario WHERE ID_Movimiento = %s", (id_mov_venta,))
+                cursor.execute("SELECT ID_Producto, Cantidad, Costo, Total FROM detalle_facturacion WHERE ID_Factura = %s", (id_factura,))
+                detalles_nuevos = cursor.fetchall()
+                for dn in detalles_nuevos:
+                    cursor.execute("""
+                        INSERT INTO detalle_movimientos_inventario (
+                            ID_Movimiento, ID_Producto, Cantidad, 
+                            Costo_Unitario, Precio_Unitario, Subtotal,
+                            ID_Usuario_Creacion
+                        )
+                        VALUES (%s, %s, %s, %s, %s, %s, %s)
+                    """, (id_mov_venta, dn['ID_Producto'], dn['Cantidad'], dn['Costo'], dn['Costo'], dn['Total'], id_usuario))
+
+            # Actualizar observaciones de la factura
+            nueva_obs = factura['Observacion'] or ''
+            if 'EN REPARTO / POR CONFIRMAR' in nueva_obs:
+                nueva_obs = nueva_obs.replace('EN REPARTO / POR CONFIRMAR', f'ENTREGA CONFIRMADA ({tipo_venta.upper()})')
+            else:
+                nueva_obs += f" | ENTREGA CONFIRMADA ({tipo_venta.upper()})"
+            if observacion_adicional:
+                nueva_obs += f" | {observacion_adicional}"
+
+            # PROCESAR PAGOS/CXC según tipo de venta final
+            metodos_pago_list = []
+            total_pagado = Decimal('0.00')
+            monto_efectivo = Decimal('0.00')
+
+            if tipo_venta == 'contado':
+                for i in range(len(metodos_pago_ids)):
+                    if i < len(montos_pago) and montos_pago[i]:
+                        try:
+                            monto = Decimal(str(montos_pago[i]))
+                        except (InvalidOperation, ValueError):
+                            raise ValueError("Monto de pago inválido")
+                        if monto > 0:
+                            try:
+                                id_mp = int(metodos_pago_ids[i])
+                            except (ValueError, TypeError):
+                                raise ValueError("ID de método de pago inválido")
+                            if id_mp not in metodos_db:
+                                raise ValueError(f"Método de pago no válido (ID: {id_mp})")
+                            nombre_metodo = metodos_db[id_mp]
+                            metodos_pago_list.append({
+                                'id_metodo': id_mp,
+                                'nombre': nombre_metodo,
+                                'monto': float(monto),
+                                'referencia': referencias_pago[i] if i < len(referencias_pago) else ''
+                            })
+                            total_pagado += monto
+                            if _es_metodo_efectivo(nombre_metodo):
+                                monto_efectivo += monto
+
+                # Si no se ingresaron pagos detallados, asumir efectivo completo
+                if not metodos_pago_list:
+                    total_pagado = total_venta_final
+                    monto_efectivo = total_venta_final
+                    metodos_pago_list.append({
+                        'id_metodo': 1,
+                        'nombre': metodos_db.get(1, 'Efectivo'),
+                        'monto': float(total_venta_final),
+                        'referencia': ''
+                    })
+
+                if total_pagado < total_venta_final - Decimal('0.01'):
+                    raise ValueError(
+                        f"El total pagado (C${float(total_pagado):,.2f}) es menor al total final de la venta (C${float(total_venta_final):,.2f}). Para ventas de contado debe cancelar el monto completo."
+                    )
+                if total_pagado > total_venta_final + Decimal('0.01'):
+                    raise ValueError(
+                        f"El total pagado (C${float(total_pagado):,.2f}) excede el monto final de la venta (C${float(total_venta_final):,.2f})."
+                    )
+
+                if monto_efectivo > 0:
+                    desc_pago = f"Pago entrega - Factura #{id_factura} - Cliente: {factura['Cliente']}"
+                    cursor.execute("""
+                        INSERT INTO caja_movimientos (
+                            Fecha, Tipo_Movimiento, Descripcion, Monto, 
+                            ID_Factura, ID_Usuario, Estado, Referencia_Documento
+                        )
+                        VALUES (NOW(), 'ENTRADA', %s, %s, %s, %s, 'ACTIVO', %s)
+                    """, (desc_pago, float(monto_efectivo), id_factura, id_usuario, f'FAC-{id_factura:05d}'))
+
+                cursor.execute("""
+                    UPDATE clientes 
+                    SET Fecha_Ultimo_Movimiento = NOW(),
+                        ID_Ultima_Factura = %s
+                    WHERE ID_Cliente = %s AND ID_Empresa = %s
+                """, (id_factura, factura['IDCliente'], id_empresa))
+
+            elif tipo_venta == 'credito':
+                saldo_pendiente = total_venta_final
+                if not fecha_vencimiento:
+                    fecha_vencimiento = (date.today() + timedelta(days=30)).isoformat()
+
+                cursor.execute("""
+                    INSERT INTO cuentas_por_cobrar (
+                        Fecha, ID_Cliente, Num_Documento, Observacion,
+                        Fecha_Vencimiento, Tipo_Movimiento, Monto_Movimiento,
+                        ID_Empresa, Saldo_Pendiente, ID_Factura, ID_Usuario_Creacion
+                    )
+                    VALUES (CURDATE(), %s, %s, %s, %s, 1, %s, %s, %s, %s, %s)
+                """, (
+                    factura['IDCliente'], f'FAC-{id_factura:05d}', f"Saldo de entrega factura #{id_factura}",
+                    fecha_vencimiento, float(saldo_pendiente), id_empresa, float(saldo_pendiente), id_factura, id_usuario
+                ))
+
+                # Actualización atómica del saldo del cliente bajo bloqueo FOR UPDATE
+                cursor.execute("""
+                    UPDATE clientes 
+                    SET Saldo_Pendiente_Total = COALESCE(Saldo_Pendiente_Total, 0) + %s,
+                        Fecha_Ultimo_Movimiento = NOW(),
+                        ID_Ultima_Factura = %s
+                    WHERE ID_Cliente = %s AND ID_Empresa = %s
+                """, (float(saldo_pendiente), id_factura, factura['IDCliente'], id_empresa))
+
+                try:
+                    from helpers.cruce_cuentas import procesar_compensacion_vinculada
+                    res_cruce = procesar_compensacion_vinculada(
+                        cursor,
+                        id_cliente=factura['IDCliente'],
+                        id_empresa=id_empresa,
+                        id_usuario=id_usuario,
+                        observacion=f"Compensación automática por Entrega Factura #{id_factura}"
+                    )
+                    if res_cruce.get('success') and res_cruce.get('monto_compensado', 0) > 0:
+                        flash(f"ℹ️ {res_cruce.get('mensaje')}", "info")
+                except Exception:
+                    logger.exception("Error en auto-compensación cruce al confirmar entrega factura #%s", id_factura)
+
+            metodos_pago_json = json.dumps(metodos_pago_list, ensure_ascii=False) if metodos_pago_list else None
+            es_credito_final = 1 if tipo_venta == 'credito' else 0
+
+            cursor.execute("""
+                UPDATE facturacion 
+                SET Credito_Contado = %s,
+                    Observacion = %s,
+                    metodos_pago = %s
+                WHERE ID_Factura = %s AND ID_Empresa = %s
+            """, (es_credito_final, nueva_obs, metodos_pago_json, id_factura, id_empresa))
+
+        flash(f'✅ Entrega de Factura #{id_factura} confirmada exitosamente como {tipo_venta.upper()}!', 'success')
+        return jsonify({
+            'success': True,
+            'redirect_url': url_for('admin.admin_generar_ticket', id_factura=id_factura)
+        })
+
+    except ValueError as ve:
+        flash(str(ve), 'danger')
+        return jsonify({'success': False, 'error': str(ve)}), 400
+    except Exception:
+        logger.exception("Error al confirmar entrega de factura %s", id_factura)
+        return jsonify({'success': False, 'error': 'Error interno al confirmar la entrega'}), 500
 
 
 @admin_bp.route('/ventas/cliente/crear_rapido', methods=['POST'])
 @admin_required
 def admin_cliente_crear_rapido():
     try:
-        data = request.get_json() or {}
-        nombre = data.get('nombre', '').strip()
+        data = request.get_json(silent=True) or {}
+        nombre = (data.get('nombre') or '').strip()
         if not nombre:
             return jsonify({'success': False, 'error': 'El nombre es obligatorio'}), 400
         
-        id_empresa = session.get('empresa_id', 1)
+        id_empresa = get_empresa_id()
         id_usuario = int(current_user.id)
         
         with get_db_cursor(commit=True) as cursor:
-            # Insertar en la tabla clientes con valores por defecto
             cursor.execute("""
                 INSERT INTO clientes (Nombre, ID_Empresa, Estado, tipo_cliente, perfil_cliente, ID_Usuario_Creacion)
                 VALUES (%s, %s, 'ACTIVO', 'Comun', 'Mercado', %s)
@@ -4589,6 +4194,6 @@ def admin_cliente_crear_rapido():
                     'saldo': 0.00
                 }
             })
-    except Exception as e:
-        print(f"Error en admin_cliente_crear_rapido: {e}")
-        return jsonify({'success': False, 'error': str(e)}), 500
+    except Exception:
+        logger.exception("Error en admin_cliente_crear_rapido")
+        return jsonify({'success': False, 'error': 'Error interno del servidor'}), 500

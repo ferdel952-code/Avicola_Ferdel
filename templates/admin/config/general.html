@@ -130,7 +130,7 @@
                                 <label for="smtp_password" class="form-label fw-bold text-slate-800">Contraseña SMTP</label>
                                 <div class="input-group">
                                     <span class="input-group-text bg-light"><i class="fas fa-lock text-muted"></i></span>
-                                    <input type="password" class="form-control" id="smtp_password" name="smtp_password" value="{{ config.smtp_password }}" placeholder="••••••••••••">
+                                    <input type="password" class="form-control" id="smtp_password" name="smtp_password" value="" placeholder="{% if config.smtp_password_configurada %}Configurada (dejar en blanco para mantener){% else %}••••••••••••{% endif %}">
                                 </div>
                                 <div class="form-text text-muted">Contraseña de aplicación si utilizas servicios como Gmail.</div>
                             </div>

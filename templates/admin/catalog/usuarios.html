@@ -58,7 +58,7 @@
                             <td class="text-slate-800">{{ usuario.Nombre_Empresa }}</td>
                             <td>
                                 <span
-                                    class="badge {% if usuario.Estado == 'Activo' %}bg-success bg-opacity-10 text-success border border-success border-opacity-25{% else %}bg-danger bg-opacity-10 text-danger border border-danger border-opacity-25{% endif %} rounded-pill px-2.5 py-1.5 fw-bold">
+                                    class="badge {% if (usuario.Estado or '')|upper == 'ACTIVO' %}bg-success bg-opacity-10 text-success border border-success border-opacity-25{% else %}bg-danger bg-opacity-10 text-danger border border-danger border-opacity-25{% endif %} rounded-pill px-2.5 py-1.5 fw-bold">
                                     {{ usuario.Estado }}
                                 </span>
                             </td>

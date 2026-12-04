@@ -43,9 +43,11 @@
                                         <span class="small text-muted" style="font-size: 0.85rem;">Ruta: {{ alerta.Nombre_Ruta }} | Asignado: {{ alerta.Fecha_Asignacion.strftime('%d/%m/%Y') if alerta.Fecha_Asignacion else 'N/A' }}</span>
                                     </div>
                                 </div>
-                                <a href="{{ url_for('admin.finalizar_asignacion_ruta', id=alerta.ID_Asignacion) }}" class="btn btn-sm btn-danger bg-opacity-10 text-danger border-0 rounded-pill px-3 py-1 fw-semibold" style="font-size: 0.8rem;" onclick="event.preventDefault(); Swal.fire({title: '¿Desea forzar el cierre de esta asignación? Recuerde que si tiene inventario, debe auditarlo.', icon: 'warning', showCancelButton: true, confirmButtonText: 'Sí', cancelButtonText: 'No'}).then((result) => { if (result.isConfirmed) { if (this.tagName === 'BUTTON' || this.tagName === 'INPUT') { const form = this.closest('form'); if (form) { form.submit(); } } else { window.location.href = this.href || this.closest('a').href; } } });">
-                                    Finalizar Jornada <i class="bi bi-chevron-right small"></i>
-                                </a>
+                                <form action="{{ url_for('admin.finalizar_asignacion_ruta', id=alerta.ID_Asignacion) }}" method="POST" class="d-inline">
+                                    <button type="submit" class="btn btn-sm btn-danger bg-opacity-10 text-danger border-0 rounded-pill px-3 py-1 fw-semibold" style="font-size: 0.8rem;" onclick="event.preventDefault(); const f = this.closest('form'); Swal.fire({title: '¿Desea forzar el cierre de esta asignación? Recuerde que si tiene inventario, debe auditarlo.', icon: 'warning', showCancelButton: true, confirmButtonText: 'Sí', cancelButtonText: 'No'}).then((result) => { if (result.isConfirmed && f) { f.submit(); } });">
+                                        Finalizar Jornada <i class="bi bi-chevron-right small"></i>
+                                    </button>
+                                </form>
                             </div>
                         </div>
                         {% endfor %}
@@ -371,11 +373,14 @@
                                 </a>
 
                                 <!-- Botón Finalizar -->
-                                <a href="{{ url_for('admin.finalizar_asignacion_ruta', id=asignacion.ID_Asignacion) }}"
-                                    class="btn btn-outline-success me-1 btn-finalizar-directo"
-                                    title="Finalizar Asignación">
-                                    <i class="bi bi-flag-fill"></i>
-                                </a>
+                                <form action="{{ url_for('admin.finalizar_asignacion_ruta', id=asignacion.ID_Asignacion) }}" method="POST" class="d-inline">
+                                    <button type="submit"
+                                        class="btn btn-outline-success btn-sm me-1 btn-finalizar-directo"
+                                        data-asignacion-id="{{ asignacion.ID_Asignacion }}"
+                                        title="Finalizar Asignación">
+                                        <i class="bi bi-flag-fill"></i>
+                                    </button>
+                                </form>
 
                                 {% elif asignacion.Estado_Asignacion == 'Suspendida' %}
                                 <!-- Para asignaciones suspendidas, solo mostrar editar -->
@@ -866,7 +871,6 @@
 
         // ========== EVENTO PARA BOTÓN FINALIZAR ==========
         $(document).on('click', '.btn-finalizar-directo', function (e) {
-            var asignacionId = $(this).attr('href').split('/').pop();
             var vendedor = $(this).closest('tr').find('td:nth-child(2) .fw-bold').text().trim();
 
             var confirmMessage = `¿Está seguro de finalizar la asignación del vendedor ${vendedor}?\n\n` +

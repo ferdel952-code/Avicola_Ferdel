@@ -1,11 +1,12 @@
 import logging
-from flask import render_template, redirect, session, url_for, request, flash, jsonify
+from flask import render_template, redirect, url_for, request, flash, jsonify
 from flask_login import current_user
 from config.database import get_db_cursor
 from auth.decorators import admin_required
 from helpers.bitacora import bitacora_decorator
 from helpers.cruce_cuentas import procesar_compensacion_vinculada, auto_compensar_saldos_mutuos
 from . import admin_bp
+from .utils import get_empresa_id
 
 logger = logging.getLogger(__name__)
 
@@ -24,7 +25,7 @@ def admin_cruce_cuentas():
     - No ejecuta escrituras pesadas de compensación en la petición GET inicial.
     """
     try:
-        id_empresa = session.get('id_empresa', 1)
+        id_empresa = get_empresa_id()
 
         with get_db_cursor(commit=False) as cursor:
             # 1. Obtener todas las parejas de clientes y proveedores vinculados
@@ -50,7 +51,7 @@ def admin_cruce_cuentas():
                 INNER JOIN proveedores p ON (c.ID_Proveedor_Vinculado = p.ID_Proveedor OR p.ID_Cliente_Vinculado = c.ID_Cliente)
                 WHERE (c.ID_Proveedor_Vinculado IS NOT NULL OR p.ID_Cliente_Vinculado IS NOT NULL)
                   AND c.ID_Empresa = %s
-                  AND (p.ID_Empresa = %s OR p.ID_Empresa IS NULL)
+                  AND p.ID_Empresa = %s
                 ORDER BY c.Nombre ASC
             """, (id_empresa, id_empresa))
             parejas_raw = cursor.fetchall() or []
@@ -89,9 +90,9 @@ def admin_cruce_cuentas():
                         COALESCE(SUM(df.Total), 0) as monto_ventas
                     FROM facturacion f
                     INNER JOIN detalle_facturacion df ON f.ID_Factura = df.ID_Factura
-                    WHERE f.IDCliente IN ({fmt_c}) AND f.Estado = 'Activa'
+                    WHERE f.IDCliente IN ({fmt_c}) AND f.Estado = 'Activa' AND f.ID_Empresa = %s
                     GROUP BY f.IDCliente
-                """, tuple(client_ids))
+                """, tuple(client_ids) + (id_empresa,))
                 for row in cursor.fetchall():
                     ventas_map[row['IDCliente']] = row
 
@@ -105,9 +106,9 @@ def admin_cruce_cuentas():
                         COALESCE(SUM(dmi.Subtotal), 0) as monto_compras
                     FROM movimientos_inventario mi
                     INNER JOIN detalle_movimientos_inventario dmi ON mi.ID_Movimiento = dmi.ID_Movimiento
-                    WHERE mi.ID_Proveedor IN ({fmt_p}) AND mi.ID_TipoMovimiento = 1 AND mi.Estado = 'Activa'
+                    WHERE mi.ID_Proveedor IN ({fmt_p}) AND mi.ID_TipoMovimiento = 1 AND mi.Estado = 'Activa' AND mi.ID_Empresa = %s
                     GROUP BY mi.ID_Proveedor
-                """, tuple(prov_ids))
+                """, tuple(prov_ids) + (id_empresa,))
                 for row in cursor.fetchall():
                     compras_map[row['ID_Proveedor']] = row
 
@@ -148,6 +149,8 @@ def admin_cruce_cuentas():
             total_saldo_cxc_global = 0.0
             total_saldo_cxp_global = 0.0
             total_compensable_global = 0.0
+            seen_clientes = set()
+            seen_proveedores = set()
 
             for par in parejas_raw:
                 id_cli = par['ID_Cliente']
@@ -159,8 +162,12 @@ def admin_cruce_cuentas():
                 saldo_neto = abs(diferencia)
                 monto_compensable = min(saldo_cxc, saldo_cxp) if saldo_cxc > 0.001 and saldo_cxp > 0.001 else 0.0
 
-                total_saldo_cxc_global += saldo_cxc
-                total_saldo_cxp_global += saldo_cxp
+                if id_cli not in seen_clientes:
+                    total_saldo_cxc_global += saldo_cxc
+                    seen_clientes.add(id_cli)
+                if id_prov not in seen_proveedores:
+                    total_saldo_cxp_global += saldo_cxp
+                    seen_proveedores.add(id_prov)
                 total_compensable_global += monto_compensable
 
                 if monto_compensable > 0.001:
@@ -222,6 +229,12 @@ def admin_cruce_cuentas():
                     }
                 })
 
+            total_compensable_global = min(
+                total_compensable_global,
+                total_saldo_cxc_global,
+                total_saldo_cxp_global
+            )
+
             resumen_global = {
                 'total_contrapartes': len(contrapartes),
                 'total_saldo_cxc': total_saldo_cxc_global,
@@ -237,9 +250,9 @@ def admin_cruce_cuentas():
                 resumen=resumen_global
             )
 
-    except Exception as e:
-        logger.error(f"Error en admin_cruce_cuentas: {e}", exc_info=True)
-        flash(f"Error al cargar el panel de Cruce de Cuentas: {str(e)}", "danger")
+    except Exception:
+        logger.exception("Error en admin_cruce_cuentas")
+        flash("Error al cargar el panel de Cruce de Cuentas.", "danger")
         return redirect(url_for('admin.admin_dashboard'))
 
 
@@ -251,17 +264,36 @@ def admin_cruce_cuentas_movimientos(id_cliente, id_proveedor):
     para una contraparte específica de forma asíncrona (Lazy load para el modal).
     """
     try:
+        id_empresa = get_empresa_id()
         with get_db_cursor(commit=False) as cursor:
+            # Verificar que cliente y proveedor pertenecen a la empresa y están vinculados bilateralmente
+            cursor.execute("""
+                SELECT c.ID_Cliente, p.ID_Proveedor
+                FROM clientes c
+                INNER JOIN proveedores p
+                    ON (c.ID_Proveedor_Vinculado = p.ID_Proveedor OR p.ID_Cliente_Vinculado = c.ID_Cliente)
+                WHERE c.ID_Cliente = %s
+                  AND p.ID_Proveedor = %s
+                  AND c.ID_Empresa = %s
+                  AND p.ID_Empresa = %s
+                LIMIT 1
+            """, (id_cliente, id_proveedor, id_empresa, id_empresa))
+            if not cursor.fetchone():
+                return jsonify({
+                    'success': False,
+                    'error': 'Contraparte vinculada no encontrada o no autorizada.'
+                }), 404
+
             # 1. Últimas 5 Ventas
             cursor.execute("""
                 SELECT f.ID_Factura, f.Fecha, 
                        COALESCE((SELECT SUM(Total) FROM detalle_facturacion df WHERE df.ID_Factura = f.ID_Factura), 0) as Total,
                        f.Credito_Contado, f.Estado
                 FROM facturacion f
-                WHERE f.IDCliente = %s
+                WHERE f.IDCliente = %s AND f.ID_Empresa = %s
                 ORDER BY f.Fecha DESC, f.ID_Factura DESC
                 LIMIT 5
-            """, (id_cliente,))
+            """, (id_cliente, id_empresa))
             raw_ventas = cursor.fetchall() or []
             ultimas_ventas = []
             for v in raw_ventas:
@@ -279,10 +311,10 @@ def admin_cruce_cuentas_movimientos(id_cliente, id_proveedor):
                        COALESCE((SELECT SUM(Subtotal) FROM detalle_movimientos_inventario dmi WHERE dmi.ID_Movimiento = mi.ID_Movimiento), 0) as Total,
                        mi.Tipo_Compra, mi.Estado
                 FROM movimientos_inventario mi
-                WHERE mi.ID_Proveedor = %s AND mi.ID_TipoMovimiento = 1
+                WHERE mi.ID_Proveedor = %s AND mi.ID_TipoMovimiento = 1 AND mi.ID_Empresa = %s
                 ORDER BY mi.Fecha DESC, mi.ID_Movimiento DESC
                 LIMIT 5
-            """, (id_proveedor,))
+            """, (id_proveedor, id_empresa))
             raw_compras = cursor.fetchall() or []
             ultimas_compras = []
             for c in raw_compras:
@@ -344,9 +376,9 @@ def admin_cruce_cuentas_movimientos(id_cliente, id_proveedor):
                 'pagos': ultimos_pagos
             })
 
-    except Exception as e:
-        logger.error(f"Error al obtener movimientos de contraparte: {e}", exc_info=True)
-        return jsonify({'success': False, 'error': str(e)}), 500
+    except Exception:
+        logger.exception("Error al obtener movimientos de contraparte cliente=%s proveedor=%s", id_cliente, id_proveedor)
+        return jsonify({'success': False, 'error': 'Error interno al consultar los movimientos de la contraparte.'}), 500
 
 
 @admin_bp.route('/admin/cruce-cuentas/aplicar', methods=['POST'])
@@ -358,8 +390,8 @@ def admin_cruce_cuentas_aplicar():
     Permite cruzar todo el monto compensable o un monto específico ingresado por el usuario.
     """
     try:
-        id_empresa = session.get('id_empresa', 1)
-        id_usuario = current_user.id if current_user.is_authenticated else 1
+        id_empresa = get_empresa_id()
+        id_usuario = current_user.id
 
         id_cliente = request.form.get('id_cliente', type=int)
         id_proveedor = request.form.get('id_proveedor', type=int)
@@ -367,19 +399,41 @@ def admin_cruce_cuentas_aplicar():
         observacion = request.form.get('observacion', 'Cruce manual desde panel de Cruce de Cuentas').strip()
 
         if not id_cliente or not id_proveedor:
-            flash("Debe especificar cliente y proveedor vinculados para aplicar el cruce.", "warning")
+            flash("Debe especificar cliente y proveedor vinculados para aplicar el cruce.", "danger")
             return redirect(url_for('admin.admin_cruce_cuentas'))
 
         monto_especifico = None
         if monto_str:
             try:
                 monto_val = float(monto_str)
-                if monto_val > 0:
-                    monto_especifico = monto_val
-            except ValueError:
-                pass
+            except (ValueError, TypeError):
+                flash("El monto de cruce especificado no es válido.", "danger")
+                return redirect(url_for('admin.admin_cruce_cuentas'))
+            if monto_val <= 0:
+                flash("El monto de cruce debe ser mayor a cero.", "danger")
+                return redirect(url_for('admin.admin_cruce_cuentas'))
+            monto_especifico = monto_val
 
         with get_db_cursor(commit=True) as cursor:
+            # Bloquear filas de cliente y proveedor antes de compensar para evitar condiciones de carrera
+            cursor.execute("""
+                SELECT ID_Cliente FROM clientes
+                WHERE ID_Cliente = %s AND ID_Empresa = %s
+                FOR UPDATE
+            """, (id_cliente, id_empresa))
+            cli_locked = cursor.fetchone()
+
+            cursor.execute("""
+                SELECT ID_Proveedor FROM proveedores
+                WHERE ID_Proveedor = %s AND ID_Empresa = %s
+                FOR UPDATE
+            """, (id_proveedor, id_empresa))
+            prov_locked = cursor.fetchone()
+
+            if not cli_locked or not prov_locked:
+                flash("Cliente o proveedor no encontrado o no pertenece a su empresa.", "danger")
+                return redirect(url_for('admin.admin_cruce_cuentas'))
+
             res = procesar_compensacion_vinculada(
                 cursor,
                 id_cliente=id_cliente,
@@ -395,9 +449,9 @@ def admin_cruce_cuentas_aplicar():
             else:
                 flash(res.get('mensaje', 'No se pudo realizar la compensación. Verifique los saldos pendientes.'), "info")
 
-    except Exception as e:
-        logger.error(f"Error al procesar cruce de cuentas directo: {e}", exc_info=True)
-        flash(f"Error al aplicar cruce de cuentas: {str(e)}", "danger")
+    except Exception:
+        logger.exception("Error al procesar cruce de cuentas directo")
+        flash("Error al aplicar el cruce de cuentas.", "danger")
 
     return redirect(url_for('admin.admin_cruce_cuentas'))
 
@@ -410,8 +464,8 @@ def admin_cruce_cuentas_compensar_todos():
     Aplica auto-compensación a todas las contrapartes con saldos mutuos compensables.
     """
     try:
-        id_empresa = session.get('id_empresa', 1)
-        id_usuario = current_user.id if current_user.is_authenticated else 1
+        id_empresa = get_empresa_id()
+        id_usuario = current_user.id
 
         with get_db_cursor(commit=True) as cursor:
             total_compensados = auto_compensar_saldos_mutuos(cursor, id_empresa=id_empresa, id_usuario=id_usuario)
@@ -421,8 +475,8 @@ def admin_cruce_cuentas_compensar_todos():
             else:
                 flash("Todos los balances entre contrapartes vinculadas ya se encuentran al día o no presentan saldos mutuos compensables.", "info")
 
-    except Exception as e:
-        logger.error(f"Error al auto-compensar todos: {e}", exc_info=True)
-        flash(f"Error al procesar compensaciones automáticas: {str(e)}", "danger")
+    except Exception:
+        logger.exception("Error al auto-compensar todos")
+        flash("Error al procesar compensaciones automáticas.", "danger")
 
     return redirect(url_for('admin.admin_cruce_cuentas'))

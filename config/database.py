@@ -116,6 +116,15 @@ def crear_tablas_sistema():
                     VALUES (%s, %s, %s)
                 """, (llave, valor, desc))
             
+        # Asegurar columnas de Descuento en arranque (nunca ejecutar ALTER TABLE en medio de requests HTTP)
+        for tabla_desc in ('facturacion', 'movimientos_inventario', 'facturacion_ruta'):
+            try:
+                cursor.execute(f"SHOW COLUMNS FROM `{tabla_desc}` LIKE 'Descuento'")
+                if not cursor.fetchone():
+                    cursor.execute(f"ALTER TABLE `{tabla_desc}` ADD COLUMN Descuento DECIMAL(12,2) NOT NULL DEFAULT 0.00")
+            except Exception as e_col:
+                logger.warning(f"Nota al verificar columna Descuento en {tabla_desc}: {e_col}")
+
         # Asegurar existencia y SQL SECURITY INVOKER de la vista pagos_cxc requerida por el módulo de facturación
         try:
             cursor.execute("""

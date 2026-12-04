@@ -278,9 +278,11 @@
                 <button type="button" class="btn btn-outline-secondary px-3 py-1.5 rounded-3" data-bs-dismiss="modal">
                     <i class="fas fa-times-circle me-1"></i> Cancelar
                 </button>
-                <a href="#" id="confirmarEliminar" class="btn btn-outline-danger px-3 py-1.5 rounded-3">
-                    <i class="fas fa-trash me-1"></i> Desactivar Sucursal
-                </a>
+                <form id="formEliminarSucursal" method="POST" action="#" class="d-inline">
+                    <button type="submit" id="confirmarEliminar" class="btn btn-outline-danger px-3 py-1.5 rounded-3">
+                        <i class="fas fa-trash me-1"></i> Desactivar Sucursal
+                    </button>
+                </form>
             </div>
         </div>
     </div>
@@ -346,7 +348,7 @@
 
             $('#eliminar_nombre').text(nombre);
             var url = "{{ url_for('admin.admin_sucursales_delete', id_sucursal=0) }}".replace('0', id);
-            $('#confirmarEliminar').attr('href', url);
+            $('#formEliminarSucursal').attr('action', url);
 
             $('#modalEliminarSucursal').modal('show');
         });

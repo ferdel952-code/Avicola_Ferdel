@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
+import logging
 from decimal import Decimal
-import traceback
 from flask import render_template, redirect, session, url_for, request, flash, jsonify
 from flask_login import current_user, login_required
 from datetime import date, datetime, time, timedelta
@@ -8,24 +8,44 @@ from config.database import get_db_cursor
 from auth.decorators import admin_required, admin_or_bodega_required
 from helpers.bitacora import bitacora_decorator
 from .. import admin_bp
+from ..utils import get_empresa_id
+
+logger = logging.getLogger(__name__)
 
 
-def _get_empresa_id(cursor=None):
-    """Obtiene el ID_Empresa desde la sesión o desde el usuario autenticado."""
-    id_empresa = session.get('id_empresa')
-    if id_empresa:
-        return id_empresa
+def _obtener_tipo_movimiento_salida_anticipo(cursor):
+    """Obtiene o crea un tipo de movimiento SALIDA válido para entregas de anticipos."""
+    cursor.execute("""
+        SELECT ID_TipoMovimiento
+        FROM catalogo_movimientos
+        WHERE UPPER(Descripcion) LIKE '%ANTICIPO%'
+          AND UPPER(COALESCE(Letra, '')) = 'S'
+        ORDER BY ID_TipoMovimiento ASC
+        LIMIT 1
+    """)
+    row = cursor.fetchone()
+    if row:
+        return int(row['ID_TipoMovimiento'])
 
-    if cursor is not None and getattr(current_user, 'is_authenticated', False):
-        cursor.execute(
-            "SELECT ID_Empresa FROM usuarios WHERE ID_Usuario = %s",
-            (current_user.id,)
-        )
-        usuario = cursor.fetchone()
-        if usuario and usuario.get('ID_Empresa'):
-            return usuario['ID_Empresa']
-
-    return 1
+    try:
+        cursor.execute("""
+            INSERT INTO catalogo_movimientos (Descripcion, Adicion, Letra)
+            VALUES ('Salida por Anticipo', 'RESTA', 'S')
+        """)
+        return int(cursor.lastrowid)
+    except Exception:
+        logger.warning("No se pudo crear 'Salida por Anticipo' en catalogo_movimientos; usando respaldo de salida")
+        cursor.execute("""
+            SELECT ID_TipoMovimiento
+            FROM catalogo_movimientos
+            WHERE UPPER(COALESCE(Letra, '')) = 'S'
+            ORDER BY CASE WHEN ID_TipoMovimiento = 5 THEN 0 ELSE 1 END, ID_TipoMovimiento ASC
+            LIMIT 1
+        """)
+        fallback = cursor.fetchone()
+        if fallback:
+            return int(fallback['ID_TipoMovimiento'])
+        return 5
 
 
 def _recalcular_resumen_anticipos_cliente(cursor, id_cliente, producto_anticipado=None):
@@ -128,9 +148,9 @@ def _obtener_datos_empresa(cursor, id_empresa):
 @bitacora_decorator("CLIENTES-ANTICIPOS")
 def admin_clientes_anticipos():
     try:
-        id_empresa = _get_empresa_id()
+        id_empresa = get_empresa_id()
         if not id_empresa:
-            flash('No se encontró información de la empresa', 'error')
+            flash('No se encontró información de la empresa', 'danger')
             return redirect(url_for('admin.admin_dashboard'))
 
         with get_db_cursor(commit=False) as cursor:
@@ -168,10 +188,9 @@ def admin_clientes_anticipos():
 
             return render_template('admin/ventas/anticipos/clientes_anticipos.html',
                                    anticipos=anticipos)
-    except Exception as e:
-        print(f" Error obteniendo anticipos de clientes: {str(e)}")
-        traceback.print_exc()
-        flash('Error interno al obtener anticipos de clientes', 'error')
+    except Exception:
+        logger.exception("Error obteniendo anticipos de clientes")
+        flash('Error interno al obtener anticipos de clientes', 'danger')
         return redirect(url_for('admin.admin_dashboard'))
 
 
@@ -179,9 +198,9 @@ def admin_clientes_anticipos():
 @admin_required
 @bitacora_decorator("CLIENTES-ANTICIPOS-NUEVO")
 def admin_anticipo_nuevo():
-    id_empresa = _get_empresa_id()
+    id_empresa = get_empresa_id()
     if not id_empresa:
-        flash('No se encontró información de la empresa', 'error')
+        flash('No se encontró información de la empresa', 'danger')
         return redirect(url_for('admin.admin_dashboard'))
 
     if request.method == 'POST':
@@ -193,22 +212,22 @@ def admin_anticipo_nuevo():
             precio_especial = request.form.get('precio_especial', '').strip()
 
             if not id_cliente or not id_producto:
-                flash('Cliente y producto son requeridos', 'error')
+                flash('Cliente y producto son requeridos', 'danger')
                 return redirect(url_for('admin.admin_anticipo_nuevo'))
 
             try:
                 cantidad_cajas = int(request.form.get('cantidad_cajas') or 0)
                 monto_pagado = float(request.form.get('monto_pagado') or 0)
             except ValueError:
-                flash('La cantidad de cajas y el monto pagado deben ser numéricos válidos', 'error')
+                flash('La cantidad de cajas y el monto pagado deben ser numéricos válidos', 'danger')
                 return redirect(url_for('admin.admin_anticipo_nuevo'))
 
             if cantidad_cajas <= 0:
-                flash('La cantidad de cajas debe ser mayor a 0', 'error')
+                flash('La cantidad de cajas debe ser mayor a 0', 'danger')
                 return redirect(url_for('admin.admin_anticipo_nuevo'))
 
             if monto_pagado <= 0:
-                flash('El monto pagado debe ser mayor a 0', 'error')
+                flash('El monto pagado debe ser mayor a 0', 'danger')
                 return redirect(url_for('admin.admin_anticipo_nuevo'))
 
             precio_unitario = 0.0
@@ -216,29 +235,30 @@ def admin_anticipo_nuevo():
                 try:
                     precio_unitario = float(precio_especial)
                 except ValueError:
-                    flash('El precio especial debe ser un número válido', 'error')
+                    flash('El precio especial debe ser un número válido', 'danger')
                     return redirect(url_for('admin.admin_anticipo_nuevo'))
                 if precio_unitario <= 0:
-                    flash('El precio especial por caja debe ser mayor a 0', 'error')
+                    flash('El precio especial por caja debe ser mayor a 0', 'danger')
                     return redirect(url_for('admin.admin_anticipo_nuevo'))
             else:
                 precio_unitario = monto_pagado / cantidad_cajas
 
             if precio_unitario <= 0:
-                flash('El precio por caja debe ser mayor a 0', 'error')
+                flash('El precio por caja debe ser mayor a 0', 'danger')
                 return redirect(url_for('admin.admin_anticipo_nuevo'))
 
-            with get_db_cursor() as cursor:
+            with get_db_cursor(commit=True) as cursor:
                 # Verificar que el cliente pertenece a la empresa
                 cursor.execute("""
-                    SELECT ID_Cliente, perfil_cliente, tipo_cliente, Anticipo_Activo
+                    SELECT ID_Cliente, Nombre, perfil_cliente, tipo_cliente, Anticipo_Activo
                     FROM clientes 
                     WHERE ID_Cliente = %s AND ID_Empresa = %s AND Estado = 'ACTIVO'
+                    FOR UPDATE
                 """, (id_cliente, id_empresa))
 
                 cliente = cursor.fetchone()
                 if not cliente:
-                    flash('Cliente no encontrado o no pertenece a su empresa', 'error')
+                    flash('Cliente no encontrado o no pertenece a su empresa', 'danger')
                     return redirect(url_for('admin.admin_anticipo_nuevo'))
 
                 # Verificar que el producto pertenece a la empresa
@@ -253,7 +273,7 @@ def admin_anticipo_nuevo():
 
                 producto = cursor.fetchone()
                 if not producto:
-                    flash('Producto no encontrado o no pertenece a su empresa', 'error')
+                    flash('Producto no encontrado o no pertenece a su empresa', 'danger')
                     return redirect(url_for('admin.admin_anticipo_nuevo'))
 
                 saldo_restante = monto_pagado
@@ -269,6 +289,32 @@ def admin_anticipo_nuevo():
 
                 id_anticipo = cursor.lastrowid
 
+                # Registrar ingreso en caja cuando el pago es en efectivo (o por defecto efectivo)
+                id_metodo_pago = request.form.get('id_metodo_pago') or request.form.get('metodo_pago')
+                registrar_en_caja = True
+                if id_metodo_pago:
+                    cursor.execute(
+                        "SELECT Nombre FROM metodos_pago WHERE ID_MetodoPago = %s",
+                        (id_metodo_pago,)
+                    )
+                    mp_row = cursor.fetchone()
+                    if mp_row:
+                        mp_upper = (mp_row.get('Nombre') or '').upper()
+                        registrar_en_caja = ('EFECTIVO' in mp_upper or 'CASH' in mp_upper or 'CONTADO' in mp_upper)
+
+                if monto_pagado > 0 and registrar_en_caja:
+                    desc_caja = (
+                        f"Anticipo Cliente - {cliente['Nombre']} - "
+                        f"Anticipo #{id_anticipo} ({cantidad_cajas} cajas de {producto['Descripcion']})"
+                    )
+                    cursor.execute("""
+                        INSERT INTO caja_movimientos (
+                            Fecha, Tipo_Movimiento, Descripcion, Monto,
+                            ID_Usuario, Estado, Referencia_Documento
+                        )
+                        VALUES (NOW(), 'ENTRADA', %s, %s, %s, 'ACTIVO', %s)
+                    """, (desc_caja, monto_pagado, current_user.id, f'ANTICIPO-{id_anticipo}'))
+
                 _recalcular_resumen_anticipos_cliente(
                     cursor, id_cliente, producto_anticipado=id_producto
                 )
@@ -277,10 +323,9 @@ def admin_anticipo_nuevo():
                 flash(f'✅ Anticipo registrado exitosamente. ID: {id_anticipo} - Precio por caja: C${precio_unitario:.2f}', 'success')
                 return redirect(url_for('admin.admin_clientes_anticipos'))
 
-        except Exception as e:
-            print(f" Error registrando anticipo: {str(e)}")
-            traceback.print_exc()
-            flash('Error interno al registrar el anticipo', 'error')
+        except Exception:
+            logger.exception("Error registrando anticipo")
+            flash('Error interno al registrar el anticipo', 'danger')
             return redirect(url_for('admin.admin_anticipo_nuevo'))
 
     # GET - Mostrar formulario
@@ -309,10 +354,9 @@ def admin_anticipo_nuevo():
 
             return render_template('admin/ventas/anticipos/nuevo_anticipo.html',
                                    clientes=clientes, productos=productos)
-    except Exception as e:
-        print(f" Error cargando formulario: {str(e)}")
-        traceback.print_exc()
-        flash('Error cargando el formulario', 'error')
+    except Exception:
+        logger.exception("Error cargando formulario de nuevo anticipo")
+        flash('Error cargando el formulario', 'danger')
         return redirect(url_for('admin.admin_clientes_anticipos'))
 
 
@@ -321,7 +365,7 @@ def admin_anticipo_nuevo():
 @bitacora_decorator("CLIENTES-ANTICIPOS-DETALLE")
 def admin_anticipo_detalle(id_anticipo):
     try:
-        id_empresa = _get_empresa_id()
+        id_empresa = get_empresa_id()
 
         with get_db_cursor(commit=False) as cursor:
             cursor.execute("""
@@ -351,7 +395,7 @@ def admin_anticipo_detalle(id_anticipo):
             anticipo = cursor.fetchone()
 
             if not anticipo:
-                flash('Anticipo no encontrado', 'error')
+                flash('Anticipo no encontrado', 'danger')
                 return redirect(url_for('admin.admin_clientes_anticipos'))
 
             cursor.execute("""
@@ -381,10 +425,9 @@ def admin_anticipo_detalle(id_anticipo):
             return render_template('admin/ventas/anticipos/detalle_anticipo.html',
                                    anticipo=anticipo,
                                    entregas=entregas)
-    except Exception as e:
-        print(f" Error obteniendo detalle: {str(e)}")
-        traceback.print_exc()
-        flash('Error al obtener el detalle del anticipo', 'error')
+    except Exception:
+        logger.exception("Error obteniendo detalle del anticipo %s", id_anticipo)
+        flash('Error al obtener el detalle del anticipo', 'danger')
         return redirect(url_for('admin.admin_clientes_anticipos'))
 
 
@@ -393,10 +436,10 @@ def admin_anticipo_detalle(id_anticipo):
 @bitacora_decorator("CLIENTES-ANTICIPOS-CANCELAR")
 def admin_anticipo_cancelar(id_anticipo):
     try:
-        id_empresa = _get_empresa_id()
+        id_empresa = get_empresa_id()
         motivo = request.form.get('motivo', 'Cancelado por usuario')
 
-        with get_db_cursor() as cursor:
+        with get_db_cursor(commit=True) as cursor:
             cursor.execute("""
                 SELECT a.ID_Cliente, a.Estado
                 FROM anticipos_clientes a
@@ -408,7 +451,7 @@ def admin_anticipo_cancelar(id_anticipo):
             anticipo = cursor.fetchone()
 
             if not anticipo:
-                flash('Anticipo no encontrado o ya está cancelado/completado', 'error')
+                flash('Anticipo no encontrado o ya está cancelado/completado', 'danger')
                 return redirect(url_for('admin.admin_clientes_anticipos'))
 
             cursor.execute("""
@@ -423,10 +466,9 @@ def admin_anticipo_cancelar(id_anticipo):
             flash('Anticipo cancelado exitosamente', 'success')
             return redirect(url_for('admin.admin_clientes_anticipos'))
 
-    except Exception as e:
-        print(f" Error cancelando anticipo: {str(e)}")
-        traceback.print_exc()
-        flash('Error al cancelar el anticipo', 'error')
+    except Exception:
+        logger.exception("Error cancelando anticipo %s", id_anticipo)
+        flash('Error al cancelar el anticipo', 'danger')
         return redirect(url_for('admin.admin_clientes_anticipos'))
 
 
@@ -446,32 +488,31 @@ def admin_anticipo_entregas():
             cantidades = request.form.getlist('cantidades[]')
 
             if not id_anticipo:
-                flash(' Por favor seleccione un anticipo', 'error')
+                flash('Por favor seleccione un anticipo', 'danger')
                 return redirect(request.url)
 
             if not id_bodega:
-                flash(' Por favor seleccione una bodega', 'error')
+                flash('Por favor seleccione una bodega', 'danger')
                 return redirect(request.url)
 
             if not sucursales or not cantidades:
-                flash(' Debe agregar al menos una entrega', 'error')
+                flash('Debe agregar al menos una entrega', 'danger')
                 return redirect(request.url)
 
             if len(sucursales) != len(cantidades):
-                flash(' Error en los datos de entregas', 'error')
+                flash('Error en los datos de entregas', 'danger')
                 return redirect(request.url)
 
             entregas_validas = _parsear_entregas_formulario(sucursales, cantidades)
             if not entregas_validas:
-                flash(' No hay entregas válidas para procesar', 'error')
+                flash('No hay entregas válidas para procesar', 'danger')
                 return redirect(request.url)
 
             total_cajas = sum(e['cantidad'] for e in entregas_validas)
             id_usuario = current_user.id
+            id_empresa = get_empresa_id()
 
-            with get_db_cursor() as cursor:
-                id_empresa = _get_empresa_id(cursor)
-
+            with get_db_cursor(commit=True) as cursor:
                 # 1. Bloquear y validar anticipo y pertenencia a la empresa
                 cursor.execute("""
                     SELECT 
@@ -497,23 +538,35 @@ def admin_anticipo_entregas():
                 anticipo = cursor.fetchone()
 
                 if not anticipo:
-                    flash(' Anticipo no encontrado para su empresa', 'error')
+                    flash('Anticipo no encontrado para su empresa', 'danger')
                     return redirect(request.url)
 
                 if anticipo['Estado'] != 'ACTIVO':
-                    flash(f' El anticipo #{id_anticipo} ya está {anticipo["Estado"].lower()} y no permite más despachos', 'error')
+                    flash(f'El anticipo #{id_anticipo} ya está {anticipo["Estado"].lower()} y no permite más despachos', 'danger')
+                    return redirect(request.url)
+
+                # Validar límite de cajas disponibles del anticipo (evitar sobregiro sin pago/CxC)
+                cajas_disponibles = int(anticipo['Anticipo_Total_Cajas'] or 0) - int(anticipo['Anticipo_Cajas_Consumidas'] or 0)
+                if cajas_disponibles <= 0:
+                    flash(f'El anticipo #{id_anticipo} ya no tiene cajas disponibles para despachar.', 'danger')
+                    return redirect(request.url)
+                if total_cajas > cajas_disponibles:
+                    flash(
+                        f'No se pueden entregar {total_cajas} caja(s): el anticipo #{id_anticipo} solo tiene {cajas_disponibles} caja(s) disponible(s).',
+                        'danger'
+                    )
                     return redirect(request.url)
 
                 # 2. Verificar que la bodega existe, está activa y pertenece a la empresa
                 cursor.execute("""
                     SELECT ID_Bodega, Nombre
                     FROM bodegas
-                    WHERE ID_Bodega = %s AND ID_Empresa = %s AND Estado = 'activa'
+                    WHERE ID_Bodega = %s AND ID_Empresa = %s AND LOWER(Estado) = 'activa'
                 """, (id_bodega, id_empresa))
                 bodega = cursor.fetchone()
 
                 if not bodega:
-                    flash(' Bodega no encontrada, inactiva o no pertenece a su empresa', 'error')
+                    flash('Bodega no encontrada, inactiva o no pertenece a su empresa', 'danger')
                     return redirect(request.url)
 
                 # 3. Validar que todas las sucursales pertenezcan al cliente y estén activas
@@ -529,7 +582,7 @@ def admin_anticipo_entregas():
                 sucursales_permitidas = {row['ID_Sucursal'] for row in cursor.fetchall()}
 
                 if len(sucursales_permitidas) != len(sucursal_ids):
-                    flash(' Una o más sucursales seleccionadas no pertenecen al cliente o están inactivas', 'error')
+                    flash('Una o más sucursales seleccionadas no pertenecen al cliente o están inactivas', 'danger')
                     return redirect(request.url)
 
                 # 4. Bloquear y verificar inventario en bodega
@@ -542,21 +595,21 @@ def admin_anticipo_entregas():
                 inventario = cursor.fetchone()
 
                 if not inventario:
-                    flash(f'⚠️ El producto {anticipo["Nombre_Producto"]} no tiene inventario en la bodega {bodega["Nombre"]}', 'error')
+                    flash(f'⚠️ El producto {anticipo["Nombre_Producto"]} no tiene inventario en la bodega {bodega["Nombre"]}', 'danger')
                     return redirect(request.url)
 
                 existencias_actuales = float(inventario['Existencias'])
 
                 if total_cajas > existencias_actuales:
-                    flash(f'⚠️ Existencias insuficientes en bodega. Disponibles: {existencias_actuales} cajas, solicitadas: {total_cajas} cajas', 'error')
+                    flash(f'⚠️ Existencias insuficientes en bodega. Disponibles: {existencias_actuales} cajas, solicitadas: {total_cajas} cajas', 'danger')
                     return redirect(request.url)
 
                 # 5. Calcular precio y total
                 precio_unitario = float(anticipo['Precio_Unitario'])
                 total_monto = total_cajas * precio_unitario
 
-                # 6. REGISTRAR MOVIMIENTO DE INVENTARIO
-                id_tipo_movimiento = 14  # Salida por Anticipo Cliente
+                # 6. REGISTRAR MOVIMIENTO DE INVENTARIO (SALIDA)
+                id_tipo_movimiento = _obtener_tipo_movimiento_salida_anticipo(cursor)
                 observacion_movimiento = (
                     f"Salida por anticipo - Cliente: {anticipo['Nombre_Cliente']} - "
                     f"Anticipo #{id_anticipo} - Bodega: {bodega['Nombre']} - "
@@ -610,9 +663,9 @@ def admin_anticipo_entregas():
                           precio_unitario, monto_entrega, id_anticipo))
 
                 # 9. ACTUALIZAR EL ANTICIPO
-                nuevas_cajas_consumidas = anticipo['Anticipo_Cajas_Consumidas'] + total_cajas
-                cajas_restantes = anticipo['Anticipo_Total_Cajas'] - nuevas_cajas_consumidas
-                nuevo_estado = 'COMPLETADO' if nuevas_cajas_consumidas >= anticipo['Anticipo_Total_Cajas'] else 'ACTIVO'
+                nuevas_cajas_consumidas = int(anticipo['Anticipo_Cajas_Consumidas'] or 0) + total_cajas
+                cajas_restantes = int(anticipo['Anticipo_Total_Cajas'] or 0) - nuevas_cajas_consumidas
+                nuevo_estado = 'COMPLETADO' if cajas_restantes <= 0 else 'ACTIVO'
                 nuevo_saldo_restante = 0.0 if cajas_restantes <= 0 else max(0.0, float(anticipo['Saldo_Restante']) - total_monto)
 
                 cursor.execute("""
@@ -626,29 +679,19 @@ def admin_anticipo_entregas():
                 # 10. RECALCULAR DATOS DEL CLIENTE SIN DESCUADRAR OTROS ANTICIPOS
                 _recalcular_resumen_anticipos_cliente(cursor, anticipo['ID_Cliente'])
 
-                # 11. DESCONTAR INVENTARIO DE LA BODEGA
-                nuevas_existencias = existencias_actuales - total_cajas
+                # 11. DESCONTAR INVENTARIO DE LA BODEGA ATÓMICAMENTE
                 cursor.execute("""
                     UPDATE inventario_bodega 
-                    SET Existencias = %s
-                    WHERE ID_Bodega = %s AND ID_Producto = %s
-                """, (nuevas_existencias, id_bodega, anticipo['ID_Producto']))
-
-                # 12. Registrar en bitácora
-                ip_acceso = request.remote_addr or '0.0.0.0'
-                cursor.execute("""
-                    INSERT INTO bitacora (ID_Usuario, Modulo, Accion, IP_Acceso, Fecha)
-                    VALUES (%s, %s, %s, %s, NOW())
-                """, (id_usuario,
-                      'CLIENTES-ANTICIPOS-ENTREGAS',
-                      f'DESPACHO_ANTICIPO - Cliente: {anticipo["Nombre_Cliente"]} - Anticipo #{id_anticipo} - Cajas despachadas: {total_cajas} - Restantes: {cajas_restantes}',
-                      ip_acceso))
+                    SET Existencias = Existencias - %s
+                    WHERE ID_Bodega = %s AND ID_Producto = %s AND Existencias >= %s
+                """, (total_cajas, id_bodega, anticipo['ID_Producto'], total_cajas))
+                if cursor.rowcount == 0:
+                    raise ValueError(
+                        f'Existencias insuficientes en bodega {bodega["Nombre"]} al descontar inventario.'
+                    )
 
                 ids_str = ','.join(map(str, ids_entregas))
-                if cajas_restantes < 0:
-                    cajas_excedente = abs(cajas_restantes)
-                    flash(f'⚠️ Despacho registrado. El anticipo llegó a 0 y tiene {cajas_excedente} caja(s) entregada(s) en descubierto pendientes del próximo pago.', 'warning')
-                elif cajas_restantes == 0:
+                if cajas_restantes == 0:
                     flash('🎉 ¡Anticipo completado exactamente al 100%! Cajas pendientes: 0.', 'success')
                 else:
                     flash(f'✅ {len(ids_entregas)} sucursal(es) despachada(s) exitosamente. Cajas restantes del convenio: {cajas_restantes}.', 'success')
@@ -663,16 +706,17 @@ def admin_anticipo_entregas():
                                         cliente=anticipo['Nombre_Cliente']))
 
         except ValueError as e:
-            flash(f' Error en el formato de los datos: {str(e)}', 'error')
+            flash(f'Error en los datos: {str(e)}', 'danger')
             return redirect(request.url)
-        except Exception as e:
-            flash(f' Error al registrar la entrega: {str(e)}', 'error')
+        except Exception:
+            logger.exception("Error al registrar entrega de anticipo")
+            flash('Error interno al registrar la entrega', 'danger')
             return redirect(request.url)
 
     # Método GET - Mostrar la página con datos
     try:
+        empresa_id = get_empresa_id()
         with get_db_cursor(commit=False) as cursor:
-            empresa_id = _get_empresa_id(cursor)
 
             # 1. Obtener anticipos activos disponibles para despacho de la empresa
             cursor.execute("""
@@ -731,7 +775,7 @@ def admin_anticipo_entregas():
             cursor.execute("""
                 SELECT ID_Bodega, Nombre, Ubicacion, Estado
                 FROM bodegas
-                WHERE ID_Empresa = %s AND Estado = 'activa'
+                WHERE ID_Empresa = %s AND LOWER(Estado) = 'activa'
                 ORDER BY Nombre
             """, (empresa_id,))
             bodegas = cursor.fetchall()
@@ -842,8 +886,9 @@ def admin_anticipo_entregas():
                                    estadisticas=estadisticas,
                                    anticipos_bajos=anticipos_bajos)
 
-    except Exception as e:
-        flash(f' Error al cargar los datos: {str(e)}', 'error')
+    except Exception:
+        logger.exception("Error al cargar los datos de entregas de anticipos")
+        flash('Error al cargar los datos de entregas de anticipos', 'danger')
         return redirect(url_for('admin.admin_dashboard'))
 
 
@@ -857,9 +902,9 @@ def ticket_entregas(id_anticipo):
         ids_param = request.args.get('ids', '').strip()
         filtro_param = request.args.get('filtro', '').strip().lower()
         sucursal_param = request.args.get('sucursal', '').strip()
+        id_empresa = get_empresa_id()
 
         with get_db_cursor(commit=False) as cursor:
-            id_empresa = _get_empresa_id(cursor)
 
             cursor.execute("""
                 SELECT 
@@ -889,7 +934,7 @@ def ticket_entregas(id_anticipo):
             anticipo = cursor.fetchone()
 
             if not anticipo:
-                flash('Anticipo no encontrado', 'error')
+                flash('Anticipo no encontrado', 'danger')
                 return redirect(url_for('admin.admin_anticipo_entregas'))
 
             cursor.execute("""
@@ -1097,8 +1142,9 @@ def ticket_entregas(id_anticipo):
                                    sucursal_param=sucursal_param,
                                    fecha_actual=datetime.now())
 
-    except Exception as e:
-        flash(f'Error al generar ticket: {str(e)}', 'error')
+    except Exception:
+        logger.exception("Error al generar ticket de entregas para anticipo %s", id_anticipo)
+        flash('Error al generar ticket de entregas', 'danger')
         return redirect(url_for('admin.admin_anticipo_entregas'))
 
 
@@ -1107,8 +1153,8 @@ def ticket_entregas(id_anticipo):
 def proforma_anticipos_lista():
     """Lista de anticipos disponibles para ver proforma"""
     try:
+        id_empresa = get_empresa_id()
         with get_db_cursor(commit=False) as cursor:
-            id_empresa = _get_empresa_id(cursor)
             cursor.execute("""
                 SELECT 
                     a.ID_Anticipo,
@@ -1133,8 +1179,9 @@ def proforma_anticipos_lista():
                                    anticipos=anticipos,
                                    fecha_actual=datetime.now())
 
-    except Exception as e:
-        flash(f'Error al cargar anticipos: {str(e)}', 'error')
+    except Exception:
+        logger.exception("Error al cargar lista de proformas de anticipos")
+        flash('Error al cargar anticipos', 'danger')
         return redirect(url_for('admin.admin_anticipo_entregas'))
 
 
@@ -1146,9 +1193,9 @@ def proforma_anticipo_api(id_anticipo):
         filtro = request.args.get('filtro', 'todas')
         fecha_inicio = request.args.get('fecha_inicio')
         fecha_fin = request.args.get('fecha_fin')
+        id_empresa = get_empresa_id()
 
         with get_db_cursor(commit=False) as cursor:
-            id_empresa = _get_empresa_id(cursor)
 
             cursor.execute("""
                 SELECT 
@@ -1299,5 +1346,6 @@ def proforma_anticipo_api(id_anticipo):
                 'fecha_actual': datetime.now().strftime('%d/%m/%Y %H:%M:%S')
             })
 
-    except Exception as e:
-        return jsonify({'success': False, 'error': str(e)}), 500
+    except Exception:
+        logger.exception("Error en proforma_anticipo_api para anticipo %s", id_anticipo)
+        return jsonify({'success': False, 'error': 'Error interno del servidor'}), 500

@@ -1,49 +1,41 @@
 import logging
-from decimal import Decimal
 import threading
-import traceback
-from flask import render_template, redirect, session, url_for, request, flash, jsonify
+from flask import render_template, redirect, url_for, request, flash, jsonify
 from flask_login import current_user
+from markupsafe import Markup, escape
 from datetime import datetime, timedelta
 from config.database import get_db_cursor
 from auth.decorators import admin_required
 from . import admin_bp
+from .utils import get_empresa_id
 from helpers.bitacora import bitacora_decorator
 
+logger = logging.getLogger(__name__)
+
+
+class _CompraValidationError(ValueError):
+    """Error controlado de validación de negocio en operaciones de compra."""
+
+
 _DESCUENTO_COMPRA_LOCK = threading.Lock()
-_COLUMNA_DESCUENTO_COMPRA_VERIFICADA = False
+_COLUMNA_DESCUENTO_COMPRA_VERIFICADA = None
+
 
 def _asegurar_columna_descuento_movimientos_inventario(cursor):
-    """Asegura que la columna Descuento exista en movimientos_inventario."""
+    """Verifica en modo solo lectura si la columna Descuento existe en movimientos_inventario."""
     global _COLUMNA_DESCUENTO_COMPRA_VERIFICADA
-    if _COLUMNA_DESCUENTO_COMPRA_VERIFICADA:
-        return True
+    if _COLUMNA_DESCUENTO_COMPRA_VERIFICADA is not None:
+        return _COLUMNA_DESCUENTO_COMPRA_VERIFICADA
     with _DESCUENTO_COMPRA_LOCK:
-        if _COLUMNA_DESCUENTO_COMPRA_VERIFICADA:
-            return True
+        if _COLUMNA_DESCUENTO_COMPRA_VERIFICADA is not None:
+            return _COLUMNA_DESCUENTO_COMPRA_VERIFICADA
         try:
             cursor.execute("SHOW COLUMNS FROM movimientos_inventario LIKE 'Descuento'")
-            if cursor.fetchone():
-                _COLUMNA_DESCUENTO_COMPRA_VERIFICADA = True
-                return True
-            try:
-                with get_db_cursor(True) as ddl_cursor:
-                    ddl_cursor.execute("SHOW COLUMNS FROM movimientos_inventario LIKE 'Descuento'")
-                    if not ddl_cursor.fetchone():
-                        ddl_cursor.execute(
-                            "ALTER TABLE movimientos_inventario ADD COLUMN Descuento DECIMAL(10,2) NOT NULL DEFAULT 0.00"
-                        )
-                _COLUMNA_DESCUENTO_COMPRA_VERIFICADA = True
-                return True
-            except Exception as ddl_err:
-                cursor.execute("SHOW COLUMNS FROM movimientos_inventario LIKE 'Descuento'")
-                if cursor.fetchone():
-                    _COLUMNA_DESCUENTO_COMPRA_VERIFICADA = True
-                    return True
-                print(f"⚠️ No se pudo verificar/crear columna Descuento en movimientos_inventario: {ddl_err}")
-                return False
-        except Exception as e:
-            print(f"⚠️ No se pudo verificar/crear columna Descuento en movimientos_inventario: {e}")
+            existe = cursor.fetchone() is not None
+            _COLUMNA_DESCUENTO_COMPRA_VERIFICADA = existe
+            return existe
+        except Exception:
+            logger.exception("No se pudo verificar columna Descuento en movimientos_inventario")
             return False
 
 @admin_bp.route('/compras/ultimo-costo-producto/<int:id_producto>', methods=['GET'])
@@ -55,10 +47,10 @@ def obtener_ultimo_costo_producto(id_producto):
     si no, o si no encuentra, busca la última compra general del producto.
     """
     id_proveedor = request.args.get('id_proveedor', type=int)
-    id_empresa = session.get('id_empresa', 1)
+    id_empresa = get_empresa_id()
 
     try:
-        with get_db_cursor(True) as cursor:
+        with get_db_cursor(commit=False) as cursor:
             # 1. Si hay proveedor seleccionado, buscar primero última compra de ese producto con ese proveedor
             if id_proveedor and id_proveedor > 0:
                 cursor.execute("""
@@ -70,7 +62,7 @@ def obtener_ultimo_costo_producto(id_producto):
                       AND mi.ID_TipoMovimiento = 1
                       AND mi.ID_Proveedor = %s
                       AND mi.Estado = 'Activa'
-                      AND (mi.ID_Empresa = %s OR mi.ID_Empresa IS NULL)
+                      AND mi.ID_Empresa = %s
                     ORDER BY mi.Fecha DESC, mi.ID_Movimiento DESC
                     LIMIT 1
                 """, (id_producto, id_proveedor, id_empresa))
@@ -93,7 +85,7 @@ def obtener_ultimo_costo_producto(id_producto):
                 WHERE dmi.ID_Producto = %s 
                   AND mi.ID_TipoMovimiento = 1
                   AND mi.Estado = 'Activa'
-                  AND (mi.ID_Empresa = %s OR mi.ID_Empresa IS NULL)
+                  AND mi.ID_Empresa = %s
                 ORDER BY mi.Fecha DESC, mi.ID_Movimiento DESC
                 LIMIT 1
             """, (id_producto, id_empresa))
@@ -111,9 +103,9 @@ def obtener_ultimo_costo_producto(id_producto):
                     'success': True,
                     'ultimo_costo': None
                 })
-    except Exception as e:
-        print(f"Error al obtener último costo del producto: {str(e)}")
-        return jsonify({'success': False, 'error': str(e)}), 500
+    except Exception:
+        logger.exception("Error al obtener último costo del producto %s", id_producto)
+        return jsonify({'success': False, 'error': 'Error al obtener el último costo del producto.'}), 500
 
 
 def _parse_fecha_ymd(valor):
@@ -178,14 +170,16 @@ def admin_compras_entradas():
         fecha_inicio_valor = fecha_desde.strftime('%Y-%m-%d') if fecha_desde else ''
         fecha_fin_valor = fecha_hasta.strftime('%Y-%m-%d') if fecha_hasta else ''
         hay_filtro_fecha = bool(fecha_desde or fecha_hasta)
+        id_empresa = get_empresa_id()
 
-        with get_db_cursor() as cursor:
+        with get_db_cursor(commit=False) as cursor:
 
             where_conditions = [
                 "mi.ID_TipoMovimiento = 1",
+                "mi.ID_Empresa = %s",
                 "(mi.ID_Factura_venta IS NULL OR mi.ID_Factura_venta = '')"
             ]
-            params = []
+            params = [id_empresa]
 
             if estado_filtro in ('ACTIVA', 'ACTIVAS'):
                 estado_filtro = 'ACTIVA'
@@ -296,6 +290,7 @@ def admin_compras_entradas():
 
             # Condición de fecha para KPIs y estadísticas
             fecha_sql_extra = (" AND " + " AND ".join(fecha_conditions)) if fecha_conditions else ""
+            empresa_fecha_params = tuple([id_empresa] + fecha_params)
 
             # **CONSULTA OPTIMIZADA: Capital Invertido Total, Contado y Crédito en una sola pasada**
             cursor.execute(f"""
@@ -307,9 +302,10 @@ def admin_compras_entradas():
                 INNER JOIN detalle_movimientos_inventario dmi ON mi.ID_Movimiento = dmi.ID_Movimiento
                 WHERE mi.Estado = 'Activa'
                     AND mi.ID_TipoMovimiento = 1
+                    AND mi.ID_Empresa = %s
                     AND (mi.ID_Factura_venta IS NULL OR mi.ID_Factura_venta = '')
                     {fecha_sql_extra}
-            """, tuple(fecha_params))
+            """, empresa_fecha_params)
             resultado_capital = cursor.fetchone() or {}
             capital_total = float(resultado_capital.get('Capital_Total') or 0.0)
             capital_contado = float(resultado_capital.get('Capital_Contado') or 0.0)
@@ -332,10 +328,11 @@ def admin_compras_entradas():
                 FROM movimientos_inventario mi
                 LEFT JOIN detalle_movimientos_inventario dmi ON mi.ID_Movimiento = dmi.ID_Movimiento
                 WHERE mi.ID_TipoMovimiento = 1
+                    AND mi.ID_Empresa = %s
                     AND (mi.ID_Factura_venta IS NULL OR mi.ID_Factura_venta = '')
                     {fecha_sql_extra}
                 GROUP BY mi.Estado
-            """, tuple(fecha_params))
+            """, empresa_fecha_params)
             estadisticas_estado = cursor.fetchall()
 
             # Obtener estadísticas por tipo de compra
@@ -348,10 +345,11 @@ def admin_compras_entradas():
                 LEFT JOIN detalle_movimientos_inventario dmi ON mi.ID_Movimiento = dmi.ID_Movimiento
                 WHERE mi.ID_TipoMovimiento = 1
                     AND mi.Estado = 'Activa'
+                    AND mi.ID_Empresa = %s
                     AND (mi.ID_Factura_venta IS NULL OR mi.ID_Factura_venta = '')
                     {fecha_sql_extra}
                 GROUP BY mi.Tipo_Compra
-            """, tuple(fecha_params))
+            """, empresa_fecha_params)
             estadisticas_tipo = cursor.fetchall()
 
             # ========== ESTADÍSTICAS PARA LAS ENTRADAS MOSTRADAS ==========
@@ -393,23 +391,38 @@ def admin_compras_entradas():
                                  estadisticas_estado=estadisticas_estado,
                                  estadisticas_tipo=estadisticas_tipo)
 
-    except Exception as e:
-        flash(f'Error al cargar entradas de compras: {str(e)}', 'error')
+    except Exception:
+        logger.exception("Error al cargar entradas de compras")
+        flash('Error al cargar las entradas de compras.', 'danger')
         return redirect(url_for('admin.admin_dashboard'))
 
 @admin_bp.route('/compras/compras-entradas/crear', methods=['GET', 'POST'])
 @admin_required
 @bitacora_decorator("COMPRAS-ENTRADAS-CREAR")
 def admin_crear_compra():
+    is_ajax = request.headers.get('X-Requested-With') == 'XMLHttpRequest'
+
+    def _error_response(mensaje, status_code=400):
+        if is_ajax:
+            return jsonify({'success': False, 'error': mensaje}), status_code
+        flash(mensaje, 'danger')
+        return redirect(url_for('admin.admin_crear_compra'))
+
     try:
+        id_empresa = get_empresa_id()
+
         if request.method == 'GET':
-            id_empresa = session.get('id_empresa', 1)
-            
-            with get_db_cursor(True) as cursor:  
-                cursor.execute("SELECT ID_Proveedor, Nombre FROM proveedores WHERE Estado = 'ACTIVO' ORDER BY Nombre")
+            with get_db_cursor(commit=False) as cursor:  
+                cursor.execute(
+                    "SELECT ID_Proveedor, Nombre FROM proveedores WHERE Estado = 'ACTIVO' AND ID_Empresa = %s ORDER BY Nombre",
+                    (id_empresa,)
+                )
                 proveedores = cursor.fetchall()
                 
-                cursor.execute("SELECT ID_Bodega, Nombre FROM bodegas WHERE Estado = 'activa'")
+                cursor.execute(
+                    "SELECT ID_Bodega, Nombre FROM bodegas WHERE LOWER(Estado) = 'activa' AND ID_Empresa = %s ORDER BY Nombre",
+                    (id_empresa,)
+                )
                 bodegas = cursor.fetchall()
                 
                 cursor.execute("SELECT ID_Categoria, Descripcion FROM categorias_producto ORDER BY Descripcion")
@@ -429,17 +442,19 @@ def admin_crear_compra():
                         COALESCE(um.Abreviatura, 'und') as Simbolo_Medida,
                         COALESCE((
                             SELECT SUM(ib.Existencias) 
-                            FROM inventario_bodega ib 
+                            FROM inventario_bodega ib
+                            INNER JOIN bodegas b ON ib.ID_Bodega = b.ID_Bodega
                             WHERE ib.ID_Producto = p.ID_Producto
+                              AND b.ID_Empresa = %s
                         ), 0) as Existencias
                     FROM productos p
                     LEFT JOIN categorias_producto c ON p.ID_Categoria = c.ID_Categoria
                     LEFT JOIN unidades_medida um ON p.Unidad_Medida = um.ID_Unidad
-                    WHERE p.Estado = 'activo'
-                    AND (p.ID_Empresa = %s OR p.ID_Empresa IS NULL)
+                    WHERE LOWER(p.Estado) = 'activo'
+                      AND p.ID_Empresa = %s
                     GROUP BY p.ID_Producto, p.COD_Producto, p.Descripcion, p.ID_Categoria, c.Descripcion, um.Descripcion, um.Abreviatura
                     ORDER BY c.Descripcion, p.Descripcion
-                """, (id_empresa,))
+                """, (id_empresa, id_empresa))
                 productos = cursor.fetchall()
                 
                 return render_template('admin/compras/crear_compra.html',
@@ -450,64 +465,86 @@ def admin_crear_compra():
                                     metodos_pago=metodos_pago)
         
         elif request.method == 'POST':
-            # Obtener datos del formulario
-            id_usuario_creacion = current_user.id
+            id_usuario = current_user.id
             id_tipo_movimiento = 1
-            n_factura_externa = request.form.get('n_factura_externa')
-            fecha = request.form.get('fecha')
-            id_proveedor = request.form.get('id_proveedor')
-            tipo_compra = request.form.get('tipo_compra', 'CONTADO').upper()
-            observacion = request.form.get('observacion')
-            id_bodega = request.form.get('id_bodega')
-            fecha_vencimiento = request.form.get('fecha_vencimiento')
+            n_factura_externa = (request.form.get('n_factura_externa') or '').strip() or None
+            fecha = (request.form.get('fecha') or '').strip()
+            id_proveedor_raw = (request.form.get('id_proveedor') or '').strip()
+            tipo_compra = (request.form.get('tipo_compra') or 'CONTADO').strip().upper()
+            if tipo_compra not in ('CONTADO', 'CREDITO'):
+                tipo_compra = 'CONTADO'
+            observacion = (request.form.get('observacion') or '').strip() or None
+            id_bodega_raw = (request.form.get('id_bodega') or '').strip()
+            fecha_vencimiento = (request.form.get('fecha_vencimiento') or '').strip() or None
             usar_pagos_avanzados = request.form.get('usar_pagos_avanzados', '0') == '1'
+
             try:
                 descuento = max(0.0, round(float(request.form.get('descuento', '0') or 0), 2))
             except (ValueError, TypeError):
                 descuento = 0.0
             
-            # Obtener productos del formulario
+            # Validar campos obligatorios básicos
+            if not all([id_tipo_movimiento, fecha, id_bodega_raw, id_usuario]):
+                return _error_response('Todos los campos obligatorios deben ser completados.')
+
+            if not _parse_fecha_ymd(fecha):
+                return _error_response('La fecha de compra no tiene un formato válido (YYYY-MM-DD).')
+
+            if fecha_vencimiento and not _parse_fecha_ymd(fecha_vencimiento):
+                return _error_response('La fecha de vencimiento no tiene un formato válido (YYYY-MM-DD).')
+
+            try:
+                id_bodega = int(id_bodega_raw)
+                if id_bodega <= 0:
+                    raise ValueError()
+            except (ValueError, TypeError):
+                return _error_response('La bodega seleccionada no es válida.')
+
+            id_proveedor = None
+            if id_proveedor_raw:
+                try:
+                    id_proveedor = int(id_proveedor_raw)
+                    if id_proveedor <= 0:
+                        raise ValueError()
+                except (ValueError, TypeError):
+                    return _error_response('El proveedor seleccionado no es válido.')
+
+            # Obtener y validar productos con zip seguro
             productos = []
             producto_ids = request.form.getlist('productos[]')
             cantidades = request.form.getlist('cantidades[]')
             costos_unitarios = request.form.getlist('costos_unitarios[]')
             
-            # Validar datos requeridos
-            if not all([id_tipo_movimiento, fecha, id_bodega, id_usuario_creacion]):
-                flash('Todos los campos obligatorios deben ser completados', 'error')
-                return redirect(url_for('admin.admin_crear_compra'))
-            
-            # Validar que hay productos
-            if not producto_ids or len(producto_ids) == 0:
-                flash('Debe agregar al menos un producto', 'error')
-                return redirect(url_for('admin.admin_crear_compra'))
-            
-            # Construir lista de productos (permite costo 0 para regalías/bonificaciones de proveedor)
-            for i in range(len(producto_ids)):
-                if producto_ids[i] and cantidades[i] and costos_unitarios[i] is not None and costos_unitarios[i] != '':
-                    cantidad = round(float(cantidades[i]), 2)
-                    costo_unitario = max(0.0, round(float(costos_unitarios[i]), 2))
-                    if cantidad <= 0:
+            for prod_id_raw, cant_raw, costo_raw in zip(producto_ids, cantidades, costos_unitarios):
+                if prod_id_raw and cant_raw and costo_raw is not None and costo_raw != '':
+                    try:
+                        prod_id = int(prod_id_raw)
+                        cantidad = round(float(cant_raw), 2)
+                        costo_unitario = max(0.0, round(float(costo_raw), 2))
+                    except (ValueError, TypeError):
                         continue
-                    
+                    if prod_id <= 0 or cantidad <= 0:
+                        continue
                     productos.append({
-                        'id_producto': producto_ids[i],
+                        'id_producto': prod_id,
                         'cantidad': cantidad,
                         'costo_unitario': costo_unitario
                     })
-            
-            # Validar usuario
-            try:
-                id_usuario = int(id_usuario_creacion)
-                if id_usuario <= 0:
-                    raise ValueError("ID debe ser mayor a 0")
-            except (ValueError, TypeError) as e:
-                print(f"Error en ID usuario: {e}")
-                flash('ID de usuario no válido', 'error')
-                return redirect(url_for('admin.admin_crear_compra'))
+
+            # Validar que haya al menos un producto válido después de filtrar cantidad <= 0
+            if not productos:
+                return _error_response('Debe agregar al menos un producto con cantidad mayor a cero.')
             
             # USAR TRANSACCIÓN CON COMMIT
             with get_db_cursor(commit=True) as cursor:
+                # Verificar que la bodega pertenezca a la empresa
+                cursor.execute(
+                    "SELECT ID_Bodega FROM bodegas WHERE ID_Bodega = %s AND ID_Empresa = %s AND LOWER(Estado) = 'activa'",
+                    (id_bodega, id_empresa)
+                )
+                if not cursor.fetchone():
+                    return _error_response('La bodega seleccionada no existe o no pertenece a su empresa.')
+
                 # Calcular subtotal bruto y total neto de la compra tras descuento
                 subtotal_bruto_compra = round(sum(
                     producto['cantidad'] * producto['costo_unitario'] 
@@ -532,19 +569,19 @@ def admin_crear_compra():
                     montos_pago = request.form.getlist('monto_pago[]')
                     referencias_pago = request.form.getlist('referencia_pago[]')
                     
-                    for i in range(len(metodos_ids)):
-                        if metodos_ids[i] and montos_pago[i]:
+                    for i, (mp_id_raw, monto_raw) in enumerate(zip(metodos_ids, montos_pago)):
+                        if mp_id_raw and monto_raw:
                             try:
-                                monto = float(montos_pago[i])
+                                monto = float(monto_raw)
+                                id_metodo = int(mp_id_raw)
                             except (ValueError, TypeError):
-                                monto = 0.0
+                                continue
                             if monto > 0:
-                                id_metodo = int(metodos_ids[i])
-                                nombre_metodo = metodos_nombres[i] if i < len(metodos_nombres) else ''
-                                if not nombre_metodo:
-                                    cursor.execute("SELECT Nombre FROM metodos_pago WHERE ID_MetodoPago = %s", (id_metodo,))
-                                    mp_res = cursor.fetchone()
-                                    nombre_metodo = mp_res['Nombre'] if mp_res else 'Método'
+                                cursor.execute("SELECT Nombre FROM metodos_pago WHERE ID_MetodoPago = %s", (id_metodo,))
+                                mp_res = cursor.fetchone()
+                                if not mp_res:
+                                    return _error_response('Uno de los métodos de pago seleccionados no existe.')
+                                nombre_metodo = (metodos_nombres[i] if i < len(metodos_nombres) and metodos_nombres[i] else mp_res['Nombre'])
                                 referencia = referencias_pago[i].strip() if i < len(referencias_pago) else ''
                                 metodos_pago_list.append({
                                     'id_metodo': id_metodo,
@@ -571,6 +608,8 @@ def admin_crear_compra():
                             abono_inicial = float(request.form.get('abono_inicial', 0) or 0)
                         except (ValueError, TypeError):
                             abono_inicial = 0.0
+                        if abono_inicial < 0:
+                            return _error_response('El abono inicial no puede ser negativo.')
                         
                         if abono_inicial > 0:
                             total_pagado = abono_inicial
@@ -581,22 +620,37 @@ def admin_crear_compra():
                                 'referencia': ''
                             })
                             monto_efectivo = abono_inicial
+
+                # Rechazar sobrepago que exceda el total neto de la compra
+                if total_pagado > total_compra + 0.01:
+                    return _error_response(
+                        f'El total pagado (C${total_pagado:,.2f}) no puede superar el total neto de la compra (C${total_compra:,.2f}).'
+                    )
                 
                 # Determinar saldo pendiente (CxP)
                 total_pago_imputable = min(total_pagado, total_compra)
-                saldo_pendiente = round(total_compra - total_pago_imputable, 2)
+                saldo_pendiente = round(max(0.0, total_compra - total_pago_imputable), 2)
+
+                # Requerir proveedor si la compra es a crédito o deja saldo pendiente
+                if (tipo_compra == 'CREDITO' or saldo_pendiente > 0) and not id_proveedor:
+                    return _error_response('Debe seleccionar un proveedor para compras a crédito o con saldo pendiente.')
+
+                # Obtener y validar proveedor de la empresa si se proporcionó
+                nombre_proveedor = "Proveedor General"
+                if id_proveedor:
+                    cursor.execute(
+                        "SELECT Nombre FROM proveedores WHERE ID_Proveedor = %s AND ID_Empresa = %s",
+                        (id_proveedor, id_empresa)
+                    )
+                    prov_info = cursor.fetchone()
+                    if not prov_info:
+                        return _error_response('El proveedor seleccionado no existe o no pertenece a su empresa.')
+                    if prov_info.get('Nombre'):
+                        nombre_proveedor = prov_info['Nombre']
                 
                 # Método de pago principal representativo para movimientos_inventario
                 id_metodo_principal = metodos_pago_list[0]['id_metodo'] if metodos_pago_list else (1 if tipo_compra == 'CONTADO' else None)
                 ref_principal = metodos_pago_list[0]['referencia'] if metodos_pago_list and metodos_pago_list[0]['referencia'] else None
-                
-                # Obtener nombre del proveedor si existe
-                nombre_proveedor = "Proveedor General"
-                if id_proveedor:
-                    cursor.execute("SELECT Nombre FROM proveedores WHERE ID_Proveedor = %s", (id_proveedor,))
-                    prov_info = cursor.fetchone()
-                    if prov_info and prov_info['Nombre']:
-                        nombre_proveedor = prov_info['Nombre']
                 
                 # Insertar movimiento principal (con soporte de Descuento)
                 tiene_col_descuento = _asegurar_columna_descuento_movimientos_inventario(cursor)
@@ -611,12 +665,12 @@ def admin_crear_compra():
                         id_tipo_movimiento,
                         n_factura_externa,
                         fecha,
-                        id_proveedor if id_proveedor else None,
+                        id_proveedor,
                         tipo_compra,
                         id_metodo_principal,
                         ref_principal,
                         observacion,
-                        session.get('id_empresa', 1),
+                        id_empresa,
                         id_bodega,
                         id_usuario,
                         id_usuario,
@@ -634,12 +688,12 @@ def admin_crear_compra():
                         id_tipo_movimiento,
                         n_factura_externa,
                         fecha,
-                        id_proveedor if id_proveedor else None,
+                        id_proveedor,
                         tipo_compra,
                         id_metodo_principal,
                         ref_principal,
                         observacion,
-                        session.get('id_empresa', 1),
+                        id_empresa,
                         id_bodega,
                         id_usuario,
                         id_usuario,
@@ -692,10 +746,9 @@ def admin_crear_compra():
                 # SI QUEDÓ SALDO PENDIENTE, GENERAR CUENTA POR PAGAR
                 if saldo_pendiente > 0 and id_proveedor:
                     if not fecha_vencimiento:
-                        from datetime import datetime, timedelta
                         try:
                             fecha_compra = datetime.strptime(fecha, '%Y-%m-%d')
-                        except:
+                        except Exception:
                             fecha_compra = datetime.today()
                         fecha_vencimiento = (fecha_compra + timedelta(days=30)).strftime('%Y-%m-%d')
                     
@@ -717,7 +770,7 @@ def admin_crear_compra():
                         fecha_vencimiento,
                         id_tipo_movimiento,
                         total_compra,
-                        session.get('id_empresa', 1),
+                        id_empresa,
                         saldo_pendiente,
                         id_usuario,
                         estado_cxp
@@ -744,22 +797,30 @@ def admin_crear_compra():
                     cursor.execute("""
                         UPDATE proveedores 
                         SET Saldo_Pendiente = COALESCE(Saldo_Pendiente, 0) + %s
-                        WHERE ID_Proveedor = %s
-                    """, (saldo_pendiente, id_proveedor))
+                        WHERE ID_Proveedor = %s AND ID_Empresa = %s
+                    """, (saldo_pendiente, id_proveedor, id_empresa))
                     
+                    # Auto-compensación aislada con SAVEPOINT para evitar escrituras parciales
                     try:
                         from helpers.cruce_cuentas import procesar_compensacion_vinculada
+                        cursor.execute("SAVEPOINT cruce_compra")
                         res_cruce = procesar_compensacion_vinculada(
                             cursor,
                             id_proveedor=id_proveedor,
-                            id_empresa=session.get('id_empresa', 1),
+                            id_empresa=id_empresa,
                             id_usuario=id_usuario,
                             observacion=f"Compensación automática por Compra #{id_movimiento}"
                         )
+                        cursor.execute("RELEASE SAVEPOINT cruce_compra")
                         if res_cruce.get('success') and res_cruce.get('monto_compensado', 0) > 0:
                             flash(f"ℹ️ {res_cruce.get('mensaje')}", "info")
-                    except Exception as e_cruce:
-                        logging.error(f"Error en auto-compensación cruce en compra: {e_cruce}")
+                    except Exception:
+                        try:
+                            cursor.execute("ROLLBACK TO SAVEPOINT cruce_compra")
+                            cursor.execute("RELEASE SAVEPOINT cruce_compra")
+                        except Exception:
+                            logger.exception("Error al revertir SAVEPOINT cruce_compra en compra #%s", id_movimiento)
+                        logger.exception("Error en auto-compensación cruce en compra #%s", id_movimiento)
                 
                 # REGISTRAR SALIDAS EN CAJA FÍSICA SI HUBO PAGOS EN EFECTIVO
                 if monto_efectivo > 0:
@@ -774,9 +835,8 @@ def admin_crear_compra():
                         f"COMPRA-{id_movimiento}",
                         id_usuario
                     ))
-                    print(f" Se registró salida en caja_movimientos por C${monto_efectivo:,.2f} para Compra #{id_movimiento}")
                 
-                if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+                if is_ajax:
                     return jsonify({
                         'success': True,
                         'message': f'Compra #{id_movimiento} creada exitosamente',
@@ -784,18 +844,17 @@ def admin_crear_compra():
                         'redirect_url': url_for('admin.admin_compras_entradas')
                     })
                 
-                flash(f'Compra creada exitosamente', 'success')
+                flash('Compra creada exitosamente', 'success')
                 return redirect(url_for('admin.admin_compras_entradas'))
                 
-    except Exception as e:
-        print(f"Error completo al crear compra: {str(e)}")
-        print(f"Traceback: {traceback.format_exc()}")
-        if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+    except Exception:
+        logger.exception("Error al crear compra")
+        if is_ajax:
             return jsonify({
                 'success': False,
-                'error': f'Error al crear compra: {str(e)}'
-            }), 400
-        flash(f'Error al crear compra: {str(e)}', 'error')
+                'error': 'Ocurrió un error al registrar la compra.'
+            }), 500
+        flash('Error al registrar la compra.', 'danger')
         return redirect(url_for('admin.admin_crear_compra'))
 
 @admin_bp.route('/compras/productos-por-categoria/<int:id_categoria>')
@@ -805,25 +864,42 @@ def obtener_productos_por_categoria_compra(id_categoria):
     Obtiene productos filtrados por categoría y bodega usando inventario_bodega evitando duplicados
     """
     try:
-        id_empresa = session.get('id_empresa', 1)
+        id_empresa = get_empresa_id()
         id_bodega = request.args.get('id_bodega', type=int)
         
-        with get_db_cursor(True) as cursor:
+        with get_db_cursor(commit=False) as cursor:
             nombre_bodega = None
+            bodega_valida = False
             if id_bodega and id_bodega > 0:
-                cursor.execute("SELECT Nombre FROM bodegas WHERE ID_Bodega = %s", (id_bodega,))
+                cursor.execute(
+                    "SELECT Nombre FROM bodegas WHERE ID_Bodega = %s AND ID_Empresa = %s",
+                    (id_bodega, id_empresa)
+                )
                 b_row = cursor.fetchone()
                 if b_row:
                     nombre_bodega = b_row['Nombre']
+                    bodega_valida = True
 
-            join_bodega = "LEFT JOIN inventario_bodega ib ON p.ID_Producto = ib.ID_Producto AND ib.ID_Bodega = %s" if (id_bodega and id_bodega > 0) else "LEFT JOIN inventario_bodega ib ON p.ID_Producto = ib.ID_Producto"
-            where_clauses = ["p.Estado = 'activo'", "(p.ID_Empresa = %s OR p.ID_Empresa IS NULL)"]
-            params = [id_bodega] if (id_bodega and id_bodega > 0) else []
-            params.append(id_empresa)
+            if bodega_valida:
+                join_bodega = "LEFT JOIN inventario_bodega ib ON p.ID_Producto = ib.ID_Producto AND ib.ID_Bodega = %s"
+                params = [id_bodega, id_empresa]
+            else:
+                join_bodega = """
+                    LEFT JOIN inventario_bodega ib ON p.ID_Producto = ib.ID_Producto
+                    LEFT JOIN bodegas b_inv ON ib.ID_Bodega = b_inv.ID_Bodega AND b_inv.ID_Empresa = %s
+                """
+                params = [id_empresa, id_empresa]
 
+            where_clauses = ["LOWER(p.Estado) = 'activo'", "p.ID_Empresa = %s"]
             if id_categoria != 0:
                 where_clauses.append("p.ID_Categoria = %s")
                 params.append(id_categoria)
+
+            existencias_expr = (
+                "COALESCE(SUM(ib.Existencias), 0)"
+                if bodega_valida
+                else "COALESCE(SUM(CASE WHEN b_inv.ID_Bodega IS NOT NULL THEN ib.Existencias ELSE 0 END), 0)"
+            )
 
             query = f"""
                 SELECT 
@@ -834,7 +910,7 @@ def obtener_productos_por_categoria_compra(id_categoria):
                     COALESCE(c.Descripcion, 'Sin categoría') as Categoria,
                     COALESCE(um.Descripcion, 'Unidad') as Unidad_Medida,
                     COALESCE(um.Abreviatura, 'und') as Simbolo_Medida,
-                    COALESCE(SUM(ib.Existencias), 0) as Existencias
+                    {existencias_expr} as Existencias
                 FROM productos p
                 LEFT JOIN categorias_producto c ON p.ID_Categoria = c.ID_Categoria
                 LEFT JOIN unidades_medida um ON p.Unidad_Medida = um.ID_Unidad
@@ -855,15 +931,15 @@ def obtener_productos_por_categoria_compra(id_categoria):
                 'categoria': p['Categoria'],
                 'unidad_medida': p['Unidad_Medida'],
                 'simbolo_medida': p['Simbolo_Medida'] or 'und',
-                'id_bodega': id_bodega,
+                'id_bodega': id_bodega if bodega_valida else None,
                 'nombre_bodega': nombre_bodega
             } for p in productos]
             
             return jsonify(productos_list)
             
-    except Exception as e:
-        print(f"❌ Error al obtener productos: {str(e)}")
-        return jsonify({'error': str(e)}), 500
+    except Exception:
+        logger.exception("Error al obtener productos por categoría %s", id_categoria)
+        return jsonify({'error': 'Error al obtener productos.'}), 500
 
 @admin_bp.route('/compras/verificar-existencias/<int:id_producto>')
 @admin_required
@@ -872,17 +948,23 @@ def verificar_existencias_producto(id_producto):
     Verifica existencias de un producto en una bodega específica usando inventario_bodega
     """
     try:
-        id_empresa = session.get('id_empresa', 1)
+        id_empresa = get_empresa_id()
         id_bodega = request.args.get('id_bodega', type=int)
         
-        with get_db_cursor(True) as cursor:
+        with get_db_cursor(commit=False) as cursor:
             nombre_bodega = None
+            bodega_valida = False
             if id_bodega and id_bodega > 0:
-                cursor.execute("SELECT Nombre FROM bodegas WHERE ID_Bodega = %s", (id_bodega,))
+                cursor.execute(
+                    "SELECT Nombre FROM bodegas WHERE ID_Bodega = %s AND ID_Empresa = %s",
+                    (id_bodega, id_empresa)
+                )
                 bodega_row = cursor.fetchone()
                 if bodega_row:
                     nombre_bodega = bodega_row['Nombre']
-                
+                    bodega_valida = True
+
+            if bodega_valida:
                 cursor.execute("""
                     SELECT 
                         p.ID_Producto,
@@ -896,8 +978,8 @@ def verificar_existencias_producto(id_producto):
                     LEFT JOIN inventario_bodega ib ON p.ID_Producto = ib.ID_Producto 
                         AND ib.ID_Bodega = %s
                     WHERE p.ID_Producto = %s 
-                    AND (p.ID_Empresa = %s OR p.ID_Empresa IS NULL)
-                    AND p.Estado = 'activo'
+                      AND p.ID_Empresa = %s
+                      AND LOWER(p.Estado) = 'activo'
                     GROUP BY p.ID_Producto, p.Descripcion, p.Precio_Mercado, um.Descripcion, um.Abreviatura
                 """, (id_bodega, id_producto, id_empresa))
             else:
@@ -910,16 +992,18 @@ def verificar_existencias_producto(id_producto):
                         COALESCE(um.Abreviatura, 'und') as Simbolo_Medida,
                         COALESCE((
                             SELECT SUM(ib.Existencias) 
-                            FROM inventario_bodega ib 
+                            FROM inventario_bodega ib
+                            INNER JOIN bodegas b ON ib.ID_Bodega = b.ID_Bodega
                             WHERE ib.ID_Producto = p.ID_Producto
+                              AND b.ID_Empresa = %s
                         ), 0) as Existencias
                     FROM productos p
                     LEFT JOIN unidades_medida um ON p.Unidad_Medida = um.ID_Unidad
                     WHERE p.ID_Producto = %s 
-                    AND (p.ID_Empresa = %s OR p.ID_Empresa IS NULL)
-                    AND p.Estado = 'activo'
+                      AND p.ID_Empresa = %s
+                      AND LOWER(p.Estado) = 'activo'
                     GROUP BY p.ID_Producto, p.Descripcion, p.Precio_Mercado, um.Descripcion, um.Abreviatura
-                """, (id_producto, id_empresa))
+                """, (id_empresa, id_producto, id_empresa))
             
             producto = cursor.fetchone()
             
@@ -931,25 +1015,24 @@ def verificar_existencias_producto(id_producto):
                     'precio_venta': float(producto['Precio_Venta']),
                     'unidad_medida': producto['Unidad_Medida'],
                     'simbolo_medida': producto['Simbolo_Medida'] or 'und',
-                    'id_bodega': id_bodega,
+                    'id_bodega': id_bodega if bodega_valida else None,
                     'nombre_bodega': nombre_bodega
                 })
             else:
                 return jsonify({'error': 'Producto no encontrado'}), 404
                 
-    except Exception as e:
-        print(f"❌ Error al verificar existencias: {str(e)}")
-        return jsonify({'error': str(e)}), 500
+    except Exception:
+        logger.exception("Error al verificar existencias del producto %s", id_producto)
+        return jsonify({'error': 'Error al verificar existencias.'}), 500
 
 @admin_bp.route('/compras/categorias-productos')
 @admin_required
 def obtener_categorias_productos_compra():
     """
     Obtiene todas las categorías de productos
-    RUTA FUNCIONANDO: ✅
     """
     try:
-        with get_db_cursor(True) as cursor:
+        with get_db_cursor(commit=False) as cursor:
             cursor.execute("""
                 SELECT ID_Categoria, Descripcion 
                 FROM categorias_producto 
@@ -964,33 +1047,9 @@ def obtener_categorias_productos_compra():
             
             return jsonify(categorias_list)
             
-    except Exception as e:
-        print(f"❌ Error al obtener categorías: {str(e)}")
-        return jsonify({'error': str(e)}), 500
-
-def obtener_id_bodega_empresa(id_empresa=None):
-    """
-    Obtiene el ID de la bodega principal de una empresa
-    FUNCIÓN AUXILIAR: ✅
-    """
-    if id_empresa is None:
-        id_empresa = session.get('id_empresa', 1)
-    
-    try:
-        with get_db_cursor(True) as cursor:
-            cursor.execute("""
-                SELECT ID_Bodega 
-                FROM bodegas 
-                WHERE ID_Empresa = %s 
-                AND Estado = 1
-                LIMIT 1
-            """, (id_empresa,))
-            
-            result = cursor.fetchone()
-            return result['ID_Bodega'] if result else None
-    except Exception as e:
-        print(f"❌ Error al obtener bodega: {str(e)}")
-        return None
+    except Exception:
+        logger.exception("Error al obtener categorías de productos")
+        return jsonify({'error': 'Error al obtener categorías.'}), 500
 
 @admin_bp.route('/compras/compras-entradas/anular/<int:id_movimiento>', methods=['GET', 'POST'])
 @admin_bp.route('/compras/anular/<int:id_movimiento>', methods=['GET', 'POST'])
@@ -999,7 +1058,7 @@ def obtener_id_bodega_empresa(id_empresa=None):
 def admin_anular_compra(id_movimiento):
     """Anular una compra existente - REVIERTE INVENTARIO, CAJA Y CUENTAS POR PAGAR"""
     
-    # Detectar si la petición es AJAX o espera JSON
+    id_empresa = get_empresa_id()
     is_ajax = (
         request.headers.get('X-Requested-With') == 'XMLHttpRequest' or
         request.is_json or
@@ -1019,6 +1078,7 @@ def admin_anular_compra(id_movimiento):
                         mi.Tipo_Compra,
                         mi.Estado,
                         mi.ID_Bodega,
+                        mi.ID_Proveedor,
                         p.Nombre as Proveedor,
                         b.Nombre as Bodega,
                         COALESCE((
@@ -1035,7 +1095,8 @@ def admin_anular_compra(id_movimiento):
                     LEFT JOIN proveedores p ON mi.ID_Proveedor = p.ID_Proveedor
                     LEFT JOIN bodegas b ON mi.ID_Bodega = b.ID_Bodega
                     WHERE mi.ID_Movimiento = %s
-                """, (id_movimiento,))
+                      AND mi.ID_Empresa = %s
+                """, (id_movimiento, id_empresa))
                 
                 compra = cursor.fetchone()
                 
@@ -1076,19 +1137,14 @@ def admin_anular_compra(id_movimiento):
                             'necesita': cantidad_a_retirar
                         })
                 
-                # Verificar cuenta por pagar asociada
-                condiciones_cxp_get = ["ID_Movimiento = %s"]
-                params_cxp_get = [id_movimiento]
-                if compra.get('N_Factura_Externa') and compra.get('ID_Proveedor'):
-                    condiciones_cxp_get.append("(Num_Documento = %s AND ID_Proveedor = %s)")
-                    params_cxp_get.extend([compra['N_Factura_Externa'], compra['ID_Proveedor']])
-
-                cursor.execute(f"""
+                # Verificar cuenta por pagar asociada estrictamente por ID_Movimiento
+                cursor.execute("""
                     SELECT ID_Cuenta, Saldo_Pendiente, Estado 
                     FROM cuentas_por_pagar 
-                    WHERE ({' OR '.join(condiciones_cxp_get)})
+                    WHERE ID_Movimiento = %s
+                      AND ID_Empresa = %s
                       AND Estado != 'Anulada'
-                """, tuple(params_cxp_get))
+                """, (id_movimiento, id_empresa))
                 cxp_rows_get = cursor.fetchall() or []
                 tiene_cxp = len(cxp_rows_get) > 0 or (compra['Tipo_Compra'] == 'CREDITO')
                 saldo_cxp = sum(float(r['Saldo_Pendiente'] or 0) for r in cxp_rows_get)
@@ -1163,49 +1219,29 @@ def admin_anular_compra(id_movimiento):
                 
                 return jsonify(datos_respuesta)
                 
-        except Exception as e:
-            print(f"Error en GET anular compra {id_movimiento}: {str(e)}")
-            import traceback
-            traceback.print_exc()
-            return jsonify({'success': False, 'error': f'Error al obtener datos: {str(e)}'}), 500
+        except Exception:
+            logger.exception("Error en GET anular compra %s", id_movimiento)
+            return jsonify({'success': False, 'error': 'Error al obtener los datos de la compra.'}), 500
     
     # Si es POST, procesar la anulación CON REVERSIÓN DE INVENTARIO
     elif request.method == 'POST':
         try:
-            # Obtener datos del formulario o JSON
-            id_usuario_anulacion = getattr(current_user, 'id', None) or session.get('user_id')
+            id_usuario = current_user.id
             
             data_json = request.get_json(silent=True) if request.is_json else {}
             if not isinstance(data_json, dict):
                 data_json = {}
                 
-            motivo_anulacion = data_json.get('motivo_anulacion', '').strip()
+            motivo_anulacion = (data_json.get('motivo_anulacion') or '').strip()
             if not motivo_anulacion:
-                motivo_anulacion = request.form.get('motivo_anulacion', '').strip()
-            
-            # Validaciones básicas
-            if not id_usuario_anulacion:
-                error_msg = 'Error: No se especificó el usuario que realiza la anulación'
-                if is_ajax:
-                    return jsonify({'success': False, 'error': error_msg}), 401
-                flash(error_msg, 'error')
-                return redirect(url_for('admin.admin_compras_entradas'))
-            
-            try:
-                id_usuario = int(id_usuario_anulacion)
-            except (ValueError, TypeError):
-                error_msg = 'Error: ID de usuario inválido'
-                if is_ajax:
-                    return jsonify({'success': False, 'error': error_msg}), 400
-                flash(error_msg, 'error')
-                return redirect(url_for('admin.admin_compras_entradas'))
+                motivo_anulacion = (request.form.get('motivo_anulacion') or '').strip()
             
             if not motivo_anulacion:
                 motivo_anulacion = f"Compra anulada por usuario ID {id_usuario}"
             
-            # 🔥 TRANSACCIÓN COMPLETA - Modifica inventario_bodega, cuentas por pagar y caja
+            # TRANSACCIÓN COMPLETA - Modifica inventario_bodega, cuentas por pagar y caja
             with get_db_cursor(commit=True) as cursor:
-                # 1. Verificar que el movimiento existe, está activo y obtener datos
+                # 1. Verificar que el movimiento existe, pertenece a la empresa y está activo
                 cursor.execute("""
                     SELECT 
                         mi.ID_Movimiento,
@@ -1222,21 +1258,50 @@ def admin_anular_compra(id_movimiento):
                         ), 0) as Total_Compra
                     FROM movimientos_inventario mi
                     WHERE mi.ID_Movimiento = %s
+                      AND mi.ID_Empresa = %s
                     FOR UPDATE
-                """, (id_movimiento,))
+                """, (id_movimiento, id_empresa))
                 
                 movimiento = cursor.fetchone()
                 
                 if not movimiento:
-                    raise Exception('Compra no encontrada')
+                    raise _CompraValidationError('Compra no encontrada o no pertenece a su empresa.')
                 
                 if movimiento['Estado'] != 'Activa':
-                    raise Exception(f'La compra ya está {movimiento["Estado"].lower()}')
+                    raise _CompraValidationError(f'La compra ya está {movimiento["Estado"].lower()}.')
                 
                 n_factura_externa = movimiento['N_Factura_Externa']
                 total_compra = float(movimiento['Total_Compra'] or 0)
                 id_bodega = movimiento['ID_Bodega']
                 id_proveedor = movimiento['ID_Proveedor']
+
+                # 1.1 Bloquear CxP estrictamente por ID_Movimiento y verificar si tiene pagos/abonos registrados
+                cursor.execute("""
+                    SELECT ID_Cuenta, Saldo_Pendiente, Monto_Movimiento, Estado, ID_Proveedor 
+                    FROM cuentas_por_pagar 
+                    WHERE ID_Movimiento = %s
+                      AND ID_Empresa = %s
+                    FOR UPDATE
+                """, (id_movimiento, id_empresa))
+                cuentas_pagar = cursor.fetchall() or []
+
+                cxp_activas_ids = [cp['ID_Cuenta'] for cp in cuentas_pagar if cp['Estado'] != 'Anulada']
+                if cxp_activas_ids:
+                    placeholders = ','.join(['%s'] * len(cxp_activas_ids))
+                    cursor.execute(
+                        f"SELECT COUNT(*) AS cnt FROM pagos_cuentaspagar WHERE ID_Cuenta IN ({placeholders})",
+                        tuple(cxp_activas_ids)
+                    )
+                    pagos_cnt = int((cursor.fetchone() or {}).get('cnt') or 0)
+                    cursor.execute(
+                        f"SELECT COUNT(*) AS cnt FROM abonos_proveedores_detalle WHERE ID_CuentaPagar IN ({placeholders})",
+                        tuple(cxp_activas_ids)
+                    )
+                    abonos_cnt = int((cursor.fetchone() or {}).get('cnt') or 0)
+                    if pagos_cnt > 0 or abonos_cnt > 0:
+                        raise _CompraValidationError(
+                            'No se puede anular la compra porque su cuenta por pagar ya tiene pagos o abonos registrados.'
+                        )
                 
                 # 2. Obtener los detalles de la compra (productos y cantidades)
                 cursor.execute("""
@@ -1254,13 +1319,13 @@ def admin_anular_compra(id_movimiento):
                 detalles = cursor.fetchall()
                 
                 if not detalles:
-                    raise Exception('No se encontraron productos en esta compra')
+                    raise _CompraValidationError('No se encontraron productos en esta compra.')
                 
-                # 3. 🔥 REVERTIR EL INVENTARIO - ACTUALIZAR Existencias en inventario_bodega
+                # 3. REVERTIR EL INVENTARIO - ACTUALIZAR Existencias en inventario_bodega
                 productos_actualizados = []
                 tiene_auditoria = False
                 try:
-                    cursor.execute("SELECT 1 FROM information_schema.tables WHERE table_name = 'auditoria_inventario' LIMIT 1")
+                    cursor.execute("SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'auditoria_inventario' LIMIT 1")
                     tiene_auditoria = cursor.fetchone() is not None
                 except Exception:
                     tiene_auditoria = False
@@ -1270,7 +1335,6 @@ def admin_anular_compra(id_movimiento):
                     cantidad = float(detalle['Cantidad'])
                     nombre_producto = detalle['Descripcion']
                     
-                    # Obtener existencias actuales del producto en la bodega (con lock)
                     cursor.execute("""
                         SELECT Existencias 
                         FROM inventario_bodega 
@@ -1281,20 +1345,16 @@ def admin_anular_compra(id_movimiento):
                     inventario = cursor.fetchone()
                     
                     if not inventario:
-                        raise Exception(
+                        raise _CompraValidationError(
                             f"No se puede anular la compra. El producto '{nombre_producto}' "
                             f"no tiene registro de inventario en la bodega #{id_bodega}. "
                             f"Debe tener existencias para poder retirar {cantidad} unidades."
                         )
-                    else:
-                        existencias_actuales = float(inventario['Existencias'])
-                    
-                    # 🔥 RESTAR la cantidad (esto es lo que QUITA del inventario)
+                    existencias_actuales = float(inventario['Existencias'])
                     nuevas_existencias = existencias_actuales - cantidad
                     
-                    # Validar que no quede existencias negativo
                     if nuevas_existencias < 0:
-                        raise Exception(
+                        raise _CompraValidationError(
                             f"⚠️ Existencias insuficientes para anular la compra.\n"
                             f"Producto: {nombre_producto}\n"
                             f"Existencias actuales en bodega: {existencias_actuales}\n"
@@ -1303,7 +1363,6 @@ def admin_anular_compra(id_movimiento):
                             f"Sugerencia: Revise si este producto ya fue vendido o trasladado."
                         )
                     
-                    # 🔥 ACTUALIZAR inventario_bodega (RESTAR las existencias)
                     cursor.execute("""
                         UPDATE inventario_bodega 
                         SET Existencias = %s
@@ -1326,8 +1385,8 @@ def admin_anular_compra(id_movimiento):
                                 VALUES (%s, %s, 'ANULACION_COMPRA', %s, %s, %s, %s, %s, NOW())
                             """, (id_producto, id_bodega, -cantidad, existencias_actuales, nuevas_existencias, 
                                   f"Anulación compra #{id_movimiento}", id_usuario))
-                        except Exception as e:
-                            print(f"Nota: No se pudo registrar en auditoría: {e}")
+                        except Exception:
+                            logger.warning("No se pudo registrar auditoría de inventario para compra #%s", id_movimiento)
                 
                 # 4. Actualizar observación con el motivo de anulación y detalle de inventario
                 resumen_inventario = "\n".join([
@@ -1356,24 +1415,10 @@ def admin_anular_compra(id_movimiento):
                         ID_Usuario_Modificacion = %s,
                         Fecha_Modificacion = NOW(),
                         Observacion = %s
-                    WHERE ID_Movimiento = %s
-                """, (id_usuario, nueva_observacion, id_movimiento))
+                    WHERE ID_Movimiento = %s AND ID_Empresa = %s
+                """, (id_usuario, nueva_observacion, id_movimiento, id_empresa))
                 
-                # 5.1 Revertir cuentas por pagar asociadas y descontar saldo del proveedor
-                condiciones_cxp_post = ["ID_Movimiento = %s"]
-                params_cxp_post = [id_movimiento]
-                if n_factura_externa and id_proveedor:
-                    condiciones_cxp_post.append("(Num_Documento = %s AND ID_Proveedor = %s)")
-                    params_cxp_post.extend([n_factura_externa, id_proveedor])
-
-                cursor.execute(f"""
-                    SELECT ID_Cuenta, Saldo_Pendiente, Monto_Movimiento, Estado, ID_Proveedor 
-                    FROM cuentas_por_pagar 
-                    WHERE ({' OR '.join(condiciones_cxp_post)})
-                    FOR UPDATE
-                """, tuple(params_cxp_post))
-                cuentas_pagar = cursor.fetchall() or []
-
+                # 5.1 Revertir cuentas por pagar asociadas (enlazadas estrictamente por ID_Movimiento)
                 total_saldo_descontado = 0.0
                 id_prov_afectado = id_proveedor
 
@@ -1390,12 +1435,9 @@ def admin_anular_compra(id_movimiento):
                             SET Estado = 'Anulada',
                                 Saldo_Pendiente = 0,
                                 Observacion = CONCAT(COALESCE(Observacion, ''), '\n[ANULADA por anulación de Compra #%s]')
-                            WHERE ID_Cuenta = %s
-                        """, (id_movimiento, cp['ID_Cuenta']))
+                            WHERE ID_Cuenta = %s AND ID_Empresa = %s
+                        """, (id_movimiento, cp['ID_Cuenta'], id_empresa))
 
-                # Si no se encontraron cuentas por pagar pero la compra fue a CRÉDITO,
-                # el valor de la compra incrementó el saldo adeudado del proveedor en su creación,
-                # por lo que debe descontarse directamente.
                 if not cuentas_pagar and movimiento.get('Tipo_Compra') == 'CREDITO' and total_compra > 0:
                     total_saldo_descontado = total_compra
 
@@ -1406,26 +1448,30 @@ def admin_anular_compra(id_movimiento):
                         cursor.execute("""
                             UPDATE proveedores 
                             SET Saldo_Pendiente = GREATEST(0, COALESCE(Saldo_Pendiente, 0) - %s)
-                            WHERE ID_Proveedor = %s
-                        """, (total_saldo_descontado, id_prov_afectado))
+                            WHERE ID_Proveedor = %s AND ID_Empresa = %s
+                        """, (total_saldo_descontado, id_prov_afectado, id_empresa))
 
-                    # Sincronización exacta con la suma de cuentas por pagar activas restantes
                     cursor.execute("""
                         SELECT COALESCE(SUM(Saldo_Pendiente), 0) as Saldo_Real
                         FROM cuentas_por_pagar
-                        WHERE ID_Proveedor = %s AND Estado IN ('Pendiente', 'Parcial', 'Vencida')
-                    """, (id_prov_afectado,))
+                        WHERE ID_Proveedor = %s
+                          AND ID_Empresa = %s
+                          AND Estado IN ('Pendiente', 'Parcial', 'Vencida')
+                    """, (id_prov_afectado, id_empresa))
                     row_real = cursor.fetchone()
                     if row_real is not None:
                         saldo_real_calc = float(row_real['Saldo_Real'] or 0.0)
                         cursor.execute("""
                             UPDATE proveedores 
                             SET Saldo_Pendiente = %s
-                            WHERE ID_Proveedor = %s
-                        """, (saldo_real_calc, id_prov_afectado))
+                            WHERE ID_Proveedor = %s AND ID_Empresa = %s
+                        """, (saldo_real_calc, id_prov_afectado, id_empresa))
                         saldo_proveedor_actualizado = saldo_real_calc
                     else:
-                        cursor.execute("SELECT Saldo_Pendiente FROM proveedores WHERE ID_Proveedor = %s", (id_prov_afectado,))
+                        cursor.execute(
+                            "SELECT Saldo_Pendiente FROM proveedores WHERE ID_Proveedor = %s AND ID_Empresa = %s",
+                            (id_prov_afectado, id_empresa)
+                        )
                         row_p = cursor.fetchone()
                         if row_p:
                             saldo_proveedor_actualizado = float(row_p['Saldo_Pendiente'] or 0.0)
@@ -1440,24 +1486,12 @@ def admin_anular_compra(id_movimiento):
                     WHERE Referencia_Documento = %s AND Estado = 'ACTIVO'
                 """, (id_usuario, f"Anulación de compra #{id_movimiento}", f"COMPRA-{id_movimiento}"))
                 
-                # 6. Registrar en bitácora
-                try:
-                    cursor.execute("""
-                        INSERT INTO bitacora 
-                        (ID_Usuario, Fecha, Modulo, Accion, IP_Acceso, Detalle)
-                        VALUES (%s, NOW(), 'COMPRAS', 'ANULACION_COMPRA', %s, %s)
-                    """, (id_usuario, request.remote_addr or '127.0.0.1', 
-                          f"Compra #{id_movimiento} anulada. Se retiraron {len(detalles)} productos del inventario_bodega"))
-                except Exception as e:
-                    print(f"Nota: No se pudo registrar en bitácora: {e}")
-                
-                # 7. Mensaje de éxito DETALLADO
+                # 6. Mensaje de éxito DETALLADO (escapando todos los valores dinámicos para prevenir XSS)
                 resumen_html = "<br>".join([
-                    f"• {p['producto']}: {p['cantidad_retirada']} unidades (existencias: {p['existencias_anteriores']} → {p['existencias_nuevas']})"
+                    f"• {escape(p['producto'])}: {p['cantidad_retirada']} unidades (existencias: {p['existencias_anteriores']} → {p['existencias_nuevas']})"
                     for p in productos_actualizados
                 ])
                 
-                from markupsafe import Markup
                 detalle_saldo_prov = ""
                 if total_saldo_descontado > 0:
                     detalle_saldo_prov = f"• Saldo descontado a proveedor: <strong>C${total_saldo_descontado:,.2f}</strong><br>"
@@ -1467,11 +1501,11 @@ def admin_anular_compra(id_movimiento):
                 mensaje = Markup(
                     f"✅ <strong>Compra anulada exitosamente</strong><br>"
                     f"• Número de compra: #{id_movimiento}<br>"
-                    f"• Factura: {n_factura_externa or 'N/A'}<br>"
+                    f"• Factura: {escape(n_factura_externa or 'N/A')}<br>"
                     f"• Total compra: C${total_compra:,.2f}<br>"
                     f"{detalle_saldo_prov}"
                     f"• Productos retirados del inventario: {len(detalles)}<br>"
-                    f"• Motivo: {motivo_anulacion[:100]}<br><br>"
+                    f"• Motivo: {escape(motivo_anulacion[:100])}<br><br>"
                     f"<strong>📦 Detalle de inventario actualizado (tabla inventario_bodega):</strong><br>"
                     f"{resumen_html}<br>"
                     f"<span class='text-success'>✓ Se ha actualizado correctamente el campo Existencias en inventario_bodega</span>"
@@ -1490,18 +1524,19 @@ def admin_anular_compra(id_movimiento):
             
             return redirect(url_for('admin.admin_compras_entradas'))
             
-        except Exception as e:
-            print(f"Error al anular compra {id_movimiento}: {str(e)}")
-            import traceback
-            traceback.print_exc()
-            
+        except _CompraValidationError as ve:
+            if is_ajax:
+                return jsonify({'success': False, 'error': str(ve)}), 400
+            flash(f'❌ {str(ve)}', 'danger')
+            return redirect(url_for('admin.admin_compras_entradas'))
+        except Exception:
+            logger.exception("Error al anular compra #%s", id_movimiento)
             if is_ajax:
                 return jsonify({
                     'success': False,
-                    'error': str(e)
-                }), 400
-                
-            flash(f'❌ Error al anular compra: {str(e)}', 'error')
+                    'error': 'Ocurrió un error interno al anular la compra.'
+                }), 500
+            flash('❌ Ocurrió un error al anular la compra.', 'danger')
             return redirect(url_for('admin.admin_compras_entradas'))
 
 @admin_bp.route('/admin/compras/detalle-completo/<int:id_movimiento>', methods=['GET'])
@@ -1509,17 +1544,16 @@ def admin_anular_compra(id_movimiento):
 @bitacora_decorator("COMPRAS-ENTRADAS-DETALLE-COMPLETO")
 def admin_detalle_compra_completo(id_movimiento):
     try:
-        # Obtener ID de empresa desde la sesión
-        id_empresa = session.get('id_empresa', 1)
+        id_empresa = get_empresa_id()
         
-        with get_db_cursor(True) as cursor:
+        with get_db_cursor(commit=False) as cursor:
             tiene_col_descuento = _asegurar_columna_descuento_movimientos_inventario(cursor)
             campo_descuento = "COALESCE(mi.Descuento, 0) as Descuento," if tiene_col_descuento else "0 as Descuento,"
             # 1. Obtener información general del movimiento de compra
             cursor.execute(f"""
                 SELECT 
                     mi.ID_Movimiento,
-                    DATE_FORMAT(mi.Fecha, '%d/%m/%Y') as Fecha_Formateada,
+                    DATE_FORMAT(mi.Fecha, '%%d/%%m/%%Y') as Fecha_Formateada,
                     mi.Fecha as Fecha_Original,
                     mi.N_Factura_Externa,
                     mi.Observacion,
@@ -1553,7 +1587,7 @@ def admin_detalle_compra_completo(id_movimiento):
                     e.Telefono as Telefono_Empresa,
                     -- Formatear tipo de compra
                     CASE 
-                        WHEN mi.Tipo_Compra = 'Crédito' THEN 'CRÉDITO'
+                        WHEN UPPER(mi.Tipo_Compra) = 'CREDITO' THEN 'CRÉDITO'
                         ELSE 'CONTADO'
                     END as Tipo_Compra_Formateado,
                     -- Estado formateado
@@ -1587,7 +1621,7 @@ def admin_detalle_compra_completo(id_movimiento):
             movimiento = cursor.fetchone()
             
             if not movimiento:
-                flash('Compra no encontrada o no pertenece a su empresa', 'error')
+                flash('Compra no encontrada o no pertenece a su empresa.', 'danger')
                 return redirect(url_for('admin.admin_compras_entradas'))
             
             # 2. Obtener detalles de los productos comprados (únicamente Costo_Unitario de compra)
@@ -1622,8 +1656,8 @@ def admin_detalle_compra_completo(id_movimiento):
                     Monto_Movimiento,
                     Saldo_Pendiente
                 FROM cuentas_por_pagar 
-                WHERE ID_Movimiento = %s
-            """, (id_movimiento,))
+                WHERE ID_Movimiento = %s AND ID_Empresa = %s
+            """, (id_movimiento, id_empresa))
             
             cuenta_por_pagar = cursor.fetchone()
             
@@ -1653,9 +1687,8 @@ def admin_detalle_compra_completo(id_movimiento):
                 now=datetime.now().date()
             )
             
-    except Exception as e:
-        print(f"Error al cargar detalle completo de compra: {str(e)}")
-        print(f"Error detallado: {traceback.format_exc()}")
-        flash(f'Error al cargar detalles: {str(e)}', 'error')
+    except Exception:
+        logger.exception("Error al cargar detalle completo de compra #%s", id_movimiento)
+        flash('Error al cargar los detalles de la compra.', 'danger')
         return redirect(url_for('admin.admin_compras_entradas'))
 

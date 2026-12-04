@@ -1,47 +1,97 @@
 # -*- coding: utf-8 -*-
-from decimal import Decimal
-import traceback
-from flask import render_template, redirect, session, url_for, request, flash, jsonify
-from flask_login import current_user, login_required
+import logging
+from flask import render_template, redirect, url_for, request, flash, jsonify
+from flask_login import current_user
 from datetime import date, datetime, time, timedelta
 from config.database import get_db_cursor
 from auth.decorators import admin_required, admin_or_bodega_required
 from helpers.bitacora import bitacora_decorator
 from .. import admin_bp
+from ..utils import get_empresa_id
+
+logger = logging.getLogger(__name__)
+_FACTURACION_RUTA_TIENE_DESCUENTO = None
+
+
+def _liberar_vehiculo_si_libre(cursor, id_vehiculo, empresa_id, excluir_asignacion_id=None):
+    """Marca un vehículo como Disponible solo si ninguna otra asignación activa lo utiliza."""
+    if not id_vehiculo:
+        return
+    if excluir_asignacion_id is not None:
+        cursor.execute("""
+            SELECT COUNT(*) AS en_uso
+            FROM asignacion_vendedores
+            WHERE ID_Vehiculo = %s
+              AND Estado = 'Activa'
+              AND ID_Empresa = %s
+              AND ID_Asignacion != %s
+        """, (id_vehiculo, empresa_id, excluir_asignacion_id))
+    else:
+        cursor.execute("""
+            SELECT COUNT(*) AS en_uso
+            FROM asignacion_vendedores
+            WHERE ID_Vehiculo = %s
+              AND Estado = 'Activa'
+              AND ID_Empresa = %s
+        """, (id_vehiculo, empresa_id))
+    row = cursor.fetchone() or {}
+    if int(row.get('en_uso') or 0) == 0:
+        cursor.execute("""
+            UPDATE vehiculos
+            SET Estado = 'Disponible'
+            WHERE ID_Vehiculo = %s AND ID_Empresa = %s
+        """, (id_vehiculo, empresa_id))
+
 
 @admin_bp.route('/monitoreo-vendedores')
 @admin_required
 @bitacora_decorator("MONITOREO-VENDEDORES")
 def admin_monitoreo_vendedores():
     """Panel de monitoreo de vendedores - Vista principal y API"""
+    global _FACTURACION_RUTA_TIENE_DESCUENTO
     try:
+        id_empresa = get_empresa_id()
         vendedor_id = request.args.get('id', type=int)
-        
+
         # Si es petición API (tiene id)
         if vendedor_id:
-            with get_db_cursor(True) as cursor:
+            with get_db_cursor(commit=False) as cursor:
+                # Verificar que el vendedor exista y pertenezca a la empresa
+                cursor.execute("""
+                    SELECT ID_Usuario, NombreUsuario
+                    FROM usuarios
+                    WHERE ID_Usuario = %s AND ID_Empresa = %s
+                """, (vendedor_id, id_empresa))
+                vendedor_info = cursor.fetchone()
+                if not vendedor_info:
+                    return jsonify({
+                        'success': False,
+                        'error': 'Vendedor no encontrado'
+                    }), 404
+
                 fecha_str = request.args.get('fecha')
                 if fecha_str:
                     try:
                         fecha_consulta = datetime.strptime(fecha_str, '%Y-%m-%d').date()
                     except ValueError:
                         return jsonify({
-                            'success': False, 
+                            'success': False,
                             'error': 'Formato de fecha inválido. Use YYYY-MM-DD'
                         }), 400
                 else:
                     fecha_consulta = date.today()
-                
+
                 # Obtener asignación del vendedor (activa o finalizada en la fecha consultada)
                 cursor.execute("""
-                    SELECT av.ID_Asignacion, av.ID_Ruta, av.ID_Vehiculo, 
+                    SELECT av.ID_Asignacion, av.ID_Ruta, av.ID_Vehiculo,
                            r.Nombre_Ruta, r.Descripcion,
                            av.Fecha_Asignacion, av.Hora_Inicio, av.Hora_Fin,
                            v.Placa as VehiculoPlaca, av.Estado
                     FROM asignacion_vendedores av
                     LEFT JOIN rutas r ON av.ID_Ruta = r.ID_Ruta
                     LEFT JOIN vehiculos v ON av.ID_Vehiculo = v.ID_Vehiculo
-                    WHERE av.ID_Usuario = %s 
+                    WHERE av.ID_Usuario = %s
+                      AND av.ID_Empresa = %s
                       AND (
                         (av.Estado = 'Activa' AND DATE(av.Fecha_Asignacion) <= %s)
                         OR
@@ -50,18 +100,18 @@ def admin_monitoreo_vendedores():
                     ORDER BY CASE WHEN av.Estado = 'Activa' THEN 0 ELSE 1 END,
                              av.Fecha_Asignacion DESC, av.ID_Asignacion DESC
                     LIMIT 1
-                """, (vendedor_id, fecha_consulta, fecha_consulta, fecha_consulta))
+                """, (vendedor_id, id_empresa, fecha_consulta, fecha_consulta, fecha_consulta))
                 asignacion = cursor.fetchone()
-                
+
                 if not asignacion:
                     return jsonify({
-                        'success': False, 
+                        'success': False,
                         'error': 'El vendedor no tiene una ruta asignada en esta fecha'
                     }), 404
-                
+
                 id_asignacion = asignacion['ID_Asignacion']
                 id_ruta = asignacion.get('ID_Ruta')
-                
+
                 # CAJA EN EFECTIVO (desde movimientos_caja_ruta para la asignación, consistente con calcular_saldo_caja_ruta)
                 cursor.execute("""
                     SELECT
@@ -79,13 +129,13 @@ def admin_monitoreo_vendedores():
                 ventas_efectivo = float(caja_row.get('total_ventas_efectivo') or 0.0)
                 abonos_efectivo = float(caja_row.get('total_abonos_efectivo') or 0.0)
                 gastos_caja = float(caja_row.get('total_gastos') or 0.0)
-                
+
                 # Total de efectivo en caja = apertura + ventas_efectivo + abonos_efectivo - gastos_caja
                 caja_total = apertura + ventas_efectivo + abonos_efectivo - gastos_caja
-                
+
                 # ABONOS REGISTRADOS EN LA FECHA (todos los métodos de pago, AGRUPADOS por cliente y método)
                 cursor.execute("""
-                    SELECT 
+                    SELECT
                         ad.ID_Cliente,
                         c.Nombre as cliente,
                         COALESCE(mp.Nombre, 'Efectivo') as metodo_pago,
@@ -99,23 +149,24 @@ def admin_monitoreo_vendedores():
                     LEFT JOIN metodos_pago mp ON ad.ID_MetodoPago = mp.ID_MetodoPago
                     LEFT JOIN cuentas_por_cobrar cc ON ad.ID_CuentaCobrar = cc.ID_Movimiento
                     LEFT JOIN movimientos_caja_ruta mcr ON ad.ID_Movimiento_Caja = mcr.ID_Movimiento
-                    WHERE ad.ID_Asignacion = %s 
+                    WHERE ad.ID_Asignacion = %s
+                      AND c.ID_Empresa = %s
                       AND DATE(ad.Fecha) = %s
                       AND (ad.ID_Movimiento_Caja IS NULL OR mcr.Estado = 'ACTIVO')
                     GROUP BY ad.ID_Cliente, c.Nombre, COALESCE(mp.Nombre, 'Efectivo')
                     ORDER BY ultima_fecha DESC
-                """, (id_asignacion, fecha_consulta))
+                """, (id_asignacion, id_empresa, fecha_consulta))
                 abonos_hoy = cursor.fetchall() or []
-                
+
                 # LISTA DE GASTOS DEL DÍA EN EFECTIVO (para mostrar)
                 cursor.execute("""
-                    SELECT 
+                    SELECT
                         ID_Movimiento,
                         Concepto,
                         Monto,
                         Fecha
                     FROM movimientos_caja_ruta
-                    WHERE ID_Asignacion = %s 
+                    WHERE ID_Asignacion = %s
                       AND DATE(Fecha) = %s
                       AND Tipo = 'GASTO'
                       AND Estado = 'ACTIVO'
@@ -126,7 +177,7 @@ def admin_monitoreo_vendedores():
 
                 # CARGAS DE COMBUSTIBLE POR CONVENIO (Estación San José - no descuentan efectivo de caja)
                 cursor.execute("""
-                    SELECT 
+                    SELECT
                         gg.ID_Gasto,
                         gg.Monto,
                         gg.Fecha_Registro,
@@ -136,14 +187,15 @@ def admin_monitoreo_vendedores():
                     FROM gastos_generales gg
                     LEFT JOIN gastos_vehiculo_detalle gvd ON gg.ID_Gasto = gvd.ID_Gasto
                     WHERE gg.ID_Usuario_Registro = %s
+                      AND gg.ID_Empresa = %s
                       AND DATE(gg.Fecha) = %s
                       AND UPPER(gg.Estado) = 'ACTIVO'
                       AND (UPPER(gvd.Tipo_Mantenimiento) = 'COMBUSTIBLE' OR gg.Descripcion LIKE %s)
                     ORDER BY gg.ID_Gasto DESC
-                """, (vendedor_id, fecha_consulta, 'Carga de combustible%'))
+                """, (vendedor_id, id_empresa, fecha_consulta, 'Carga de combustible%'))
                 cargas_combustible = cursor.fetchall() or []
                 total_combustible = sum(float(c['Monto'] or 0) for c in cargas_combustible)
-                
+
                 # Inventario actual en ruta (usando el último precio facturado en la asignación o Precio_Ruta como respaldo)
                 cursor.execute("""
                     SELECT ir.ID_Producto,
@@ -155,6 +207,7 @@ def admin_monitoreo_vendedores():
                                 FROM detalle_facturacion_ruta dfr
                                 INNER JOIN facturacion_ruta fr ON dfr.ID_FacturaRuta = fr.ID_FacturaRuta
                                 WHERE fr.ID_Asignacion = %s
+                                  AND fr.ID_Empresa = %s
                                   AND fr.Estado = 'Activa'
                                   AND dfr.ID_Producto = ir.ID_Producto
                                   AND dfr.Precio > 0
@@ -164,12 +217,14 @@ def admin_monitoreo_vendedores():
                                0
                            ) as PrecioVenta
                     FROM inventario_ruta ir
-                    JOIN productos p ON ir.ID_Producto = p.ID_Producto
-                    WHERE ir.ID_Asignacion = %s AND ir.Cantidad > 0
+                    INNER JOIN productos p ON ir.ID_Producto = p.ID_Producto
+                    WHERE ir.ID_Asignacion = %s
+                      AND p.ID_Empresa = %s
+                      AND ir.Cantidad > 0
                     ORDER BY p.Descripcion ASC
-                """, (id_asignacion, id_asignacion))
+                """, (id_asignacion, id_empresa, id_asignacion, id_empresa))
                 inventario = cursor.fetchall() or []
-                
+
                 # Cuentas a crédito y sus saldos actuales (desde cuentas_por_cobrar)
                 if id_ruta:
                     cursor.execute("""
@@ -181,7 +236,7 @@ def admin_monitoreo_vendedores():
                                COALESCE(c.Saldo_Pendiente_Total, 0) as Saldo_Cliente,
                                cxc.Fecha,
                                cxc.Fecha_Vencimiento,
-                               CASE 
+                               CASE
                                    WHEN cxc.Fecha_Vencimiento IS NOT NULL AND cxc.Fecha_Vencimiento < CURDATE() THEN 'Vencida'
                                    ELSE cxc.Estado
                                END as Estado_Cuenta,
@@ -191,9 +246,10 @@ def admin_monitoreo_vendedores():
                         LEFT JOIN facturacion_ruta fr ON cxc.ID_FacturaRuta = fr.ID_FacturaRuta
                         WHERE cxc.Estado IN ('Pendiente', 'Vencida')
                           AND cxc.Saldo_Pendiente > 0
+                          AND c.ID_Empresa = %s
                           AND (fr.ID_Asignacion = %s OR c.ID_Ruta = %s)
                         ORDER BY Es_Asignacion_Actual DESC, cxc.Fecha_Vencimiento ASC, cxc.ID_Movimiento DESC
-                    """, (id_asignacion, id_asignacion, id_ruta))
+                    """, (id_asignacion, id_empresa, id_asignacion, id_ruta))
                 else:
                     cursor.execute("""
                         SELECT cxc.ID_Movimiento,
@@ -204,7 +260,7 @@ def admin_monitoreo_vendedores():
                                COALESCE(c.Saldo_Pendiente_Total, 0) as Saldo_Cliente,
                                cxc.Fecha,
                                cxc.Fecha_Vencimiento,
-                               CASE 
+                               CASE
                                    WHEN cxc.Fecha_Vencimiento IS NOT NULL AND cxc.Fecha_Vencimiento < CURDATE() THEN 'Vencida'
                                    ELSE cxc.Estado
                                END as Estado_Cuenta,
@@ -214,15 +270,22 @@ def admin_monitoreo_vendedores():
                         LEFT JOIN facturacion_ruta fr ON cxc.ID_FacturaRuta = fr.ID_FacturaRuta
                         WHERE cxc.Estado IN ('Pendiente', 'Vencida')
                           AND cxc.Saldo_Pendiente > 0
+                          AND c.ID_Empresa = %s
                           AND (fr.ID_Asignacion = %s OR cxc.ID_Usuario_Creacion = %s)
                         ORDER BY Es_Asignacion_Actual DESC, cxc.Fecha_Vencimiento ASC, cxc.ID_Movimiento DESC
-                    """, (id_asignacion, id_asignacion, vendedor_id))
+                    """, (id_asignacion, id_empresa, id_asignacion, vendedor_id))
                 facturas_pendientes = cursor.fetchall() or []
-                
-                # Resumen del día (facturas únicas activas y monto neto)
-                cursor.execute("SHOW COLUMNS FROM facturacion_ruta LIKE 'Descuento'")
-                tiene_descuento = bool(cursor.fetchone())
-                expr_neto = "GREATEST(0, COALESCE(SUM(dfr.Cantidad * dfr.Precio), 0) - COALESCE(fr.Descuento, 0))" if tiene_descuento else "COALESCE(SUM(dfr.Cantidad * dfr.Precio), 0)"
+
+                # Resumen del día (facturas únicas activas y monto neto) - cachear verificación de columna Descuento
+                if _FACTURACION_RUTA_TIENE_DESCUENTO is None:
+                    cursor.execute("SHOW COLUMNS FROM facturacion_ruta LIKE 'Descuento'")
+                    _FACTURACION_RUTA_TIENE_DESCUENTO = bool(cursor.fetchone())
+                tiene_descuento = _FACTURACION_RUTA_TIENE_DESCUENTO
+                expr_neto = (
+                    "GREATEST(0, COALESCE(SUM(dfr.Cantidad * dfr.Precio), 0) - COALESCE(fr.Descuento, 0))"
+                    if tiene_descuento
+                    else "COALESCE(SUM(dfr.Cantidad * dfr.Precio), 0)"
+                )
                 group_desc = ", fr.Descuento" if tiene_descuento else ""
 
                 cursor.execute(f"""
@@ -235,25 +298,18 @@ def admin_monitoreo_vendedores():
                         FROM facturacion_ruta fr
                         JOIN detalle_facturacion_ruta dfr ON fr.ID_FacturaRuta = dfr.ID_FacturaRuta
                         WHERE fr.ID_Asignacion = %s
+                          AND fr.ID_Empresa = %s
                           AND DATE(fr.Fecha) = %s
                           AND fr.Estado = 'Activa'
                         GROUP BY fr.ID_FacturaRuta, fr.Credito_Contado{group_desc}
                     ) sub
-                """, (id_asignacion, fecha_consulta))
+                """, (id_asignacion, id_empresa, fecha_consulta))
                 resumen = cursor.fetchone() or {}
-                
-                # Info vendedor
-                cursor.execute("""
-                    SELECT ID_Usuario, NombreUsuario 
-                    FROM usuarios 
-                    WHERE ID_Usuario = %s
-                """, (vendedor_id,))
-                vendedor_info = cursor.fetchone()
-                
+
                 return jsonify({
                     'success': True,
                     'vendedor': {
-                        'id': vendedor_info['ID_Usuario'], 
+                        'id': vendedor_info['ID_Usuario'],
                         'nombre': vendedor_info['NombreUsuario']
                     },
                     'fecha_consulta': fecha_consulta.isoformat(),
@@ -323,34 +379,35 @@ def admin_monitoreo_vendedores():
                         'total_combustible_cantidad': len(cargas_combustible)
                     }
                 })
-        
+
         # Cargar página principal
-        with get_db_cursor(True) as cursor:
+        with get_db_cursor(commit=False) as cursor:
             cursor.execute("""
                 SELECT u.ID_Usuario, u.NombreUsuario
                 FROM usuarios u
                 INNER JOIN roles r ON u.ID_Rol = r.ID_Rol
-                WHERE u.ID_Empresa = %s 
-                  AND r.Nombre_Rol = 'Vendedor' 
-                  AND u.Estado = 'ACTIVO'
+                WHERE u.ID_Empresa = %s
+                  AND LOWER(r.Nombre_Rol) = 'vendedor'
+                  AND UPPER(u.Estado) = 'ACTIVO'
                 ORDER BY u.NombreUsuario
-            """, (session.get('id_empresa', session.get('empresa_id', 1)),))
+            """, (id_empresa,))
             vendedores = cursor.fetchall()
-            
+
             hoy = date.today().isoformat()
             api_url = url_for('admin.admin_monitoreo_vendedores')
-            
+
             return render_template(
-                'admin/ventas/monitoreo/monitore_vendedores.html', 
-                vendedores=vendedores, 
+                'admin/ventas/monitoreo/monitore_vendedores.html',
+                vendedores=vendedores,
                 hoy=hoy,
                 api_url=api_url
             )
-                                   
-    except Exception as e:
+
+    except Exception:
+        logger.exception("Error en admin_monitoreo_vendedores")
         if request.args.get('id'):
-            return jsonify({'success': False, 'error': str(e)}), 500
-        flash(f'Error: {str(e)}', 'error')
+            return jsonify({'success': False, 'error': 'Error interno al consultar el monitoreo del vendedor'}), 500
+        flash('Error al cargar el monitoreo de vendedores', 'danger')
         return redirect(url_for('admin.admin_dashboard'))
 
 
@@ -359,10 +416,10 @@ def admin_monitoreo_vendedores():
 def admin_asignacion_rutas():
     """Vista principal para gestionar asignaciones de rutas"""
     try:
-        empresa_id = session.get('id_empresa', 1)
+        empresa_id = get_empresa_id()
 
         if not empresa_id:
-            flash('No se ha identificado la empresa', 'error')
+            flash('No se ha identificado la empresa', 'danger')
             return redirect(url_for('admin.admin_dashboard'))
         
         with get_db_cursor(commit=False) as cursor:
@@ -578,10 +635,9 @@ def admin_asignacion_rutas():
                 hoy=datetime.now().strftime('%Y-%m-%d')
             )
         
-    except Exception as e:
-        flash(f'Error al cargar asignación de rutas: {str(e)}', 'error')
-        error_details = traceback.format_exc()
-        print(f"ERROR DETALLADO: {error_details}")
+    except Exception:
+        logger.exception("Error al cargar asignación de rutas")
+        flash('Error al cargar asignación de rutas', 'danger')
         return redirect(url_for('admin.admin_dashboard'))
 
 
@@ -590,90 +646,131 @@ def admin_asignacion_rutas():
 def crear_asignacion_ruta():
     """Crear nueva asignación de ruta"""
     try:
-        empresa_id = session.get('id_empresa', 1)
-        
+        empresa_id = get_empresa_id()
+
         # Obtener datos del formulario
-        id_vendedor = request.form.get('id_usuario')
-        id_ruta = request.form.get('id_ruta')
-        id_vehiculo = request.form.get('id_vehiculo')
+        id_vendedor_raw = request.form.get('id_usuario')
+        id_ruta_raw = request.form.get('id_ruta')
+        id_vehiculo_raw = request.form.get('id_vehiculo')
         fecha_asignacion = request.form.get('fecha_asignacion')
         hora_inicio = request.form.get('hora_inicio')
         hora_fin = request.form.get('hora_fin')
         id_asignador = current_user.id
 
         # Validaciones básicas
-        if not id_vendedor or id_vendedor == '':
-            flash('Debe seleccionar un vendedor', 'error')
+        if not id_vendedor_raw or id_vendedor_raw == '':
+            flash('Debe seleccionar un vendedor', 'danger')
             return redirect(url_for('admin.admin_asignacion_rutas'))
-            
-        if not id_ruta or id_ruta == '':
-            flash('Debe seleccionar una ruta', 'error')
+
+        if not id_ruta_raw or id_ruta_raw == '':
+            flash('Debe seleccionar una ruta', 'danger')
             return redirect(url_for('admin.admin_asignacion_rutas'))
-            
+
         if not fecha_asignacion or fecha_asignacion == '':
-            flash('Debe seleccionar una fecha', 'error')
+            flash('Debe seleccionar una fecha', 'danger')
             return redirect(url_for('admin.admin_asignacion_rutas'))
-        
-        # Convertir valores vacíos a None
-        if id_vehiculo == '':
-            id_vehiculo = None
+
+        try:
+            id_vendedor = int(id_vendedor_raw)
+            id_ruta = int(id_ruta_raw)
+            id_vehiculo = int(id_vehiculo_raw) if id_vehiculo_raw and id_vehiculo_raw.strip() != '' else None
+        except (ValueError, TypeError):
+            flash('Los identificadores de vendedor, ruta o vehículo son inválidos', 'danger')
+            return redirect(url_for('admin.admin_asignacion_rutas'))
+
         if hora_inicio == '':
             hora_inicio = None
         if hora_fin == '':
             hora_fin = None
-        
-        # Validar que el vendedor no tenga asignación activa en la misma fecha
-        with get_db_cursor(commit=False) as cursor:
-            cursor.execute("""
-                SELECT ID_Asignacion 
-                FROM asignacion_vendedores 
-                WHERE ID_Usuario = %s 
-                AND Fecha_Asignacion = %s 
-                AND Estado = 'Activa'
-                AND ID_Empresa = %s
-            """, (id_vendedor, fecha_asignacion, empresa_id))
-            
-            if cursor.fetchone():
-                flash('El vendedor ya tiene una asignación activa para esta fecha', 'error')
-                return redirect(url_for('admin.admin_asignacion_rutas'))
-        
-        # Crear la asignación en transacción separada
+
+        # Validar y crear asignación en una sola transacción atómica
         with get_db_cursor(commit=True) as cursor:
-            # Si se asignó vehículo, verificar disponibilidad
-            if id_vehiculo:
+            # Validar que el vendedor exista, esté activo y pertenezca a la empresa
+            cursor.execute("""
+                SELECT u.ID_Usuario
+                FROM usuarios u
+                INNER JOIN roles r ON u.ID_Rol = r.ID_Rol
+                WHERE u.ID_Usuario = %s
+                  AND u.ID_Empresa = %s
+                  AND UPPER(u.Estado) = 'ACTIVO'
+                  AND LOWER(r.Nombre_Rol) LIKE '%%vendedor%%'
+            """, (id_vendedor, empresa_id))
+            if not cursor.fetchone():
+                flash('El vendedor seleccionado no es válido o no está activo', 'danger')
+                return redirect(url_for('admin.admin_asignacion_rutas'))
+
+            # Validar que la ruta exista, esté activa y pertenezca a la empresa
+            cursor.execute("""
+                SELECT ID_Ruta
+                FROM rutas
+                WHERE ID_Ruta = %s AND ID_Empresa = %s AND Estado = 'Activa'
+            """, (id_ruta, empresa_id))
+            if not cursor.fetchone():
+                flash('La ruta seleccionada no es válida o está inactiva', 'danger')
+                return redirect(url_for('admin.admin_asignacion_rutas'))
+
+            # Verificar si el vendedor ya tiene CUALQUIER asignación activa (sin importar la fecha)
+            cursor.execute("""
+                SELECT ID_Asignacion
+                FROM asignacion_vendedores
+                WHERE ID_Usuario = %s
+                  AND Estado = 'Activa'
+                  AND ID_Empresa = %s
+                FOR UPDATE
+            """, (id_vendedor, empresa_id))
+            if cursor.fetchone():
+                flash('El vendedor ya tiene una asignación activa pendiente de finalizar', 'danger')
+                return redirect(url_for('admin.admin_asignacion_rutas'))
+
+            # Si se asignó vehículo, bloquear y verificar disponibilidad
+            if id_vehiculo is not None:
                 cursor.execute("""
-                    SELECT Estado FROM vehiculos 
+                    SELECT Estado FROM vehiculos
                     WHERE ID_Vehiculo = %s AND ID_Empresa = %s
+                    FOR UPDATE
                 """, (id_vehiculo, empresa_id))
                 vehiculo = cursor.fetchone()
-                
+
                 if not vehiculo or vehiculo['Estado'] != 'Disponible':
-                    flash('El vehículo seleccionado no está disponible', 'error')
+                    flash('El vehículo seleccionado no está disponible', 'danger')
                     return redirect(url_for('admin.admin_asignacion_rutas'))
-            
-            # Crear la asignación CON NUEVOS CAMPOS
+
+                cursor.execute("""
+                    SELECT ID_Asignacion
+                    FROM asignacion_vendedores
+                    WHERE ID_Vehiculo = %s
+                      AND Estado = 'Activa'
+                      AND ID_Empresa = %s
+                    LIMIT 1
+                """, (id_vehiculo, empresa_id))
+                if cursor.fetchone():
+                    flash('El vehículo seleccionado ya se encuentra asignado a una ruta activa', 'danger')
+                    return redirect(url_for('admin.admin_asignacion_rutas'))
+
+            # Crear la asignación
             cursor.execute("""
-                INSERT INTO asignacion_vendedores 
-                (ID_Usuario, ID_Ruta, ID_Vehiculo, Fecha_Asignacion, 
+                INSERT INTO asignacion_vendedores
+                (ID_Usuario, ID_Ruta, ID_Vehiculo, Fecha_Asignacion,
                  Estado, ID_Empresa, ID_Usuario_Asigna, Hora_Inicio, Hora_Fin)
                 VALUES (%s, %s, %s, %s, 'Activa', %s, %s, %s, %s)
-            """, (id_vendedor, id_ruta, id_vehiculo, 
+            """, (id_vendedor, id_ruta, id_vehiculo,
                   fecha_asignacion, empresa_id, id_asignador,
                   hora_inicio, hora_fin))
-            
+
             # Si se asignó vehículo, cambiar su estado
-            if id_vehiculo:
+            if id_vehiculo is not None:
                 cursor.execute("""
-                    UPDATE vehiculos 
-                    SET Estado = 'En Ruta' 
-                    WHERE ID_Vehiculo = %s
-                """, (id_vehiculo,))
-            
+                    UPDATE vehiculos
+                    SET Estado = 'En Ruta'
+                    WHERE ID_Vehiculo = %s AND ID_Empresa = %s
+                """, (id_vehiculo, empresa_id))
+
         flash('Asignación creada exitosamente', 'success')
-            
-    except Exception as e:
-        flash(f'Error al crear asignación: {str(e)}', 'error')
-    
+
+    except Exception:
+        logger.exception("Error al crear asignación de ruta")
+        flash('Error al crear asignación de ruta', 'danger')
+
     return redirect(url_for('admin.admin_asignacion_rutas'))
 
 
@@ -682,12 +779,12 @@ def crear_asignacion_ruta():
 def editar_asignacion_ruta(id):
     """Vista para editar una asignación existente"""
     try:
-        empresa_id = session.get('id_empresa', 1)
-        
+        empresa_id = get_empresa_id()
+
         with get_db_cursor(commit=False) as cursor:
             # Obtener la asignación específica - YA INCLUYE LOS NUEVOS CAMPOS EN a.*
             cursor.execute("""
-                SELECT 
+                SELECT
                     a.*,
                     u.ID_Usuario,
                     u.NombreUsuario AS Nombre_Vendedor,
@@ -705,11 +802,11 @@ def editar_asignacion_ruta(id):
                 LEFT JOIN vehiculos v ON a.ID_Vehiculo = v.ID_Vehiculo
                 WHERE a.ID_Asignacion = %s AND a.ID_Empresa = %s
             """, (id, empresa_id))
-            
+
             asignacion = cursor.fetchone()
-            
+
             if not asignacion:
-                flash('Asignación no encontrada', 'error')
+                flash('Asignación no encontrada', 'danger')
                 return redirect(url_for('admin.admin_asignacion_rutas'))
             
             # Obtener datos para el formulario
@@ -786,8 +883,9 @@ def editar_asignacion_ruta(id):
             vendedores=vendedores
         )
         
-    except Exception as e:
-        flash(f'Error al cargar asignación para editar: {str(e)}', 'error')
+    except Exception:
+        logger.exception("Error al cargar asignación %s para editar", id)
+        flash('Error al cargar asignación para editar', 'danger')
         return redirect(url_for('admin.admin_asignacion_rutas'))
 
 
@@ -796,76 +894,123 @@ def editar_asignacion_ruta(id):
 def actualizar_asignacion_ruta(id):
     """Actualizar una asignación existente"""
     try:
-        empresa_id = session.get('id_empresa', 1)
-        
+        empresa_id = get_empresa_id()
+
         # Obtener datos del formulario
-        id_ruta = request.form.get('id_ruta')
-        id_vehiculo = request.form.get('id_vehiculo')
+        id_ruta_raw = request.form.get('id_ruta')
+        id_vehiculo_raw = request.form.get('id_vehiculo')
         fecha_asignacion = request.form.get('fecha_asignacion')
         fecha_finalizacion = request.form.get('fecha_finalizacion')
         hora_inicio = request.form.get('hora_inicio')
         hora_fin = request.form.get('hora_fin')
         estado = request.form.get('estado')
-        
-        if not all([id_ruta, fecha_asignacion, estado]):
-            flash('Los campos ruta, fecha y estado son requeridos', 'error')
+
+        if not all([id_ruta_raw, fecha_asignacion, estado]):
+            flash('Los campos ruta, fecha y estado son requeridos', 'danger')
             return redirect(url_for('admin.editar_asignacion_ruta', id=id))
-        
+
+        if estado not in ('Activa', 'Finalizada', 'Suspendida'):
+            flash('Estado de asignación inválido', 'danger')
+            return redirect(url_for('admin.editar_asignacion_ruta', id=id))
+
+        if estado == 'Finalizada':
+            flash('Para finalizar una asignación debe utilizar el flujo de liquidación de ruta para consolidar la caja.', 'danger')
+            return redirect(url_for('admin.editar_asignacion_ruta', id=id))
+
+        try:
+            id_ruta = int(id_ruta_raw)
+            nuevo_vehiculo = int(id_vehiculo_raw) if id_vehiculo_raw and id_vehiculo_raw.strip() != '' else None
+        except (ValueError, TypeError):
+            flash('Los identificadores de ruta o vehículo son inválidos', 'danger')
+            return redirect(url_for('admin.editar_asignacion_ruta', id=id))
+
         # Convertir valores vacíos a None
         if hora_inicio == '':
             hora_inicio = None
         if hora_fin == '':
             hora_fin = None
-        
+        fecha_fin_val = fecha_finalizacion if fecha_finalizacion and fecha_finalizacion.strip() != '' else None
+
         with get_db_cursor(commit=True) as cursor:
-            # Obtener asignación actual para comparar vehículo
+            # Bloquear asignación actual para evitar condiciones de carrera
             cursor.execute("""
-                SELECT ID_Vehiculo, Estado 
-                FROM asignacion_vendedores 
+                SELECT ID_Vehiculo, Estado, ID_Usuario
+                FROM asignacion_vendedores
                 WHERE ID_Asignacion = %s AND ID_Empresa = %s
+                FOR UPDATE
             """, (id, empresa_id))
-            
+
             asignacion_actual = cursor.fetchone()
-            
+
             if not asignacion_actual:
-                flash('Asignación no encontrada', 'error')
+                flash('Asignación no encontrada', 'danger')
                 return redirect(url_for('admin.admin_asignacion_rutas'))
-            
-            # Manejar cambio de vehículo
-            vehiculo_actual = asignacion_actual['ID_Vehiculo']
-            nuevo_vehiculo = id_vehiculo if id_vehiculo and id_vehiculo != '' else None
-            
-            if vehiculo_actual != nuevo_vehiculo:
-                # Liberar vehículo anterior si existe
-                if vehiculo_actual:
-                    cursor.execute("""
-                        UPDATE vehiculos 
-                        SET Estado = 'Disponible' 
-                        WHERE ID_Vehiculo = %s
-                    """, (vehiculo_actual,))
-                
-                # Asignar nuevo vehículo
-                if nuevo_vehiculo:
-                    # Verificar que el nuevo vehículo esté disponible
-                    cursor.execute("""
-                        SELECT Estado FROM vehiculos 
-                        WHERE ID_Vehiculo = %s AND ID_Empresa = %s
-                    """, (nuevo_vehiculo, empresa_id))
-                    vehiculo_nuevo = cursor.fetchone()
-                    
-                    if not vehiculo_nuevo or vehiculo_nuevo['Estado'] != 'Disponible':
-                        flash('El vehículo seleccionado no está disponible', 'error')
-                        return redirect(url_for('admin.editar_asignacion_ruta', id=id))
-                    
-                    cursor.execute("""
-                        UPDATE vehiculos 
-                        SET Estado = 'En Ruta' 
-                        WHERE ID_Vehiculo = %s
-                    """, (nuevo_vehiculo,))
-            
-            # Actualizar la asignación CON NUEVOS CAMPOS
+
+            if asignacion_actual['Estado'] == 'Finalizada':
+                flash('No se puede modificar una asignación que ya fue finalizada y liquidada', 'danger')
+                return redirect(url_for('admin.admin_asignacion_rutas'))
+
+            # Validar que la ruta pertenezca a la empresa y esté activa
             cursor.execute("""
-                UPDATE asignacion_vendedores 
+                SELECT ID_Ruta
+                FROM rutas
+                WHERE ID_Ruta = %s AND ID_Empresa = %s AND Estado = 'Activa'
+            """, (id_ruta, empresa_id))
+            if not cursor.fetchone():
+                flash('La ruta seleccionada no es válida o está inactiva', 'danger')
+                return redirect(url_for('admin.editar_asignacion_ruta', id=id))
+
+            # Si se reactiva una asignación suspendida, validar que el vendedor no tenga otra activa
+            if estado == 'Activa' and asignacion_actual['Estado'] != 'Activa':
+                cursor.execute("""
+                    SELECT ID_Asignacion
+                    FROM asignacion_vendedores
+                    WHERE ID_Usuario = %s
+                      AND Estado = 'Activa'
+                      AND ID_Empresa = %s
+                      AND ID_Asignacion != %s
+                    LIMIT 1
+                """, (asignacion_actual['ID_Usuario'], empresa_id, id))
+                if cursor.fetchone():
+                    flash('El vendedor ya tiene otra asignación activa en este momento', 'danger')
+                    return redirect(url_for('admin.editar_asignacion_ruta', id=id))
+
+            vehiculo_actual = int(asignacion_actual['ID_Vehiculo']) if asignacion_actual['ID_Vehiculo'] is not None else None
+            necesita_tomar_nuevo_vehiculo = (
+                estado == 'Activa'
+                and nuevo_vehiculo is not None
+                and (nuevo_vehiculo != vehiculo_actual or asignacion_actual['Estado'] != 'Activa')
+            )
+
+            # VALIDAR Y BLOQUEAR NUEVO VEHÍCULO ANTES DE LIBERAR EL ANTERIOR (cero commits parciales)
+            if necesita_tomar_nuevo_vehiculo:
+                cursor.execute("""
+                    SELECT Estado FROM vehiculos
+                    WHERE ID_Vehiculo = %s AND ID_Empresa = %s
+                    FOR UPDATE
+                """, (nuevo_vehiculo, empresa_id))
+                vehiculo_nuevo = cursor.fetchone()
+
+                if not vehiculo_nuevo or vehiculo_nuevo['Estado'] != 'Disponible':
+                    flash('El vehículo seleccionado no está disponible', 'danger')
+                    return redirect(url_for('admin.editar_asignacion_ruta', id=id))
+
+                cursor.execute("""
+                    SELECT ID_Asignacion
+                    FROM asignacion_vendedores
+                    WHERE ID_Vehiculo = %s
+                      AND Estado = 'Activa'
+                      AND ID_Empresa = %s
+                      AND ID_Asignacion != %s
+                    LIMIT 1
+                """, (nuevo_vehiculo, empresa_id, id))
+                if cursor.fetchone():
+                    flash('El vehículo seleccionado ya está asignado a otra ruta activa', 'danger')
+                    return redirect(url_for('admin.editar_asignacion_ruta', id=id))
+
+            # Todas las validaciones superadas: aplicar cambios de estado y vehículo
+            cursor.execute("""
+                UPDATE asignacion_vendedores
                 SET ID_Ruta = %s,
                     ID_Vehiculo = %s,
                     Fecha_Asignacion = %s,
@@ -874,126 +1019,142 @@ def actualizar_asignacion_ruta(id):
                     Hora_Inicio = %s,
                     Hora_Fin = %s
                 WHERE ID_Asignacion = %s AND ID_Empresa = %s
-            """, (id_ruta, nuevo_vehiculo, fecha_asignacion, 
-                  fecha_finalizacion if fecha_finalizacion and fecha_finalizacion != '' else None, 
-                  estado, hora_inicio, hora_fin, id, empresa_id))
-            
-            # Si se finaliza la asignación, liberar el vehículo si existe
-            if estado == 'Finalizada' and nuevo_vehiculo:
-                cursor.execute("""
-                    UPDATE vehiculos 
-                    SET Estado = 'Disponible' 
-                    WHERE ID_Vehiculo = %s
-                """, (nuevo_vehiculo,))
-            
+            """, (id_ruta, nuevo_vehiculo, fecha_asignacion,
+                  fecha_fin_val, estado, hora_inicio, hora_fin, id, empresa_id))
+
+            if estado == 'Suspendida':
+                # Al suspender, liberar vehículo actual (y nuevo si coincide) si ninguna otra asignación activa lo usa
+                if vehiculo_actual is not None:
+                    _liberar_vehiculo_si_libre(cursor, vehiculo_actual, empresa_id, excluir_asignacion_id=id)
+            else:
+                # Estado == 'Activa'
+                if vehiculo_actual is not None and vehiculo_actual != nuevo_vehiculo:
+                    _liberar_vehiculo_si_libre(cursor, vehiculo_actual, empresa_id, excluir_asignacion_id=id)
+                if necesita_tomar_nuevo_vehiculo:
+                    cursor.execute("""
+                        UPDATE vehiculos
+                        SET Estado = 'En Ruta'
+                        WHERE ID_Vehiculo = %s AND ID_Empresa = %s
+                    """, (nuevo_vehiculo, empresa_id))
+
         flash('Asignación actualizada exitosamente', 'success')
-            
-    except Exception as e:
-        flash(f'Error al actualizar asignación: {str(e)}', 'error')
-    
+
+    except Exception:
+        logger.exception("Error al actualizar asignación %s", id)
+        flash('Error al actualizar asignación', 'danger')
+
     return redirect(url_for('admin.admin_asignacion_rutas'))
 
 
-@admin_bp.route('/admin/catalogos/rutas/asignacion/finalizar/<int:id>')
+@admin_bp.route('/admin/catalogos/rutas/asignacion/finalizar/<int:id>', methods=['POST'])
 @admin_required
 def finalizar_asignacion_ruta(id):
-    """Finalizar una asignación activa"""
+    """Finalizar y liquidar una asignación activa"""
     try:
-        empresa_id = session.get('id_empresa', 1)
-        
+        empresa_id = get_empresa_id()
+        stock_restante_items = 0
+        stock_restante_cantidad = 0.0
+
         with get_db_cursor(commit=True) as cursor:
-            # Obtener el vehículo asignado y detalles de la ruta
+            # Bloquear asignación y verificar estado y empresa
             cursor.execute("""
-                SELECT av.ID_Vehiculo, r.Nombre_Ruta
+                SELECT av.ID_Asignacion, av.ID_Vehiculo, av.Estado, r.Nombre_Ruta
                 FROM asignacion_vendedores av
                 LEFT JOIN rutas r ON av.ID_Ruta = r.ID_Ruta
-                WHERE av.ID_Asignacion = %s 
-                AND av.ID_Empresa = %s 
-                AND av.Estado = 'Activa'
+                WHERE av.ID_Asignacion = %s
+                  AND av.ID_Empresa = %s
+                FOR UPDATE
             """, (id, empresa_id))
-            
+
             asignacion = cursor.fetchone()
-            
-            if not asignacion:
-                flash('Asignación no encontrada o ya finalizada', 'error')
+
+            if not asignacion or asignacion['Estado'] != 'Activa':
+                flash('Asignación no encontrada o ya finalizada', 'danger')
                 return redirect(url_for('admin.admin_asignacion_rutas'))
-            
-            # 1. Calcular Ventas en Efectivo de la Ruta (Facturación)
+
+            # Evitar liquidación duplicada en caja_movimientos
+            ref_liq = f"RUT-LIQ-{id}"
+            ref_ruta = f"RUTA-{id}"
             cursor.execute("""
-                SELECT COALESCE(SUM(dfr.Total), 0) as total_ventas
-                FROM facturacion_ruta fr
-                INNER JOIN detalle_facturacion_ruta dfr ON fr.ID_FacturaRuta = dfr.ID_FacturaRuta
-                WHERE fr.ID_Asignacion = %s AND fr.Estado = 'Activa' AND fr.Credito_Contado = 1
+                SELECT ID_Movimiento
+                FROM caja_movimientos
+                WHERE Referencia_Documento IN (%s, %s)
+                  AND Estado = 'ACTIVO'
+                LIMIT 1
+            """, (ref_liq, ref_ruta))
+            if cursor.fetchone():
+                flash('Esta asignación ya tiene una liquidación activa registrada en caja', 'danger')
+                return redirect(url_for('admin.admin_asignacion_rutas'))
+
+            # Verificar si queda stock pendiente de devolución en inventario_ruta
+            cursor.execute("""
+                SELECT COUNT(*) AS items_restantes, COALESCE(SUM(Cantidad), 0) AS cantidad_restante
+                FROM inventario_ruta
+                WHERE ID_Asignacion = %s AND Cantidad > 0
             """, (id,))
-            ventas_efectivo = float(cursor.fetchone()['total_ventas'] or 0)
-            
-            # 2. Calcular Abonos en Efectivo de la Ruta
+            stock_info = cursor.fetchone() or {}
+            stock_restante_items = int(stock_info.get('items_restantes') or 0)
+            stock_restante_cantidad = float(stock_info.get('cantidad_restante') or 0.0)
+
+            # Calcular efectivo real desde movimientos_caja_ruta (consistente con calcular_saldo_caja_ruta)
             cursor.execute("""
-                SELECT COALESCE(SUM(ad.Monto_Aplicado), 0) as total_abonos
-                FROM abonos_detalle ad
-                LEFT JOIN metodos_pago mp ON ad.ID_MetodoPago = mp.ID_MetodoPago
-                LEFT JOIN movimientos_caja_ruta mcr ON ad.ID_Movimiento_Caja = mcr.ID_Movimiento
-                WHERE ad.ID_Asignacion = %s 
-                  AND (mp.Nombre = 'Efectivo' OR mp.Nombre = 'CONTADO' OR ad.ID_MetodoPago IS NULL)
-                  AND (ad.ID_Movimiento_Caja IS NULL OR mcr.Estado = 'ACTIVO')
-            """, (id,))
-            abonos_efectivo = float(cursor.fetchone()['total_abonos'] or 0)
-            
-            # 3. Calcular Gastos en Efectivo de la Ruta
-            cursor.execute("""
-                SELECT COALESCE(SUM(Monto), 0) as total_gastos
+                SELECT
+                    COALESCE(SUM(CASE WHEN Tipo = 'APERTURA' THEN Monto ELSE 0 END), 0) AS total_apertura,
+                    COALESCE(SUM(CASE WHEN Tipo = 'VENTA' AND (Tipo_Pago = 'CONTADO' OR Tipo_Pago IS NULL) AND (ID_MetodoPago = 1 OR ID_MetodoPago IS NULL) THEN Monto ELSE 0 END), 0) AS total_ventas_efectivo,
+                    COALESCE(SUM(CASE WHEN Tipo = 'ABONO' AND (ID_MetodoPago = 1 OR ID_MetodoPago IS NULL) THEN Monto ELSE 0 END), 0) AS total_abonos_efectivo,
+                    COALESCE(SUM(CASE WHEN Tipo = 'GASTO' THEN Monto ELSE 0 END), 0) AS total_gastos
                 FROM movimientos_caja_ruta
-                WHERE ID_Asignacion = %s 
-                  AND Tipo = 'GASTO'
+                WHERE ID_Asignacion = %s
                   AND Estado = 'ACTIVO'
             """, (id,))
-            gastos = float(cursor.fetchone()['total_gastos'] or 0)
-            
-            # 4. Calcular Apertura de la Ruta
-            cursor.execute("""
-                SELECT COALESCE(SUM(Monto), 0) as total_apertura
-                FROM movimientos_caja_ruta
-                WHERE ID_Asignacion = %s 
-                  AND Tipo = 'APERTURA'
-                  AND Estado = 'ACTIVO'
-            """, (id,))
-            apertura = float(cursor.fetchone()['total_apertura'] or 0)
-            
+            caja_row = cursor.fetchone() or {}
+            apertura = float(caja_row.get('total_apertura') or 0.0)
+            ventas_efectivo = float(caja_row.get('total_ventas_efectivo') or 0.0)
+            abonos_efectivo = float(caja_row.get('total_abonos_efectivo') or 0.0)
+            gastos = float(caja_row.get('total_gastos') or 0.0)
+
             total_consolidado = apertura + ventas_efectivo + abonos_efectivo - gastos
-            
+
             # Actualizar estado de la asignación CON HORA_FIN
             cursor.execute("""
-                UPDATE asignacion_vendedores 
+                UPDATE asignacion_vendedores
                 SET Estado = 'Finalizada',
                     Fecha_Finalizacion = CURDATE(),
                     Hora_Fin = CURTIME()
-                WHERE ID_Asignacion = %s AND ID_Empresa = %s
+                WHERE ID_Asignacion = %s AND ID_Empresa = %s AND Estado = 'Activa'
             """, (id, empresa_id))
-            
-            # Registrar el movimiento consolidado en caja_movimientos si hay algo que reportar
+
+            # Registrar el movimiento consolidado en caja_movimientos si hay efectivo que reportar
             if total_consolidado > 0:
                 nombre_ruta = asignacion.get('Nombre_Ruta') or f"Asignación {id}"
-                descripcion = f"Liquidación Ruta {nombre_ruta} - (Apertura: C${apertura:.2f} + Ventas: C${ventas_efectivo:.2f} + Abonos: C${abonos_efectivo:.2f} - Gastos: C${gastos:.2f})"
-                
+                descripcion = (
+                    f"Liquidación Ruta {nombre_ruta} - "
+                    f"(Apertura: C${apertura:.2f} + Ventas: C${ventas_efectivo:.2f} + "
+                    f"Abonos: C${abonos_efectivo:.2f} - Gastos: C${gastos:.2f})"
+                )
+
                 cursor.execute("""
-                    INSERT INTO caja_movimientos 
+                    INSERT INTO caja_movimientos
                     (Fecha, Tipo_Movimiento, Descripcion, Monto, Referencia_Documento, ID_Usuario, Estado)
                     VALUES (NOW(), 'ENTRADA', %s, %s, %s, %s, 'ACTIVO')
-                """, (descripcion, total_consolidado, f"RUT-LIQ-{id}", current_user.id))
-            
-            # Liberar el vehículo si existe
+                """, (descripcion, total_consolidado, ref_liq, current_user.id))
+
+            # Liberar el vehículo solo si ninguna otra asignación activa lo utiliza
             if asignacion['ID_Vehiculo']:
-                cursor.execute("""
-                    UPDATE vehiculos 
-                    SET Estado = 'Disponible' 
-                    WHERE ID_Vehiculo = %s
-                """, (asignacion['ID_Vehiculo'],))
-            
+                _liberar_vehiculo_si_libre(cursor, asignacion['ID_Vehiculo'], empresa_id, excluir_asignacion_id=id)
+
         flash('Asignación finalizada exitosamente', 'success')
-            
-    except Exception as e:
-        flash(f'Error al finalizar asignación: {str(e)}', 'error')
-    
+        if stock_restante_items > 0 and stock_restante_cantidad > 0:
+            flash(
+                f'Advertencia: Quedaron {stock_restante_items} producto(s) ({stock_restante_cantidad:g} unidades) '
+                f'en el inventario de la ruta. Recuerde registrar la devolución a bodega.',
+                'warning'
+            )
+
+    except Exception:
+        logger.exception("Error al finalizar asignación %s", id)
+        flash('Error al finalizar asignación', 'danger')
+
     return redirect(url_for('admin.admin_asignacion_rutas'))
 
 
@@ -1002,46 +1163,44 @@ def finalizar_asignacion_ruta(id):
 def eliminar_asignacion_ruta(id):
     """Eliminar una asignación (solo si está en estado Finalizada o Suspendida)"""
     try:
-        empresa_id = session.get('id_empresa', 1)
-        
+        empresa_id = get_empresa_id()
+
         with get_db_cursor(commit=True) as cursor:
             # Verificar que la asignación exista y no esté activa
             cursor.execute("""
-                SELECT ID_Vehiculo, Estado 
-                FROM asignacion_vendedores 
-                WHERE ID_Asignacion = %s 
-                AND ID_Empresa = %s
+                SELECT ID_Vehiculo, Estado
+                FROM asignacion_vendedores
+                WHERE ID_Asignacion = %s
+                  AND ID_Empresa = %s
+                FOR UPDATE
             """, (id, empresa_id))
-            
+
             asignacion = cursor.fetchone()
-            
+
             if not asignacion:
-                flash('Asignación no encontrada', 'error')
+                flash('Asignación no encontrada', 'danger')
                 return redirect(url_for('admin.admin_asignacion_rutas'))
-            
+
             if asignacion['Estado'] == 'Activa':
-                flash('No se puede eliminar una asignación activa', 'error')
+                flash('No se puede eliminar una asignación activa', 'danger')
                 return redirect(url_for('admin.admin_asignacion_rutas'))
-            
-            # Liberar vehículo si existe
-            if asignacion['ID_Vehiculo']:
-                cursor.execute("""
-                    UPDATE vehiculos 
-                    SET Estado = 'Disponible' 
-                    WHERE ID_Vehiculo = %s
-                """, (asignacion['ID_Vehiculo'],))
-            
+
             # Eliminar la asignación
             cursor.execute("""
-                DELETE FROM asignacion_vendedores 
+                DELETE FROM asignacion_vendedores
                 WHERE ID_Asignacion = %s AND ID_Empresa = %s
             """, (id, empresa_id))
-            
+
+            # Liberar vehículo solo si ninguna otra asignación activa lo utiliza
+            if asignacion['ID_Vehiculo']:
+                _liberar_vehiculo_si_libre(cursor, asignacion['ID_Vehiculo'], empresa_id, excluir_asignacion_id=id)
+
         flash('Asignación eliminada exitosamente', 'success')
-            
-    except Exception as e:
-        flash(f'Error al eliminar asignación: {str(e)}', 'error')
-    
+
+    except Exception:
+        logger.exception("Error al eliminar asignación %s", id)
+        flash('Error al eliminar asignación', 'danger')
+
     return redirect(url_for('admin.admin_asignacion_rutas'))
 
 
@@ -1050,66 +1209,67 @@ def eliminar_asignacion_ruta(id):
 def api_disponibilidad_asignaciones():
     """API para verificar disponibilidad de vendedores y vehículos en una fecha"""
     try:
-        empresa_id = session.get('id_empresa', 1)
+        empresa_id = get_empresa_id()
         fecha = request.args.get('fecha')
-        
+
         if not fecha:
             return jsonify({'error': 'Fecha requerida'}), 400
-        
+
         with get_db_cursor(commit=False) as cursor:
-            # Obtener vendedores disponibles en esa fecha - CORREGIDA
+            # Obtener vendedores disponibles (sin asignación activa y filtrados por nombre de rol)
             cursor.execute("""
-            SELECT 
-                u.ID_Usuario, 
-                u.NombreUsuario AS Nombre,
-                rol.Nombre_Rol AS Rol
-            FROM usuarios u
-            LEFT JOIN roles rol ON u.ID_Rol = rol.ID_Rol
-            WHERE u.ID_Empresa = %s 
-            AND u.Estado = 'ACTIVO'
-            AND u.ID_Rol = 4  -- Solo vendedores
-            AND u.ID_Usuario NOT IN (
-                SELECT ID_Usuario 
-                FROM asignacion_vendedores 
-                WHERE Fecha_Asignacion = %s 
-                AND Estado = 'Activa'
-                AND ID_Empresa = %s
-            )
-            ORDER BY u.NombreUsuario
-            """, (empresa_id, fecha, empresa_id))
-            
+                SELECT
+                    u.ID_Usuario,
+                    u.NombreUsuario AS Nombre,
+                    rol.Nombre_Rol AS Rol
+                FROM usuarios u
+                INNER JOIN roles rol ON u.ID_Rol = rol.ID_Rol
+                WHERE u.ID_Empresa = %s
+                  AND UPPER(u.Estado) = 'ACTIVO'
+                  AND LOWER(rol.Nombre_Rol) = 'vendedor'
+                  AND NOT EXISTS (
+                      SELECT 1
+                      FROM asignacion_vendedores av
+                      WHERE av.ID_Usuario = u.ID_Usuario
+                        AND av.Estado = 'Activa'
+                        AND av.ID_Empresa = %s
+                  )
+                ORDER BY u.NombreUsuario
+            """, (empresa_id, empresa_id))
+
             vendedores = cursor.fetchall()
-            
-            # Obtener vehículos disponibles en esa fecha - CORREGIDA
+
+            # Obtener vehículos disponibles (NOT EXISTS evita el bug de NULL en NOT IN)
             cursor.execute("""
-                SELECT 
-                    v.ID_Vehiculo, 
+                SELECT
+                    v.ID_Vehiculo,
                     v.Placa,
                     v.Marca,
                     v.Modelo,
                     CONCAT(v.Placa, ' - ', v.Marca, ' ', v.Modelo) AS Descripcion
                 FROM vehiculos v
-                WHERE v.ID_Empresa = %s 
-                AND v.Estado = 'Disponible'
-                AND v.ID_Vehiculo NOT IN (
-                    SELECT ID_Vehiculo 
-                    FROM asignacion_vendedores 
-                    WHERE Fecha_Asignacion = %s 
-                    AND Estado = 'Activa'
-                    AND ID_Empresa = %s
-                )
+                WHERE v.ID_Empresa = %s
+                  AND v.Estado = 'Disponible'
+                  AND NOT EXISTS (
+                      SELECT 1
+                      FROM asignacion_vendedores av
+                      WHERE av.ID_Vehiculo = v.ID_Vehiculo
+                        AND av.Estado = 'Activa'
+                        AND av.ID_Empresa = %s
+                  )
                 ORDER BY v.Placa
-            """, (empresa_id, fecha, empresa_id))
-            
+            """, (empresa_id, empresa_id))
+
             vehiculos = cursor.fetchall()
-            
+
         return jsonify({
             'vendedores': vendedores,
             'vehiculos': vehiculos
         })
-        
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+
+    except Exception:
+        logger.exception("Error en api_disponibilidad_asignaciones")
+        return jsonify({'error': 'Error al consultar disponibilidad'}), 500
 
 
 @admin_bp.route('/api/asignaciones/vendedor/<int:id_vendedor>')
@@ -1117,11 +1277,11 @@ def api_disponibilidad_asignaciones():
 def api_asignaciones_vendedor(id_vendedor):
     """API para obtener asignaciones de un vendedor específico"""
     try:
-        empresa_id = session.get('id_empresa', 1)
-        
+        empresa_id = get_empresa_id()
+
         with get_db_cursor(commit=False) as cursor:
             cursor.execute("""
-                SELECT 
+                SELECT
                     a.ID_Asignacion,
                     r.Nombre_Ruta,
                     a.Fecha_Asignacion,
@@ -1133,51 +1293,54 @@ def api_asignaciones_vendedor(id_vendedor):
                 FROM asignacion_vendedores a
                 LEFT JOIN rutas r ON a.ID_Ruta = r.ID_Ruta
                 LEFT JOIN vehiculos v ON a.ID_Vehiculo = v.ID_Vehiculo
-                WHERE a.ID_Usuario = %s 
-                AND a.ID_Empresa = %s
+                WHERE a.ID_Usuario = %s
+                  AND a.ID_Empresa = %s
                 ORDER BY a.Fecha_Asignacion DESC
                 LIMIT 10
             """, (id_vendedor, empresa_id))
-            
+
             asignaciones = cursor.fetchall()
-            
+
         return jsonify(asignaciones)
-        
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+
+    except Exception:
+        logger.exception("Error en api_asignaciones_vendedor para vendedor %s", id_vendedor)
+        return jsonify({'error': 'Error al obtener asignaciones del vendedor'}), 500
 
 
 @admin_bp.route('/api/rutas/<int:id_ruta>/vendedores-activos')
-@login_required
+@admin_or_bodega_required
 def api_vendedores_activos(id_ruta):
     """
-    API para obtener vendedores activos de una ruta en la fecha actual
+    API para obtener vendedores activos de una ruta
     """
     try:
-        with get_db_cursor(True) as cursor:
+        empresa_id = get_empresa_id()
+        with get_db_cursor(commit=False) as cursor:
             cursor.execute("""
-                SELECT 
+                SELECT
                     av.ID_Asignacion,
                     u.ID_Usuario,
                     u.NombreUsuario
                 FROM asignacion_vendedores av
                 INNER JOIN usuarios u ON av.ID_Usuario = u.ID_Usuario
                 WHERE av.ID_Ruta = %s
-                AND av.Estado = 'Activa'
+                  AND av.Estado = 'Activa'
+                  AND av.ID_Empresa = %s
                 ORDER BY u.NombreUsuario
-            """, (id_ruta,))
-            
+            """, (id_ruta, empresa_id))
+
             vendedores = cursor.fetchall()
-            
+
             return jsonify({
                 'success': True,
                 'data': vendedores
             })
-    except Exception as e:
-        print(f"Error API vendedores: {str(e)}")
+    except Exception:
+        logger.exception("Error en api_vendedores_activos para ruta %s", id_ruta)
         return jsonify({
             'success': False,
-            'message': str(e),
+            'message': 'Error al obtener vendedores activos de la ruta',
             'data': []
         }), 500
 

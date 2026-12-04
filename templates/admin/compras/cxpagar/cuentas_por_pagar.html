@@ -404,20 +404,22 @@
                             <!-- Acciones -->
                             <td class="text-center">
                                 <div class="btn-group btn-group-sm" role="group">
-                                    {% if cuenta.Estado == 'Pendiente' %}
+                                    {% if cuenta.Estado in ['Pendiente', 'Parcial', 'Vencida'] %}
                                     <a href="{{ url_for('admin.registrar_pago_cuenta', id_cuenta=cuenta.ID_Cuenta) }}" 
                                        class="btn btn-outline-success px-2 rounded-3" title="Registrar pago">
                                         <i class="fas fa-money-bill-wave"></i>
                                         <span class="ms-1">Pagar</span>
                                     </a>
                                     {% if cuenta.ID_Cliente_Vinculado and cuenta.Saldo_Cliente_Vinculado > 0 %}
-                                    <a href="{{ url_for('admin.admin_cruce_cuenta_pagar', id_cuenta=cuenta.ID_Cuenta) }}" 
-                                       class="btn btn-outline-info px-2 rounded-3 ms-1" 
-                                       title="Cruzar con saldo pendiente del cliente {{ cuenta.Cliente_Vinculado }} (Disponible: C${{ '{:,.2f}'.format(cuenta.Saldo_Cliente_Vinculado) }})"
-                                       onclick="return confirm('¿Deseas aplicar el Cruce de Cuentas para saldar esta cuenta por pagar con el saldo deudor del cliente vinculado ({{ cuenta.Cliente_Vinculado }})?');">
-                                        <i class="fas fa-exchange-alt"></i>
-                                        <span class="ms-1">Cruzar</span>
-                                    </a>
+                                    <form action="{{ url_for('admin.admin_cruce_cuenta_pagar', id_cuenta=cuenta.ID_Cuenta) }}" method="POST" class="d-inline">
+                                        <button type="submit"
+                                           class="btn btn-outline-info btn-sm px-2 rounded-3 ms-1" 
+                                           title="Cruzar con saldo pendiente del cliente {{ cuenta.Cliente_Vinculado }} (Disponible: C${{ '{:,.2f}'.format(cuenta.Saldo_Cliente_Vinculado) }})"
+                                           onclick="return confirm('¿Deseas aplicar el Cruce de Cuentas para saldar esta cuenta por pagar con el saldo deudor del cliente vinculado ({{ cuenta.Cliente_Vinculado }})?');">
+                                            <i class="fas fa-exchange-alt"></i>
+                                            <span class="ms-1">Cruzar</span>
+                                        </button>
+                                    </form>
                                     {% endif %}
                                     {% endif %}
                                     
@@ -427,7 +429,7 @@
                                         <span class="ms-1">Historial</span>
                                     </a>
                                     
-                                    {% if cuenta.Estado == 'Pendiente' %}
+                                    {% if cuenta.Estado in ['Pendiente', 'Parcial', 'Vencida'] %}
                                     <button class="btn btn-outline-danger anular-cuenta px-2 rounded-3 ms-1" 
                                             data-bs-toggle="modal" data-bs-target="#anularCuentaModal"
                                             data-id="{{ cuenta.ID_Cuenta }}"

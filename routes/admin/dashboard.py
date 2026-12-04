@@ -1,9 +1,10 @@
-from flask import render_template, redirect, url_for, flash
-from flask_login import login_required
-from datetime import datetime, timedelta
+import logging
+from flask import render_template, url_for
+from datetime import datetime
 from . import admin_bp
 from auth.decorators import admin_required
 from .utils import (
+    get_empresa_id,
     obtener_metricas_kpis,
     obtener_ventas_mes,
     obtener_top_clientes_deudores,
@@ -17,22 +18,25 @@ from .utils import (
     preparar_datos_graficos
 )
 
+logger = logging.getLogger(__name__)
+
 @admin_bp.route('/dashboard')
 @admin_required
 def admin_dashboard():
     """Dashboard del administrador con KPIs y reportes"""
     try:
+        id_empresa = get_empresa_id()
         # Obtener todas las métricas usando funciones centralizadas
-        kpis = obtener_metricas_kpis()
-        ventas_mes = obtener_ventas_mes()
-        top_clientes = obtener_top_clientes_deudores()
-        productos_stock = obtener_productos_bajo_stock()
-        gastos_mes = obtener_gastos_mes()
-        ventas_vendedores = obtener_ventas_vendedores()
-        rutas_activas = obtener_rutas_activas()
-        ventas_7dias = obtener_ventas_7dias()
-        movimientos_caja = obtener_movimientos_caja()
-        proximos_vencimientos = obtener_proximos_vencimientos()
+        kpis = obtener_metricas_kpis(id_empresa)
+        ventas_mes = obtener_ventas_mes(id_empresa)
+        top_clientes = obtener_top_clientes_deudores(id_empresa)
+        productos_stock = obtener_productos_bajo_stock(id_empresa)
+        gastos_mes = obtener_gastos_mes(id_empresa)
+        ventas_vendedores = obtener_ventas_vendedores(id_empresa)
+        rutas_activas = obtener_rutas_activas(id_empresa)
+        ventas_7dias = obtener_ventas_7dias(id_empresa)
+        movimientos_caja = obtener_movimientos_caja(id_empresa)
+        proximos_vencimientos = obtener_proximos_vencimientos(id_empresa)
         
         # Preparar datos para gráficos
         graficos = preparar_datos_graficos(
@@ -72,10 +76,11 @@ def admin_dashboard():
                            DATEDIFF(Fecha_Vencimiento_Seguro, CURDATE()) AS Dias_Restantes
                     FROM vehiculos
                     WHERE Estado != 'Inactivo'
+                      AND ID_Empresa = %s
                       AND Fecha_Vencimiento_Seguro IS NOT NULL
                       AND Fecha_Vencimiento_Seguro <= DATE_ADD(CURDATE(), INTERVAL 14 DAY)
                     ORDER BY Fecha_Vencimiento_Seguro ASC
-                """)
+                """, (id_empresa,))
                 seguros_por_vencer = cursor.fetchall()
                 
                 for v in seguros_por_vencer:
@@ -103,8 +108,8 @@ def admin_dashboard():
                         'icono': 'bi-shield-exclamation',
                         'enlace': url_for('admin.admin_vehiculos')
                     })
-        except Exception as db_err:
-            print(f"⚠️ Error al consultar vencimientos de seguros de vehículos: {db_err}")
+        except Exception:
+            logger.exception("Error al consultar vencimientos de seguros de vehículos")
         
         return render_template('admin/dashboard.html',
                              # KPIs
@@ -132,8 +137,6 @@ def admin_dashboard():
                              gastos_mes_json=graficos['gastos_mes_json'],
                              now=now)
                              
-    except Exception as e:
-        import traceback
-        error_msg = f"Error al cargar dashboard: {e}\n\n{traceback.format_exc()}"
-        print(error_msg)
-        return f"<h1>Error al cargar dashboard</h1><pre>{error_msg}</pre>", 500
+    except Exception:
+        logger.exception("Error al cargar dashboard de administrador")
+        return render_template('errors/500.html'), 500

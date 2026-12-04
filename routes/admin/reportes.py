@@ -1,52 +1,69 @@
 from flask import render_template, redirect, url_for, request, flash, jsonify, session, current_app
-from datetime import datetime
+from datetime import datetime, timedelta
+import logging
+import json
 from config.database import get_db_cursor
 from auth.decorators import admin_required
 from helpers.export import exportar_csv, exportar_json, exportar_excel, exportar_pdf
 from . import admin_bp
+from .utils import get_empresa_id
 import functools
+
+logger = logging.getLogger(__name__)
 
 # ============================================
 # HELPERS DE PARÁMETROS PARA REPORTES
 # ============================================
 
+def _validar_fecha(fecha_str, default_str):
+    """Valida formato YYYY-MM-DD y retorna default_str si la entrada es malformada."""
+    if not fecha_str:
+        return default_str
+    valor = str(fecha_str).strip()
+    try:
+        datetime.strptime(valor, '%Y-%m-%d')
+        return valor
+    except (ValueError, TypeError):
+        return default_str
+
 def get_date_filters(default_monthly=True):
-    """Retorna fecha_inicio y fecha_fin desde request.args con valores por defecto"""
-    if default_monthly:
-        start_default = datetime.now().strftime('%Y-%m-01')
-    else:
-        start_default = datetime.now().strftime('%Y-%m-%d')
+    """Retorna fecha_inicio y fecha_fin desde request.args con valores por defecto validados"""
+    now = datetime.now()
+    today_str = now.strftime('%Y-%m-%d')
+    start_default = now.strftime('%Y-%m-01') if default_monthly else today_str
     
-    fecha_inicio = request.args.get('fecha_inicio', start_default)
-    fecha_fin = request.args.get('fecha_fin', datetime.now().strftime('%Y-%m-%d'))
+    fecha_inicio = _validar_fecha(request.args.get('fecha_inicio'), start_default)
+    fecha_fin = _validar_fecha(request.args.get('fecha_fin'), today_str)
     return fecha_inicio, fecha_fin
 
 def get_corte_filter():
-    """Retorna fecha_corte desde request.args con valor por defecto"""
-    return request.args.get('fecha_corte', datetime.now().strftime('%Y-%m-%d'))
+    """Retorna fecha_corte desde request.args con valor por defecto validado"""
+    today_str = datetime.now().strftime('%Y-%m-%d')
+    return _validar_fecha(request.args.get('fecha_corte'), today_str)
 
 def get_period_date_range(default_period='mes'):
     """Retorna fecha_inicio, fecha_fin y periodo según los filtros rápidos o personalizados"""
-    from datetime import timedelta
     today = datetime.now()
+    today_str = today.strftime('%Y-%m-%d')
+    month_start_str = today.strftime('%Y-%m-01')
     
     periodo = (request.args.get('periodo') or '').strip()
-    fecha_inicio_arg = (request.args.get('fecha_inicio') or '').strip()
-    fecha_fin_arg = (request.args.get('fecha_fin') or '').strip()
+    fecha_inicio_raw = (request.args.get('fecha_inicio') or '').strip()
+    fecha_fin_raw = (request.args.get('fecha_fin') or '').strip()
     
     # Si se especificaron fechas explícitas (desde el formulario o URL) y el período es personalizado o vacío
-    if fecha_inicio_arg and fecha_fin_arg and (not periodo or periodo == 'personalizado'):
-        return fecha_inicio_arg, fecha_fin_arg, 'personalizado'
+    if fecha_inicio_raw and fecha_fin_raw and (not periodo or periodo == 'personalizado'):
+        return _validar_fecha(fecha_inicio_raw, month_start_str), _validar_fecha(fecha_fin_raw, today_str), 'personalizado'
     
     # Si no se pasó período, verificar si hay fechas o usar el default
     if not periodo:
-        if fecha_inicio_arg and fecha_fin_arg:
-            return fecha_inicio_arg, fecha_fin_arg, 'personalizado'
+        if fecha_inicio_raw and fecha_fin_raw:
+            return _validar_fecha(fecha_inicio_raw, month_start_str), _validar_fecha(fecha_fin_raw, today_str), 'personalizado'
         periodo = default_period
         
     if periodo in ['dia', 'hoy']:
-        fecha_inicio = today.strftime('%Y-%m-%d')
-        fecha_fin = today.strftime('%Y-%m-%d')
+        fecha_inicio = today_str
+        fecha_fin = today_str
         periodo = 'dia'
     elif periodo == 'ayer':
         ayer = today - timedelta(days=1)
@@ -55,10 +72,10 @@ def get_period_date_range(default_period='mes'):
         periodo = 'ayer'
     elif periodo == 'semana':
         fecha_inicio = (today - timedelta(days=6)).strftime('%Y-%m-%d')
-        fecha_fin = today.strftime('%Y-%m-%d')
+        fecha_fin = today_str
     elif periodo == 'mes':
-        fecha_inicio = today.strftime('%Y-%m-01')
-        fecha_fin = today.strftime('%Y-%m-%d')
+        fecha_inicio = month_start_str
+        fecha_fin = today_str
     elif periodo in ['mes_anterior', 'mes_pasado']:
         primer_dia_mes_actual = today.replace(day=1)
         ultimo_dia_mes_anterior = primer_dia_mes_actual - timedelta(days=1)
@@ -66,15 +83,15 @@ def get_period_date_range(default_period='mes'):
         fecha_inicio = primer_dia_mes_anterior.strftime('%Y-%m-%d')
         fecha_fin = ultimo_dia_mes_anterior.strftime('%Y-%m-%d')
         periodo = 'mes_anterior'
-    elif periodo == 'ano':
+    elif periodo in ['ano', 'anual']:
         fecha_inicio = today.strftime('%Y-01-01')
-        fecha_fin = today.strftime('%Y-%m-%d')
+        fecha_fin = today_str
     elif periodo == 'todo':
         fecha_inicio = '2020-01-01'
-        fecha_fin = today.strftime('%Y-%m-%d')
+        fecha_fin = today_str
     else:
-        fecha_inicio = fecha_inicio_arg or today.strftime('%Y-%m-01')
-        fecha_fin = fecha_fin_arg or today.strftime('%Y-%m-%d')
+        fecha_inicio = _validar_fecha(fecha_inicio_raw, month_start_str)
+        fecha_fin = _validar_fecha(fecha_fin_raw, today_str)
         periodo = 'personalizado'
         
     return fecha_inicio, fecha_fin, periodo
@@ -118,7 +135,7 @@ def report_handler(filename):
                     return render_template(template_name, **context)
                 return result
             except Exception as e:
-                current_app.logger.exception(f"Error al generar reporte '{filename}': {e}")
+                logger.exception("Error al generar reporte '%s': %s", filename, e)
                 flash(f"Error al generar reporte: {e}", "danger")
                 return redirect(url_for('admin.reportes'))
         return wrapper
@@ -139,9 +156,10 @@ def reporte_ventas():
     fecha_inicio, fecha_fin = get_date_filters(default_monthly=False)
     tipo_venta = request.args.get('tipo_venta', 'todos')
     vendedor_id = request.args.get('vendedor_id', '')
+    id_empresa = get_empresa_id()
     
-    with get_db_cursor() as cursor:
-        # Query principal de ventas (UNION de facturación normal + facturación ruta)
+    with get_db_cursor(commit=False) as cursor:
+        # Query principal de ventas (UNION de facturación normal + facturación ruta, netas de descuento)
         query = """
             SELECT 
                 Fecha,
@@ -167,15 +185,17 @@ def reporte_ventas():
                     CAST(fac.ID_Factura AS CHAR) AS Factura_Numero,
                     COUNT(df.ID_Detalle) AS Items,
                     SUM(df.Cantidad) AS Cantidad_Total,
-                    SUM(df.Total) AS Total_Venta,
+                    GREATEST(0, COALESCE(SUM(df.Total), 0) - COALESCE(fac.Descuento, 0)) AS Total_Venta,
                     'NORMAL' AS Origen
                 FROM facturacion fac
                 INNER JOIN detalle_facturacion df ON fac.ID_Factura = df.ID_Factura
                 INNER JOIN clientes c ON fac.IDCliente = c.ID_Cliente
                 INNER JOIN usuarios u ON fac.ID_Usuario_Creacion = u.ID_Usuario
-                WHERE DATE(fac.Fecha_Creacion) BETWEEN %s AND %s
+                WHERE fac.Fecha_Creacion >= %s
+                  AND fac.Fecha_Creacion < DATE_ADD(%s, INTERVAL 1 DAY)
                   AND fac.Estado = 'Activa'
-                GROUP BY fac.ID_Factura, fac.Fecha_Creacion, fac.Credito_Contado, u.NombreUsuario, c.Nombre
+                  AND fac.ID_Empresa = %s
+                GROUP BY fac.ID_Factura, fac.Fecha_Creacion, fac.Credito_Contado, fac.Descuento, u.NombreUsuario, c.Nombre
                 
                 UNION ALL
                 
@@ -192,21 +212,23 @@ def reporte_ventas():
                     CONCAT('R-', fr.ID_FacturaRuta) AS Factura_Numero,
                     COUNT(dfr.ID_DetalleRuta) AS Items,
                     SUM(dfr.Cantidad) AS Cantidad_Total,
-                    SUM(dfr.Total) AS Total_Venta,
+                    GREATEST(0, COALESCE(SUM(dfr.Total), 0) - COALESCE(fr.Descuento, 0)) AS Total_Venta,
                     'RUTA' AS Origen
                 FROM facturacion_ruta fr
                 INNER JOIN detalle_facturacion_ruta dfr ON fr.ID_FacturaRuta = dfr.ID_FacturaRuta
                 INNER JOIN clientes c ON fr.ID_Cliente = c.ID_Cliente
                 INNER JOIN asignacion_vendedores av ON fr.ID_Asignacion = av.ID_Asignacion
                 INNER JOIN usuarios u ON av.ID_Usuario = u.ID_Usuario
-                WHERE DATE(fr.Fecha_Creacion) BETWEEN %s AND %s
+                WHERE fr.Fecha_Creacion >= %s
+                  AND fr.Fecha_Creacion < DATE_ADD(%s, INTERVAL 1 DAY)
                   AND fr.Estado = 'Activa'
-                GROUP BY fr.ID_FacturaRuta, fr.Fecha_Creacion, fr.Credito_Contado, u.NombreUsuario, c.Nombre
+                  AND fr.ID_Empresa = %s
+                GROUP BY fr.ID_FacturaRuta, fr.Fecha_Creacion, fr.Credito_Contado, fr.Descuento, u.NombreUsuario, c.Nombre
             ) AS todas_ventas
             WHERE 1=1
         """
         
-        params = [fecha_inicio, fecha_fin, fecha_inicio, fecha_fin]
+        params = [fecha_inicio, fecha_fin, id_empresa, fecha_inicio, fecha_fin, id_empresa]
         
         # Filtro por tipo de venta
         if tipo_venta != 'todos':
@@ -215,8 +237,8 @@ def reporte_ventas():
         
         # Filtro por vendedor
         if vendedor_id:
-            query += " AND Vendedor IN (SELECT NombreUsuario FROM usuarios WHERE ID_Usuario = %s)"
-            params.append(vendedor_id)
+            query += " AND Vendedor IN (SELECT NombreUsuario FROM usuarios WHERE ID_Usuario = %s AND ID_Empresa = %s)"
+            params.extend([vendedor_id, id_empresa])
         
         query += " ORDER BY Fecha DESC, Origen"
         
@@ -245,17 +267,18 @@ def reporte_ventas():
             origenes_map[orig]['Total'] += float(v['Total_Venta'] or 0)
         resumen_origen = list(origenes_map.values())
         
-        # Vendedores para filtro (de ambas fuentes)
+        # Vendedores para filtro (de ambas fuentes, acotado por empresa)
         cursor.execute("""
             SELECT DISTINCT u.ID_Usuario, u.NombreUsuario
             FROM usuarios u
             WHERE u.Estado = 'ACTIVO'
+              AND u.ID_Empresa = %s
               AND (
-                  u.ID_Usuario IN (SELECT ID_Usuario_Creacion FROM facturacion)
-                  OR u.ID_Usuario IN (SELECT ID_Usuario FROM asignacion_vendedores)
+                  u.ID_Usuario IN (SELECT ID_Usuario_Creacion FROM facturacion WHERE ID_Empresa = %s)
+                  OR u.ID_Usuario IN (SELECT ID_Usuario FROM asignacion_vendedores WHERE ID_Empresa = %s)
               )
             ORDER BY u.NombreUsuario
-        """)
+        """, (id_empresa, id_empresa, id_empresa))
         vendedores = cursor.fetchall()
         
         return ventas, 'admin/reportes/reporte_ventas.html', {
@@ -276,8 +299,9 @@ def reporte_cartera():
     """Reporte de cartera y cuentas por cobrar"""
     fecha_corte = get_corte_filter()
     estado = request.args.get('estado', 'todos')
+    id_empresa = get_empresa_id()
     
-    with get_db_cursor() as cursor:
+    with get_db_cursor(commit=False) as cursor:
         query = """
             SELECT 
                 c.Nombre AS Cliente,
@@ -305,8 +329,10 @@ def reporte_cartera():
             INNER JOIN clientes c ON cxc.ID_Cliente = c.ID_Cliente
             WHERE cxc.Fecha <= %s
               AND cxc.Saldo_Pendiente > 0
+              AND cxc.Estado != 'Anulada'
+              AND cxc.ID_Empresa = %s
         """
-        params = [fecha_corte, fecha_corte, fecha_corte, fecha_corte, fecha_corte, fecha_corte, fecha_corte]
+        params = [fecha_corte, fecha_corte, fecha_corte, fecha_corte, fecha_corte, fecha_corte, fecha_corte, id_empresa]
         
         if estado != 'todos':
             if estado == 'vencida':
@@ -367,26 +393,27 @@ def reporte_inventario():
     """Reporte de inventario y productos"""
     categoria_id = request.args.get('categoria_id', '')
     stock_status = request.args.get('stock_status', 'todos')
+    id_empresa = get_empresa_id()
     
-    with get_db_cursor() as cursor:
+    with get_db_cursor(commit=False) as cursor:
         query = """
             SELECT 
                 p.COD_Producto AS Codigo,
                 p.Descripcion AS Producto,
                 cp.Descripcion AS Categoria,
-                GROUP_CONCAT(CONCAT(b.Nombre, ': ', COALESCE(ib.Existencias, 0)) ORDER BY b.Nombre SEPARATOR '; ') AS Bodegas_Stock,
-                SUM(COALESCE(ib.Existencias, 0)) AS Stock_Actual,
+                GROUP_CONCAT(CASE WHEN b.ID_Bodega IS NOT NULL THEN CONCAT(b.Nombre, ': ', COALESCE(ib.Existencias, 0)) END ORDER BY b.Nombre SEPARATOR '; ') AS Bodegas_Stock,
+                SUM(CASE WHEN b.ID_Bodega IS NOT NULL THEN COALESCE(ib.Existencias, 0) ELSE 0 END) AS Stock_Actual,
                 p.Stock_Minimo,
                 CASE 
-                    WHEN SUM(COALESCE(ib.Existencias, 0)) <= p.Stock_Minimo THEN 'STOCK BAJO'
-                    WHEN SUM(COALESCE(ib.Existencias, 0)) <= p.Stock_Minimo * 2 THEN 'STOCK MINIMO'
+                    WHEN SUM(CASE WHEN b.ID_Bodega IS NOT NULL THEN COALESCE(ib.Existencias, 0) ELSE 0 END) <= p.Stock_Minimo THEN 'STOCK BAJO'
+                    WHEN SUM(CASE WHEN b.ID_Bodega IS NOT NULL THEN COALESCE(ib.Existencias, 0) ELSE 0 END) <= p.Stock_Minimo * 2 THEN 'STOCK MINIMO'
                     ELSE 'NORMAL'
                 END AS Estado_Stock,
                 MAX(COALESCE(Vendido.Vendido_Ultimo_Mes, 0)) AS Vendido_Ultimo_Mes
             FROM productos p
             INNER JOIN categorias_producto cp ON p.ID_Categoria = cp.ID_Categoria
             LEFT JOIN inventario_bodega ib ON p.ID_Producto = ib.ID_Producto
-            LEFT JOIN bodegas b ON ib.ID_Bodega = b.ID_Bodega AND b.Estado = 'activa'
+            LEFT JOIN bodegas b ON ib.ID_Bodega = b.ID_Bodega AND LOWER(b.Estado) = 'activa' AND b.ID_Empresa = %s
             LEFT JOIN (
                 SELECT ID_Producto, SUM(Cantidad) AS Vendido_Ultimo_Mes
                 FROM (
@@ -395,18 +422,21 @@ def reporte_inventario():
                     INNER JOIN facturacion fac ON df.ID_Factura = fac.ID_Factura 
                     WHERE fac.Fecha_Creacion >= DATE_SUB(CURDATE(), INTERVAL 30 DAY)
                       AND fac.Estado = 'Activa'
+                      AND fac.ID_Empresa = %s
                     UNION ALL
                     SELECT dfr.ID_Producto, dfr.Cantidad
                     FROM detalle_facturacion_ruta dfr
                     INNER JOIN facturacion_ruta fr ON dfr.ID_FacturaRuta = fr.ID_FacturaRuta
                     WHERE fr.Fecha_Creacion >= DATE_SUB(CURDATE(), INTERVAL 30 DAY)
                       AND fr.Estado = 'Activa'
+                      AND fr.ID_Empresa = %s
                 ) ventas_30d
                 GROUP BY ID_Producto
             ) Vendido ON p.ID_Producto = Vendido.ID_Producto
-            WHERE p.Estado = 'activo'
+            WHERE LOWER(p.Estado) = 'activo'
+              AND p.ID_Empresa = %s
         """
-        params = []
+        params = [id_empresa, id_empresa, id_empresa, id_empresa]
         
         if categoria_id:
             query += " AND p.ID_Categoria = %s"
@@ -430,7 +460,7 @@ def reporte_inventario():
         cursor.execute("SELECT ID_Categoria, Descripcion FROM categorias_producto WHERE Estado = 'Activo'")
         categorias = cursor.fetchall()
         
-        # Resumen
+        # Resumen (solo bodegas activas de la empresa)
         cursor.execute("""
             SELECT 
                 COUNT(*) AS Total_Productos,
@@ -440,13 +470,15 @@ def reporte_inventario():
                 SELECT 
                     p.ID_Producto,
                     p.Stock_Minimo,
-                    SUM(COALESCE(ib.Existencias, 0)) AS Stock_Actual
+                    SUM(CASE WHEN b.ID_Bodega IS NOT NULL THEN COALESCE(ib.Existencias, 0) ELSE 0 END) AS Stock_Actual
                 FROM productos p
                 LEFT JOIN inventario_bodega ib ON p.ID_Producto = ib.ID_Producto
-                WHERE p.Estado = 'activo'
+                LEFT JOIN bodegas b ON ib.ID_Bodega = b.ID_Bodega AND LOWER(b.Estado) = 'activa' AND b.ID_Empresa = %s
+                WHERE LOWER(p.Estado) = 'activo'
+                  AND p.ID_Empresa = %s
                 GROUP BY p.ID_Producto, p.Stock_Minimo
             ) AS calculo
-        """)
+        """, (id_empresa, id_empresa))
         resumen = cursor.fetchone()
         
         return inventario, 'admin/reportes/reporte_inventario.html', {
@@ -466,40 +498,51 @@ def reporte_estado_resultados():
     try:
         año = int(mes.split('-')[0])
         mes_num = int(mes.split('-')[1])
-    except (ValueError, IndexError):
+        if not (1 <= mes_num <= 12 and 2000 <= año <= 2100):
+            raise ValueError("Mes fuera de rango")
+        mes = f"{año:04d}-{mes_num:02d}"
+    except (ValueError, IndexError, AttributeError):
         now = datetime.now()
         mes = now.strftime('%Y-%m')
         año = now.year
         mes_num = now.month
     
-    with get_db_cursor() as cursor:
-        # Ingresos por ventas de contado (Oficina: Credito_Contado=0 + Ruta: Credito_Contado=1)
+    id_empresa = get_empresa_id()
+    fecha_mes_inicio = f"{año:04d}-{mes_num:02d}-01"
+    fecha_mes_fin_excl = f"{año + 1:04d}-01-01" if mes_num == 12 else f"{año:04d}-{mes_num + 1:02d}-01"
+    
+    with get_db_cursor(commit=False) as cursor:
+        # Ingresos por ventas de contado (Oficina: Credito_Contado=0 + Ruta: Credito_Contado=1, netas de descuento)
         cursor.execute("""
             SELECT 
                 'INGRESOS' AS Tipo,
                 'Ventas de Contado' AS Concepto,
                 COALESCE(SUM(Monto), 0) AS Monto
             FROM (
-                SELECT SUM(df.Total) AS Monto
+                SELECT GREATEST(0, COALESCE(SUM(df.Total), 0) - COALESCE(fac.Descuento, 0)) AS Monto
                 FROM facturacion fac
                 INNER JOIN detalle_facturacion df ON fac.ID_Factura = df.ID_Factura
-                WHERE MONTH(fac.Fecha_Creacion) = %s 
-                  AND YEAR(fac.Fecha_Creacion) = %s
+                WHERE fac.Fecha_Creacion >= %s
+                  AND fac.Fecha_Creacion < %s
                   AND fac.Estado = 'Activa'
                   AND fac.Credito_Contado = 0
+                  AND fac.ID_Empresa = %s
+                GROUP BY fac.ID_Factura, fac.Descuento
                 UNION ALL
-                SELECT SUM(dfr.Total) AS Monto
+                SELECT GREATEST(0, COALESCE(SUM(dfr.Total), 0) - COALESCE(fr.Descuento, 0)) AS Monto
                 FROM facturacion_ruta fr
                 INNER JOIN detalle_facturacion_ruta dfr ON fr.ID_FacturaRuta = dfr.ID_FacturaRuta
-                WHERE MONTH(fr.Fecha_Creacion) = %s 
-                  AND YEAR(fr.Fecha_Creacion) = %s
+                WHERE fr.Fecha_Creacion >= %s
+                  AND fr.Fecha_Creacion < %s
                   AND fr.Estado = 'Activa'
                   AND fr.Credito_Contado = 1
+                  AND fr.ID_Empresa = %s
+                GROUP BY fr.ID_FacturaRuta, fr.Descuento
             ) ventas_contado
-        """, [mes_num, año, mes_num, año])
+        """, [fecha_mes_inicio, fecha_mes_fin_excl, id_empresa, fecha_mes_inicio, fecha_mes_fin_excl, id_empresa])
         ingresos_ventas = cursor.fetchall()
         
-        # Ingresos por cobros de cartera (Ruta + General + Pagos CxC)
+        # Ingresos por cobros de cartera (Ruta sin anulados + General sin Cruce duplicado + Pagos CxC)
         cursor.execute("""
             SELECT 
                 'INGRESOS' AS Tipo,
@@ -508,19 +551,34 @@ def reporte_estado_resultados():
             FROM (
                 SELECT ad.Monto_Aplicado AS Monto
                 FROM abonos_detalle ad
-                WHERE MONTH(ad.Fecha) = %s AND YEAR(ad.Fecha) = %s
+                INNER JOIN clientes c ON ad.ID_Cliente = c.ID_Cliente
+                LEFT JOIN movimientos_caja_ruta mcr ON ad.ID_Movimiento_Caja = mcr.ID_Movimiento
+                WHERE ad.Fecha >= %s
+                  AND ad.Fecha < %s
+                  AND c.ID_Empresa = %s
+                  AND (ad.ID_Movimiento_Caja IS NULL OR mcr.Estado = 'ACTIVO')
                 UNION ALL
                 SELECT ag.Monto_Aplicado AS Monto
                 FROM abonos_general ag
-                WHERE MONTH(ag.Fecha) = %s AND YEAR(ag.Fecha) = %s
+                INNER JOIN clientes c ON ag.ID_Cliente = c.ID_Cliente
+                WHERE ag.Fecha >= %s
+                  AND ag.Fecha < %s
+                  AND c.ID_Empresa = %s
+                  AND COALESCE(ag.caja_movimientos, '') != 'Cruce de Cuentas'
                 UNION ALL
                 SELECT pc.Monto AS Monto
                 FROM pagos_cuentascobrar pc
                 INNER JOIN cuentas_por_cobrar cxc ON pc.ID_Movimiento = cxc.ID_Movimiento
-                WHERE MONTH(pc.Fecha) = %s AND YEAR(pc.Fecha) = %s
+                WHERE pc.Fecha >= %s
+                  AND pc.Fecha < %s
                   AND cxc.Estado != 'Anulada'
+                  AND cxc.ID_Empresa = %s
             ) cobros_cartera
-        """, [mes_num, año, mes_num, año, mes_num, año])
+        """, [
+            fecha_mes_inicio, fecha_mes_fin_excl, id_empresa,
+            fecha_mes_inicio, fecha_mes_fin_excl, id_empresa,
+            fecha_mes_inicio, fecha_mes_fin_excl, id_empresa
+        ])
         ingresos_abonos = cursor.fetchall()
         
         # Gastos generales y operativos de ruta
@@ -535,21 +593,26 @@ def reporte_estado_resultados():
                     gg.Monto AS Monto
                 FROM gastos_generales gg
                 INNER JOIN tipos_gasto tg ON gg.ID_Tipo_Gasto = tg.ID_Tipo_Gasto
-                WHERE MONTH(gg.Fecha) = %s AND YEAR(gg.Fecha) = %s
+                WHERE gg.Fecha >= %s
+                  AND gg.Fecha < %s
                   AND gg.Estado = 'Activo'
+                  AND gg.ID_Empresa = %s
                 UNION ALL
                 SELECT 
                     'Gastos Operativos de Ruta' AS Concepto,
                     mcr.Monto AS Monto
                 FROM movimientos_caja_ruta mcr
-                WHERE MONTH(mcr.Fecha) = %s AND YEAR(mcr.Fecha) = %s
+                INNER JOIN asignacion_vendedores av ON mcr.ID_Asignacion = av.ID_Asignacion
+                WHERE mcr.Fecha >= %s
+                  AND mcr.Fecha < %s
                   AND mcr.Tipo = 'GASTO'
                   AND mcr.Estado = 'ACTIVO'
+                  AND av.ID_Empresa = %s
             ) gastos_unificados
             GROUP BY Concepto
             HAVING Monto > 0
             ORDER BY Monto DESC
-        """, [mes_num, año, mes_num, año])
+        """, [fecha_mes_inicio, fecha_mes_fin_excl, id_empresa, fecha_mes_inicio, fecha_mes_fin_excl, id_empresa])
         gastos = cursor.fetchall()
         
         # Consolidar resultados
@@ -573,16 +636,24 @@ def reporte_estado_resultados():
         margen = (utilidad / total_ingresos * 100) if total_ingresos > 0 else 0
         
         # ============================================
-        # MESES DISPONIBLES - VERSIÓN CORREGIDA
+        # MESES DISPONIBLES (Oficina + Ruta)
         # ============================================
         cursor.execute("""
-            SELECT DISTINCT 
-                CONCAT(YEAR(f.Fecha_Creacion), '-', LPAD(MONTH(f.Fecha_Creacion), 2, '0')) AS mes
-            FROM facturacion f
-            WHERE f.Estado = 'Activa'
-            ORDER BY CONCAT(YEAR(f.Fecha_Creacion), '-', LPAD(MONTH(f.Fecha_Creacion), 2, '0')) DESC
+            SELECT DISTINCT mes
+            FROM (
+                SELECT CONCAT(YEAR(f.Fecha_Creacion), '-', LPAD(MONTH(f.Fecha_Creacion), 2, '0')) AS mes
+                FROM facturacion f
+                WHERE f.Estado = 'Activa'
+                  AND f.ID_Empresa = %s
+                UNION
+                SELECT CONCAT(YEAR(fr.Fecha_Creacion), '-', LPAD(MONTH(fr.Fecha_Creacion), 2, '0')) AS mes
+                FROM facturacion_ruta fr
+                WHERE fr.Estado = 'Activa'
+                  AND fr.ID_Empresa = %s
+            ) meses_unificados
+            ORDER BY mes DESC
             LIMIT 12
-        """)
+        """, (id_empresa, id_empresa))
         meses_disponibles = cursor.fetchall()
         
         return resultados, 'admin/reportes/reporte_estado_resultados.html', {
@@ -601,8 +672,9 @@ def reporte_estado_resultados():
 def reporte_utilidad_ventas():
     """Reporte de utilidad y margen de ventas (Local + Ruta)"""
     fecha_inicio, fecha_fin = get_date_filters(default_monthly=True)
+    id_empresa = get_empresa_id()
     
-    with get_db_cursor() as cursor:
+    with get_db_cursor(commit=False) as cursor:
         query = """
             SELECT 
                 Canal,
@@ -627,15 +699,15 @@ def reporte_utilidad_ventas():
                         (SELECT dmi_c.Costo_Unitario 
                          FROM detalle_movimientos_inventario dmi_c
                          JOIN movimientos_inventario mi_c ON dmi_c.ID_Movimiento = mi_c.ID_Movimiento
-                         JOIN catalogo_movimientos cm_c ON mi_c.ID_TipoMovimiento = cm_c.ID_TipoMovimiento
                          WHERE dmi_c.ID_Producto = df.ID_Producto
+                           AND dmi_c.Costo_Unitario > 0
+                           AND mi_c.ID_TipoMovimiento = 1
                            AND mi_c.Estado = 'Activa'
-                           AND (cm_c.Adicion LIKE '%%SUMA%%' OR cm_c.Letra IN ('E', 'C'))
+                           AND mi_c.ID_Empresa = %s
                            AND mi_c.Fecha <= DATE(f.Fecha_Creacion)
                          ORDER BY mi_c.Fecha DESC, mi_c.ID_Movimiento DESC
                          LIMIT 1
                         ),
-                        df.Costo, 
                         0.00
                     ) AS Costo_Unitario,
                     df.Total AS Venta_Total
@@ -644,7 +716,9 @@ def reporte_utilidad_ventas():
                 JOIN clientes c ON f.IDCliente = c.ID_Cliente
                 JOIN productos p ON df.ID_Producto = p.ID_Producto
                 WHERE f.Estado = 'Activa'
-                  AND DATE(f.Fecha_Creacion) BETWEEN %s AND %s
+                  AND f.ID_Empresa = %s
+                  AND f.Fecha_Creacion >= %s
+                  AND f.Fecha_Creacion < DATE_ADD(%s, INTERVAL 1 DAY)
                 
                 UNION ALL
                 
@@ -659,15 +733,15 @@ def reporte_utilidad_ventas():
                         (SELECT dmi_c.Costo_Unitario 
                          FROM detalle_movimientos_inventario dmi_c
                          JOIN movimientos_inventario mi_c ON dmi_c.ID_Movimiento = mi_c.ID_Movimiento
-                         JOIN catalogo_movimientos cm_c ON mi_c.ID_TipoMovimiento = cm_c.ID_TipoMovimiento
                          WHERE dmi_c.ID_Producto = dfr.ID_Producto
+                           AND dmi_c.Costo_Unitario > 0
+                           AND mi_c.ID_TipoMovimiento = 1
                            AND mi_c.Estado = 'Activa'
-                           AND (cm_c.Adicion LIKE '%%SUMA%%' OR cm_c.Letra IN ('E', 'C'))
+                           AND mi_c.ID_Empresa = %s
                            AND mi_c.Fecha <= DATE(fr.Fecha_Creacion)
                          ORDER BY mi_c.Fecha DESC, mi_c.ID_Movimiento DESC
                          LIMIT 1
                         ),
-                        dfr.Costo, 
                         0.00
                     ) AS Costo_Unitario,
                     dfr.Total AS Venta_Total
@@ -676,11 +750,16 @@ def reporte_utilidad_ventas():
                 JOIN clientes c ON fr.ID_Cliente = c.ID_Cliente
                 JOIN productos p ON dfr.ID_Producto = p.ID_Producto
                 WHERE fr.Estado = 'Activa'
-                  AND DATE(fr.Fecha_Creacion) BETWEEN %s AND %s
+                  AND fr.ID_Empresa = %s
+                  AND fr.Fecha_Creacion >= %s
+                  AND fr.Fecha_Creacion < DATE_ADD(%s, INTERVAL 1 DAY)
             ) AS u_ventas
             ORDER BY Fecha DESC, Documento_ID DESC
         """
-        cursor.execute(query, [fecha_inicio, fecha_fin, fecha_inicio, fecha_fin])
+        cursor.execute(query, [
+            id_empresa, id_empresa, fecha_inicio, fecha_fin,
+            id_empresa, id_empresa, fecha_inicio, fecha_fin
+        ])
         resultados = cursor.fetchall()
         
         # Resumen acumulativo calculado directamente en memoria sobre los resultados obtenidos
@@ -718,8 +797,9 @@ def reporte_kardex():
     bodega_id = request.args.get('bodega_id', '')
     producto_id = request.args.get('producto_id', '')
     tipo_movimiento_id = request.args.get('tipo_movimiento_id', '')
+    id_empresa = get_empresa_id()
     
-    with get_db_cursor() as cursor:
+    with get_db_cursor(commit=False) as cursor:
         query = """
             SELECT 
                 b.Nombre AS Bodega,
@@ -746,9 +826,10 @@ def reporte_kardex():
             JOIN catalogo_movimientos cm ON mi.ID_TipoMovimiento = cm.ID_TipoMovimiento
             JOIN usuarios u ON mi.ID_Usuario_Creacion = u.ID_Usuario
             WHERE mi.Estado = 'Activa'
+              AND mi.ID_Empresa = %s
               AND mi.Fecha BETWEEN %s AND %s
         """
-        params = [fecha_inicio, fecha_fin]
+        params = [id_empresa, fecha_inicio, fecha_fin]
         
         if bodega_id:
             query += " AND mi.ID_Bodega = %s"
@@ -765,11 +846,11 @@ def reporte_kardex():
         cursor.execute(query, params)
         resultados = cursor.fetchall()
         
-        # Catálogos para filtros
-        cursor.execute("SELECT ID_Bodega, Nombre FROM bodegas WHERE Estado = 'activa'")
+        # Catálogos para filtros (acotados por empresa)
+        cursor.execute("SELECT ID_Bodega, Nombre FROM bodegas WHERE LOWER(Estado) = 'activa' AND ID_Empresa = %s", (id_empresa,))
         bodegas = cursor.fetchall()
         
-        cursor.execute("SELECT ID_Producto, Descripcion FROM productos WHERE Estado = 'activo'")
+        cursor.execute("SELECT ID_Producto, Descripcion FROM productos WHERE LOWER(Estado) = 'activo' AND ID_Empresa = %s", (id_empresa,))
         productos = cursor.fetchall()
         
         cursor.execute("SELECT ID_TipoMovimiento, Descripcion FROM catalogo_movimientos ORDER BY Descripcion")
@@ -794,8 +875,9 @@ def reporte_gastos_vehiculos():
     """Reporte de costos y gastos por vehículo"""
     fecha_inicio, fecha_fin = get_date_filters(default_monthly=True)
     vehiculo_id = request.args.get('vehiculo_id', '')
+    id_empresa = get_empresa_id()
     
-    with get_db_cursor() as cursor:
+    with get_db_cursor(commit=False) as cursor:
         query = """
             SELECT 
                 v.Placa,
@@ -817,9 +899,10 @@ def reporte_gastos_vehiculos():
             LEFT JOIN proveedores prov ON gg.ID_Proveedor = prov.ID_Proveedor
             LEFT JOIN gastos_vehiculo_detalle gvd ON gg.ID_Gasto = gvd.ID_Gasto
             WHERE gg.Estado = 'Activo'
+              AND gg.ID_Empresa = %s
               AND gg.Fecha BETWEEN %s AND %s
         """
-        params = [fecha_inicio, fecha_fin]
+        params = [id_empresa, fecha_inicio, fecha_fin]
         
         if vehiculo_id:
             query += " AND gg.ID_Vehiculo = %s"
@@ -830,8 +913,8 @@ def reporte_gastos_vehiculos():
         cursor.execute(query, params)
         resultados = cursor.fetchall()
         
-        # Filtro de vehículos
-        cursor.execute("SELECT ID_Vehiculo, Placa, Marca, Modelo FROM vehiculos WHERE Estado != 'Inactivo'")
+        # Filtro de vehículos (acotado por empresa)
+        cursor.execute("SELECT ID_Vehiculo, Placa, Marca, Modelo FROM vehiculos WHERE Estado != 'Inactivo' AND ID_Empresa = %s", (id_empresa,))
         vehiculos = cursor.fetchall()
         
         return resultados, 'admin/reportes/reporte_gastos_vehiculos.html', {
@@ -849,8 +932,9 @@ def reporte_compras_cargas():
     """Reporte de auditoría de cargas de compras y control de recepción"""
     fecha_inicio, fecha_fin = get_date_filters(default_monthly=True)
     estado = request.args.get('estado', 'todos')
+    id_empresa = get_empresa_id()
     
-    with get_db_cursor() as cursor:
+    with get_db_cursor(commit=False) as cursor:
         query = """
             SELECT 
                 cpr.ID_Carga,
@@ -869,14 +953,16 @@ def reporte_compras_cargas():
                 uc.NombreUsuario AS Usuario_Carga,
                 ur.NombreUsuario AS Usuario_Recepcion
             FROM cargas_pendientes_recepcion cpr
+            JOIN movimientos_inventario mi ON cpr.ID_Movimiento = mi.ID_Movimiento
             JOIN cargas_pendientes_detalle cpd ON cpr.ID_Carga = cpd.ID_Carga
             JOIN proveedores prov ON cpr.ID_Proveedor = prov.ID_Proveedor
             JOIN productos p ON cpd.ID_Producto = p.ID_Producto
             JOIN usuarios uc ON cpr.ID_Usuario_Carga = uc.ID_Usuario
             LEFT JOIN usuarios ur ON cpr.ID_Usuario_Recepcion = ur.ID_Usuario
-            WHERE cpr.Fecha_Carga BETWEEN %s AND %s
+            WHERE mi.ID_Empresa = %s
+              AND cpr.Fecha_Carga BETWEEN %s AND %s
         """
-        params = [fecha_inicio, fecha_fin]
+        params = [id_empresa, fecha_inicio, fecha_fin]
         
         if estado != 'todos':
             query += " AND cpr.Estado = %s"
@@ -907,40 +993,54 @@ def reporte_conciliacion_monetaria():
     """Reporte de conciliación monetaria completa de ruta (Contado, Crédito, Abonos)"""
     fecha_inicio, fecha_fin = get_date_filters(default_monthly=False)
     vendedor_id = request.args.get('vendedor_id', '')
+    id_empresa = get_empresa_id()
     
-    with get_db_cursor() as cursor:
+    with get_db_cursor(commit=False) as cursor:
         query = """
             WITH Asignaciones_Periodo AS (
                 SELECT ID_Asignacion
                 FROM asignacion_vendedores
                 WHERE Estado IN ('Activa', 'Finalizada')
+                  AND ID_Empresa = %s
                   AND Fecha_Asignacion BETWEEN %s AND %s
             ),
             Facturado_CTE AS (
                 SELECT 
-                    fr.ID_Asignacion,
-                    COALESCE(SUM(dfr.Total), 0.00) AS Total_Facturado_Contado
-                FROM facturacion_ruta fr
-                JOIN detalle_facturacion_ruta dfr ON fr.ID_FacturaRuta = dfr.ID_FacturaRuta
-                WHERE fr.Credito_Contado = 1
-                  AND fr.Estado = 'Activa'
-                  AND fr.ID_Asignacion IN (SELECT ID_Asignacion FROM Asignaciones_Periodo)
-                GROUP BY fr.ID_Asignacion
+                    sub.ID_Asignacion,
+                    COALESCE(SUM(sub.Neto_Factura), 0.00) AS Total_Facturado_Contado
+                FROM (
+                    SELECT 
+                        fr.ID_Asignacion,
+                        fr.ID_FacturaRuta,
+                        GREATEST(0, COALESCE(SUM(dfr.Total), 0.00) - COALESCE(fr.Descuento, 0.00)) AS Neto_Factura
+                    FROM facturacion_ruta fr
+                    JOIN detalle_facturacion_ruta dfr ON fr.ID_FacturaRuta = dfr.ID_FacturaRuta
+                    WHERE fr.Credito_Contado = 1
+                      AND fr.Estado = 'Activa'
+                      AND fr.ID_Empresa = %s
+                      AND (fr.ID_MetodoPago = 1 OR fr.ID_MetodoPago IS NULL)
+                      AND fr.ID_Asignacion IN (SELECT ID_Asignacion FROM Asignaciones_Periodo)
+                    GROUP BY fr.ID_Asignacion, fr.ID_FacturaRuta, fr.Descuento
+                ) sub
+                GROUP BY sub.ID_Asignacion
             ),
             Abonos_CTE AS (
                 SELECT 
                     ad.ID_Asignacion,
                     COALESCE(SUM(ad.Monto_Aplicado), 0.00) AS Total_Abonos_Detallados
                 FROM abonos_detalle ad
+                LEFT JOIN movimientos_caja_ruta mcr ON ad.ID_Movimiento_Caja = mcr.ID_Movimiento
                 WHERE ad.ID_Asignacion IN (SELECT ID_Asignacion FROM Asignaciones_Periodo)
+                  AND (ad.ID_Movimiento_Caja IS NULL OR mcr.Estado = 'ACTIVO')
+                  AND (ad.ID_MetodoPago = 1 OR ad.ID_MetodoPago IS NULL)
                 GROUP BY ad.ID_Asignacion
             ),
             Caja_CTE AS (
                 SELECT 
                     mcr.ID_Asignacion,
                     COALESCE(SUM(CASE WHEN mcr.Tipo = 'APERTURA' THEN mcr.Monto ELSE 0 END), 0.00) AS Caja_Apertura,
-                    COALESCE(SUM(CASE WHEN mcr.Tipo = 'VENTA' THEN mcr.Monto ELSE 0 END), 0.00) AS Caja_Ventas_Registradas,
-                    COALESCE(SUM(CASE WHEN mcr.Tipo = 'ABONO' THEN mcr.Monto ELSE 0 END), 0.00) AS Caja_Abonos_Registrados,
+                    COALESCE(SUM(CASE WHEN mcr.Tipo = 'VENTA' AND (mcr.Tipo_Pago = 'CONTADO' OR mcr.Tipo_Pago IS NULL) AND (mcr.ID_MetodoPago = 1 OR mcr.ID_MetodoPago IS NULL) THEN mcr.Monto ELSE 0 END), 0.00) AS Caja_Ventas_Registradas,
+                    COALESCE(SUM(CASE WHEN mcr.Tipo = 'ABONO' AND (mcr.ID_MetodoPago = 1 OR mcr.ID_MetodoPago IS NULL) THEN mcr.Monto ELSE 0 END), 0.00) AS Caja_Abonos_Registrados,
                     COALESCE(SUM(CASE WHEN mcr.Tipo = 'GASTO' THEN mcr.Monto ELSE 0 END), 0.00) AS Caja_Gastos_Ruta,
                     COALESCE(SUM(CASE WHEN mcr.Tipo = 'CIERRE' THEN mcr.Monto ELSE 0 END), 0.00) AS Caja_Cierre_Declarado
                 FROM movimientos_caja_ruta mcr
@@ -987,9 +1087,10 @@ def reporte_conciliacion_monetaria():
             LEFT JOIN Abonos_CTE a ON av.ID_Asignacion = a.ID_Asignacion
             LEFT JOIN Caja_CTE c ON av.ID_Asignacion = c.ID_Asignacion
             WHERE av.Estado IN ('Activa', 'Finalizada')
+              AND av.ID_Empresa = %s
               AND av.Fecha_Asignacion BETWEEN %s AND %s
         """
-        params = [fecha_inicio, fecha_fin, fecha_inicio, fecha_fin]
+        params = [id_empresa, fecha_inicio, fecha_fin, id_empresa, id_empresa, fecha_inicio, fecha_fin]
         
         if vendedor_id:
             query += " AND av.ID_Usuario = %s"
@@ -1000,15 +1101,16 @@ def reporte_conciliacion_monetaria():
         cursor.execute(query, params)
         resultados = cursor.fetchall()
         
-        # Filtro de vendedores
+        # Filtro de vendedores (acotado por empresa)
         cursor.execute("""
             SELECT u.ID_Usuario, u.NombreUsuario 
             FROM usuarios u
             INNER JOIN roles r ON u.ID_Rol = r.ID_Rol
             WHERE u.Estado = 'ACTIVO'
+              AND u.ID_Empresa = %s
               AND r.Nombre_Rol LIKE '%%Vendedor%%'
             ORDER BY u.NombreUsuario
-        """)
+        """, (id_empresa,))
         vendedores = cursor.fetchall()
         
         return resultados, 'admin/reportes/reporte_conciliacion_monetaria.html', {
@@ -1026,8 +1128,9 @@ def reporte_cxp():
     """Reporte ejecutivo de cuentas por pagar (CxP)"""
     fecha_corte = get_corte_filter()
     estado = request.args.get('estado', 'todos')
+    id_empresa = get_empresa_id()
     
-    with get_db_cursor() as cursor:
+    with get_db_cursor(commit=False) as cursor:
         query = """
             SELECT 
                 p.Nombre AS Proveedor,
@@ -1055,8 +1158,10 @@ def reporte_cxp():
             INNER JOIN proveedores p ON cpp.ID_Proveedor = p.ID_Proveedor
             WHERE cpp.Fecha <= %s
               AND cpp.Saldo_Pendiente > 0
+              AND cpp.Estado != 'Anulada'
+              AND COALESCE(cpp.ID_Empresa, p.ID_Empresa) = %s
         """
-        params = [fecha_corte, fecha_corte, fecha_corte, fecha_corte, fecha_corte, fecha_corte, fecha_corte]
+        params = [fecha_corte, fecha_corte, fecha_corte, fecha_corte, fecha_corte, fecha_corte, fecha_corte, id_empresa]
         
         if estado != 'todos':
             if estado == 'vencida':
@@ -1116,8 +1221,9 @@ def reporte_cxp():
 def reporte_flujo_caja():
     """Reporte de Flujo de Caja General (Oficina)"""
     fecha_inicio, fecha_fin = get_date_filters(default_monthly=True)
+    id_empresa = get_empresa_id()
     
-    with get_db_cursor() as cursor:
+    with get_db_cursor(commit=False) as cursor:
         # Movimientos detallados
         query = """
             SELECT 
@@ -1131,10 +1237,12 @@ def reporte_flujo_caja():
                 u.NombreUsuario AS Creado_Por
             FROM caja_movimientos cm
             JOIN usuarios u ON cm.ID_Usuario = u.ID_Usuario
-            WHERE DATE(cm.Fecha) BETWEEN %s AND %s
+            WHERE cm.Fecha >= %s
+              AND cm.Fecha < DATE_ADD(%s, INTERVAL 1 DAY)
+              AND u.ID_Empresa = %s
             ORDER BY cm.Fecha DESC, cm.ID_Movimiento DESC
         """
-        cursor.execute(query, [fecha_inicio, fecha_fin])
+        cursor.execute(query, [fecha_inicio, fecha_fin, id_empresa])
         resultados = cursor.fetchall()
         
         # Totales del período (activos) calculados directamente en memoria
@@ -1167,8 +1275,9 @@ def reporte_rotacion_productos():
     """Reporte de rotación e indicadores de venta por producto"""
     fecha_inicio, fecha_fin = get_date_filters(default_monthly=True)
     categoria_id = request.args.get('categoria_id', '')
+    id_empresa = get_empresa_id()
     
-    with get_db_cursor() as cursor:
+    with get_db_cursor(commit=False) as cursor:
         # Query principal de rotación (Ventas totales por producto de Facturación Normal y Ruta)
         query = """
             SELECT 
@@ -1190,14 +1299,14 @@ def reporte_rotacion_productos():
                     df.Cantidad,
                     df.Total AS Total_Venta,
                     df.Cantidad * COALESCE(
-                        NULLIF(df.Costo, 0),
                         (SELECT dmi_c.Costo_Unitario 
                          FROM detalle_movimientos_inventario dmi_c
                          JOIN movimientos_inventario mi_c ON dmi_c.ID_Movimiento = mi_c.ID_Movimiento
-                         JOIN catalogo_movimientos cm_c ON mi_c.ID_TipoMovimiento = cm_c.ID_TipoMovimiento
                          WHERE dmi_c.ID_Producto = df.ID_Producto
+                           AND dmi_c.Costo_Unitario > 0
+                           AND mi_c.ID_TipoMovimiento = 1
                            AND mi_c.Estado = 'Activa'
-                           AND (cm_c.Adicion LIKE '%%SUMA%%' OR cm_c.Letra IN ('E', 'C'))
+                           AND mi_c.ID_Empresa = %s
                            AND mi_c.Fecha <= DATE(fac.Fecha_Creacion)
                          ORDER BY mi_c.Fecha DESC, mi_c.ID_Movimiento DESC
                          LIMIT 1
@@ -1209,7 +1318,9 @@ def reporte_rotacion_productos():
                   JOIN productos p ON df.ID_Producto = p.ID_Producto
                   JOIN categorias_producto cp ON p.ID_Categoria = cp.ID_Categoria
                   WHERE fac.Estado = 'Activa'
-                    AND DATE(fac.Fecha_Creacion) BETWEEN %s AND %s
+                    AND fac.ID_Empresa = %s
+                    AND fac.Fecha_Creacion >= %s
+                    AND fac.Fecha_Creacion < DATE_ADD(%s, INTERVAL 1 DAY)
                     
                   UNION ALL
                   
@@ -1222,14 +1333,14 @@ def reporte_rotacion_productos():
                       dfr.Cantidad,
                       dfr.Total AS Total_Venta,
                       dfr.Cantidad * COALESCE(
-                          NULLIF(dfr.Costo, 0),
                           (SELECT dmi_c.Costo_Unitario 
                            FROM detalle_movimientos_inventario dmi_c
                            JOIN movimientos_inventario mi_c ON dmi_c.ID_Movimiento = mi_c.ID_Movimiento
-                           JOIN catalogo_movimientos cm_c ON mi_c.ID_TipoMovimiento = cm_c.ID_TipoMovimiento
                            WHERE dmi_c.ID_Producto = dfr.ID_Producto
+                             AND dmi_c.Costo_Unitario > 0
+                             AND mi_c.ID_TipoMovimiento = 1
                              AND mi_c.Estado = 'Activa'
-                             AND (cm_c.Adicion LIKE '%%SUMA%%' OR cm_c.Letra IN ('E', 'C'))
+                             AND mi_c.ID_Empresa = %s
                              AND mi_c.Fecha <= DATE(fr.Fecha_Creacion)
                            ORDER BY mi_c.Fecha DESC, mi_c.ID_Movimiento DESC
                            LIMIT 1
@@ -1241,11 +1352,16 @@ def reporte_rotacion_productos():
                   JOIN productos p ON dfr.ID_Producto = p.ID_Producto
                   JOIN categorias_producto cp ON p.ID_Categoria = cp.ID_Categoria
                   WHERE fr.Estado = 'Activa'
-                    AND DATE(fr.Fecha_Creacion) BETWEEN %s AND %s
+                    AND fr.ID_Empresa = %s
+                    AND fr.Fecha_Creacion >= %s
+                    AND fr.Fecha_Creacion < DATE_ADD(%s, INTERVAL 1 DAY)
               ) AS ventas_unificadas
               WHERE 1=1
           """
-        params = [fecha_inicio, fecha_fin, fecha_inicio, fecha_fin]
+        params = [
+            id_empresa, id_empresa, fecha_inicio, fecha_fin,
+            id_empresa, id_empresa, fecha_inicio, fecha_fin
+        ]
         
         if categoria_id:
             query += " AND ID_Categoria = %s"
@@ -1276,17 +1392,19 @@ def reporte_consolidado_carga_ventas():
     fecha_inicio, fecha_fin = get_date_filters(default_monthly=False)
     vendedor_id = request.args.get('vendedor_id', '')
     categoria_id = request.args.get('categoria_id', '')
+    id_empresa = get_empresa_id()
     
-    with get_db_cursor() as cursor:
-        # Obtener todos los vendedores para el selector
+    with get_db_cursor(commit=False) as cursor:
+        # Obtener todos los vendedores de la empresa para el selector
         cursor.execute("""
             SELECT u.ID_Usuario, u.NombreUsuario 
             FROM usuarios u
             INNER JOIN roles r ON u.ID_Rol = r.ID_Rol
             WHERE u.Estado = 'ACTIVO'
+              AND u.ID_Empresa = %s
               AND r.Nombre_Rol LIKE '%%Vendedor%%'
             ORDER BY u.NombreUsuario
-        """)
+        """, (id_empresa,))
         vendedores = cursor.fetchall()
         
         # Obtener todas las categorías para el selector
@@ -1306,11 +1424,12 @@ def reporte_consolidado_carga_ventas():
                 FROM asignacion_vendedores av
                 JOIN usuarios u ON av.ID_Usuario = u.ID_Usuario
                 JOIN rutas r ON av.ID_Ruta = r.ID_Ruta
-                WHERE (av.Fecha_Asignacion BETWEEN %s AND %s OR av.Estado = 'Activa')
+                WHERE av.ID_Empresa = %s
+                  AND (av.Fecha_Asignacion BETWEEN %s AND %s OR av.Estado = 'Activa')
                   AND av.Estado IN ('Activa', 'Finalizada')
                 GROUP BY u.ID_Usuario, u.NombreUsuario
                 ORDER BY u.NombreUsuario
-            """, (fecha_inicio, fecha_fin))
+            """, (id_empresa, fecha_inicio, fecha_fin))
             vendedores_activos = cursor.fetchall()
             
             return vendedores_activos, 'admin/reportes/reporte_consolidado_carga_ventas.html', {
@@ -1324,12 +1443,12 @@ def reporte_consolidado_carga_ventas():
             }
         
         # Si hay un vendedor_id seleccionado, obtenemos su consolidado
-        params_carga_bodega = [fecha_inicio, fecha_fin, vendedor_id]
-        params_carga_prov = [fecha_inicio, fecha_fin, vendedor_id]
-        params_venta = [fecha_inicio, fecha_fin, vendedor_id]
-        params_devolucion = [fecha_inicio, fecha_fin, vendedor_id]
-        params_merma = [fecha_inicio, fecha_fin, vendedor_id]
-        params_stock = [vendedor_id]
+        params_carga_bodega = [id_empresa, fecha_inicio, fecha_fin, vendedor_id]
+        params_carga_prov = [id_empresa, fecha_inicio, fecha_fin, vendedor_id]
+        params_venta = [id_empresa, fecha_inicio, fecha_fin, fecha_inicio, fecha_fin, vendedor_id]
+        params_devolucion = [id_empresa, fecha_inicio, fecha_fin, vendedor_id]
+        params_merma = [id_empresa, fecha_inicio, fecha_fin, vendedor_id]
+        params_stock = [id_empresa, vendedor_id]
         
         query = """
             SELECT 
@@ -1359,8 +1478,10 @@ def reporte_consolidado_carga_ventas():
                 JOIN movimientos_ruta_detalle mrd ON mrc.ID_Movimiento = mrd.ID_Movimiento
                 JOIN asignacion_vendedores av ON mrc.ID_Asignacion = av.ID_Asignacion
                 WHERE mrc.Estado = 'ACTIVO'
+                  AND mrc.ID_Empresa = %s
                   AND (mrc.Documento_Numero LIKE 'TS-%%' OR mrc.Documento_Numero LIKE 'CARGA-%%' OR mrc.ID_TipoMovimiento = 13) -- Despacho/Traslado de Bodega Local
-                  AND DATE(mrc.Fecha_Movimiento) BETWEEN %s AND %s
+                  AND mrc.Fecha_Movimiento >= %s
+                  AND mrc.Fecha_Movimiento < DATE_ADD(%s, INTERVAL 1 DAY)
                   AND av.ID_Usuario = %s
                 GROUP BY mrd.ID_Producto
             ) carga_bodega ON p.ID_Producto = carga_bodega.ID_Producto
@@ -1372,8 +1493,10 @@ def reporte_consolidado_carga_ventas():
                 JOIN movimientos_ruta_detalle mrd ON mrc.ID_Movimiento = mrd.ID_Movimiento
                 JOIN asignacion_vendedores av ON mrc.ID_Asignacion = av.ID_Asignacion
                 WHERE mrc.Estado = 'ACTIVO'
+                  AND mrc.ID_Empresa = %s
                   AND (mrc.ID_TipoMovimiento = 1 OR (mrc.ID_TipoMovimiento = 15 AND mrc.Documento_Numero NOT LIKE 'TS-%%' AND mrc.Documento_Numero NOT LIKE 'CARGA-%%')) -- Carga Inmediata / Compra en Ruta
-                  AND DATE(mrc.Fecha_Movimiento) BETWEEN %s AND %s
+                  AND mrc.Fecha_Movimiento >= %s
+                  AND mrc.Fecha_Movimiento < DATE_ADD(%s, INTERVAL 1 DAY)
                   AND av.ID_Usuario = %s
                 GROUP BY mrd.ID_Producto
             ) carga_prov ON p.ID_Producto = carga_prov.ID_Producto
@@ -1385,7 +1508,9 @@ def reporte_consolidado_carga_ventas():
                 JOIN detalle_facturacion_ruta dfr ON fr.ID_FacturaRuta = dfr.ID_FacturaRuta
                 JOIN asignacion_vendedores av ON fr.ID_Asignacion = av.ID_Asignacion
                 WHERE fr.Estado = 'Activa'
-                  AND DATE(COALESCE(fr.Fecha_Creacion, fr.Fecha)) BETWEEN %s AND %s
+                  AND fr.ID_Empresa = %s
+                  AND ((fr.Fecha_Creacion >= %s AND fr.Fecha_Creacion < DATE_ADD(%s, INTERVAL 1 DAY))
+                       OR (fr.Fecha_Creacion IS NULL AND fr.Fecha BETWEEN %s AND %s))
                   AND av.ID_Usuario = %s
                 GROUP BY dfr.ID_Producto
             ) venta ON p.ID_Producto = venta.ID_Producto
@@ -1397,8 +1522,10 @@ def reporte_consolidado_carga_ventas():
                 JOIN movimientos_ruta_detalle mrd ON mrc.ID_Movimiento = mrd.ID_Movimiento
                 JOIN asignacion_vendedores av ON mrc.ID_Asignacion = av.ID_Asignacion
                 WHERE mrc.Estado = 'ACTIVO'
+                  AND mrc.ID_Empresa = %s
                   AND mrc.ID_TipoMovimiento = 11 -- Devolución Ruta
-                  AND DATE(mrc.Fecha_Movimiento) BETWEEN %s AND %s
+                  AND mrc.Fecha_Movimiento >= %s
+                  AND mrc.Fecha_Movimiento < DATE_ADD(%s, INTERVAL 1 DAY)
                   AND av.ID_Usuario = %s
                 GROUP BY mrd.ID_Producto
             ) devolucion ON p.ID_Producto = devolucion.ID_Producto
@@ -1410,8 +1537,10 @@ def reporte_consolidado_carga_ventas():
                 JOIN movimientos_ruta_detalle mrd ON mrc.ID_Movimiento = mrd.ID_Movimiento
                 JOIN asignacion_vendedores av ON mrc.ID_Asignacion = av.ID_Asignacion
                 WHERE mrc.Estado = 'ACTIVO'
+                  AND mrc.ID_Empresa = %s
                   AND mrc.ID_TipoMovimiento = 7 -- Merma Ruta
-                  AND DATE(mrc.Fecha_Movimiento) BETWEEN %s AND %s
+                  AND mrc.Fecha_Movimiento >= %s
+                  AND mrc.Fecha_Movimiento < DATE_ADD(%s, INTERVAL 1 DAY)
                   AND av.ID_Usuario = %s
                 GROUP BY mrd.ID_Producto
             ) merma ON p.ID_Producto = merma.ID_Producto
@@ -1422,10 +1551,12 @@ def reporte_consolidado_carga_ventas():
                 FROM inventario_ruta ir
                 JOIN asignacion_vendedores av ON ir.ID_Asignacion = av.ID_Asignacion
                 WHERE av.Estado = 'Activa'
+                  AND av.ID_Empresa = %s
                   AND av.ID_Usuario = %s
                 GROUP BY ir.ID_Producto
             ) stock ON p.ID_Producto = stock.ID_Producto
-            WHERE (COALESCE(carga_bodega.Carga_Bodega, 0) > 0 
+            WHERE p.ID_Empresa = %s
+              AND (COALESCE(carga_bodega.Carga_Bodega, 0) > 0 
                 OR COALESCE(carga_prov.Carga_Proveedor, 0) > 0 
                 OR venta.Total_Vendido > 0 
                 OR devolucion.Total_Devuelto > 0 
@@ -1433,7 +1564,7 @@ def reporte_consolidado_carga_ventas():
                 OR stock.Stock_Camion > 0)
         """
         
-        params = params_carga_bodega + params_carga_prov + params_venta + params_devolucion + params_merma + params_stock
+        params = params_carga_bodega + params_carga_prov + params_venta + params_devolucion + params_merma + params_stock + [id_empresa]
         
         if categoria_id:
             query += " AND p.ID_Categoria = %s"
@@ -1444,7 +1575,7 @@ def reporte_consolidado_carga_ventas():
         cursor.execute(query, params)
         resultados = cursor.fetchall()
         
-        # Obtener facturas realizadas en ruta por este vendedor en el período
+        # Obtener facturas realizadas en ruta por este vendedor en el período (netas de descuento)
         cursor.execute("""
             SELECT 
                 fr.ID_FacturaRuta AS Factura_ID,
@@ -1452,17 +1583,19 @@ def reporte_consolidado_carga_ventas():
                 fr.Fecha_Creacion AS Fecha,
                 c.Nombre AS Cliente,
                 fr.Credito_Contado,
-                COALESCE(SUM(dfr.Total), 0.00) AS Total
+                GREATEST(0, COALESCE(SUM(dfr.Total), 0.00) - COALESCE(fr.Descuento, 0.00)) AS Total
             FROM facturacion_ruta fr
             JOIN detalle_facturacion_ruta dfr ON fr.ID_FacturaRuta = dfr.ID_FacturaRuta
             JOIN clientes c ON fr.ID_Cliente = c.ID_Cliente
             JOIN asignacion_vendedores av ON fr.ID_Asignacion = av.ID_Asignacion
             WHERE fr.Estado = 'Activa'
+              AND fr.ID_Empresa = %s
               AND av.ID_Usuario = %s
-              AND DATE(COALESCE(fr.Fecha_Creacion, fr.Fecha)) BETWEEN %s AND %s
-            GROUP BY fr.ID_FacturaRuta, fr.Fecha_Creacion, c.Nombre, fr.Credito_Contado
+              AND ((fr.Fecha_Creacion >= %s AND fr.Fecha_Creacion < DATE_ADD(%s, INTERVAL 1 DAY))
+                   OR (fr.Fecha_Creacion IS NULL AND fr.Fecha BETWEEN %s AND %s))
+            GROUP BY fr.ID_FacturaRuta, fr.Fecha_Creacion, c.Nombre, fr.Credito_Contado, fr.Descuento
             ORDER BY fr.Fecha_Creacion DESC
-        """, (vendedor_id, fecha_inicio, fecha_fin))
+        """, (id_empresa, vendedor_id, fecha_inicio, fecha_fin, fecha_inicio, fecha_fin))
         facturas_realizadas = cursor.fetchall()
         
         # Obtener devoluciones de ruta realizadas por este vendedor en el período
@@ -1478,11 +1611,13 @@ def reporte_consolidado_carga_ventas():
             JOIN asignacion_vendedores av ON mrc.ID_Asignacion = av.ID_Asignacion
             JOIN rutas r ON av.ID_Ruta = r.ID_Ruta
             WHERE mrc.Estado = 'ACTIVO'
+              AND mrc.ID_Empresa = %s
               AND mrc.ID_TipoMovimiento = 11 -- Devolución Ruta
               AND av.ID_Usuario = %s
-              AND DATE(mrc.Fecha_Movimiento) BETWEEN %s AND %s
+              AND mrc.Fecha_Movimiento >= %s
+              AND mrc.Fecha_Movimiento < DATE_ADD(%s, INTERVAL 1 DAY)
             ORDER BY mrc.Fecha_Movimiento DESC
-        """, (vendedor_id, fecha_inicio, fecha_fin))
+        """, (id_empresa, vendedor_id, fecha_inicio, fecha_fin))
         devoluciones_realizadas = cursor.fetchall()
 
         # Obtener despachos/cargas desde bodega local en el período
@@ -1499,11 +1634,13 @@ def reporte_consolidado_carga_ventas():
             JOIN asignacion_vendedores av ON mrc.ID_Asignacion = av.ID_Asignacion
             JOIN rutas r ON av.ID_Ruta = r.ID_Ruta
             WHERE mrc.Estado = 'ACTIVO'
+              AND mrc.ID_Empresa = %s
               AND (mrc.Documento_Numero LIKE 'TS-%%' OR mrc.Documento_Numero LIKE 'CARGA-%%' OR mrc.ID_TipoMovimiento = 13) -- Despacho Local
               AND av.ID_Usuario = %s
-              AND DATE(mrc.Fecha_Movimiento) BETWEEN %s AND %s
+              AND mrc.Fecha_Movimiento >= %s
+              AND mrc.Fecha_Movimiento < DATE_ADD(%s, INTERVAL 1 DAY)
             ORDER BY mrc.Fecha_Movimiento DESC
-        """, (vendedor_id, fecha_inicio, fecha_fin))
+        """, (id_empresa, vendedor_id, fecha_inicio, fecha_fin))
         cargas_bodega_realizadas = cursor.fetchall()
 
         # Obtener compras/cargas de proveedor en ruta en el período
@@ -1520,11 +1657,13 @@ def reporte_consolidado_carga_ventas():
             JOIN asignacion_vendedores av ON mrc.ID_Asignacion = av.ID_Asignacion
             JOIN rutas r ON av.ID_Ruta = r.ID_Ruta
             WHERE mrc.Estado = 'ACTIVO'
+              AND mrc.ID_Empresa = %s
               AND (mrc.ID_TipoMovimiento = 1 OR (mrc.ID_TipoMovimiento = 15 AND mrc.Documento_Numero NOT LIKE 'TS-%%' AND mrc.Documento_Numero NOT LIKE 'CARGA-%%')) -- Carga Inmediata / Proveedor
               AND av.ID_Usuario = %s
-              AND DATE(mrc.Fecha_Movimiento) BETWEEN %s AND %s
+              AND mrc.Fecha_Movimiento >= %s
+              AND mrc.Fecha_Movimiento < DATE_ADD(%s, INTERVAL 1 DAY)
             ORDER BY mrc.Fecha_Movimiento DESC
-        """, (vendedor_id, fecha_inicio, fecha_fin))
+        """, (id_empresa, vendedor_id, fecha_inicio, fecha_fin))
         cargas_proveedor_realizadas = cursor.fetchall()
         
         vendedor_nombre = next((v['NombreUsuario'] for v in vendedores if str(v['ID_Usuario']) == str(vendedor_id)), '')
@@ -1548,23 +1687,28 @@ def reporte_consolidado_carga_ventas():
 @admin_required
 def reporte_consolidado_carga_ventas_detalle():
     """Obtiene el desglose estructurado y cronológico de movimientos de un producto"""
-    from flask import jsonify
     try:
-        producto_id = request.args.get('producto_id', '')
-        fecha_inicio = request.args.get('fecha_inicio', '')
-        fecha_fin = request.args.get('fecha_fin', '')
-        vendedor_id = request.args.get('vendedor_id', '')
+        producto_id = request.args.get('producto_id', '').strip()
+        fecha_inicio = request.args.get('fecha_inicio', '').strip()
+        fecha_fin = request.args.get('fecha_fin', '').strip()
+        vendedor_id = request.args.get('vendedor_id', '').strip()
+        id_empresa = get_empresa_id()
         
         if not producto_id or not fecha_inicio or not fecha_fin:
             return jsonify({'error': 'Parámetros insuficientes'}), 400
+        try:
+            datetime.strptime(fecha_inicio, '%Y-%m-%d')
+            datetime.strptime(fecha_fin, '%Y-%m-%d')
+        except ValueError:
+            return jsonify({'error': 'Formato de fecha inválido (use YYYY-MM-DD)'}), 400
             
-        with get_db_cursor() as cursor:
+        with get_db_cursor(commit=False) as cursor:
             filter_vendedor = ""
             if vendedor_id:
                 filter_vendedor = " AND av.ID_Usuario = %s"
                 
             # 1. Cargas desde Bodega Central (TS-xxx, CARGA-xxx, Traslado)
-            params_carga_bodega = [producto_id, fecha_inicio, fecha_fin]
+            params_carga_bodega = [producto_id, id_empresa, fecha_inicio, fecha_fin]
             if vendedor_id:
                 params_carga_bodega.append(vendedor_id)
                 
@@ -1584,8 +1728,10 @@ def reporte_consolidado_carga_ventas_detalle():
                 JOIN rutas r ON av.ID_Ruta = r.ID_Ruta
                 WHERE mrd.ID_Producto = %s
                   AND mrc.Estado = 'ACTIVO'
+                  AND mrc.ID_Empresa = %s
                   AND (mrc.Documento_Numero LIKE 'TS-%%' OR mrc.Documento_Numero LIKE 'CARGA-%%' OR mrc.ID_TipoMovimiento = 13) -- Bodega Local
-                  AND DATE(mrc.Fecha_Movimiento) BETWEEN %s AND %s
+                  AND mrc.Fecha_Movimiento >= %s
+                  AND mrc.Fecha_Movimiento < DATE_ADD(%s, INTERVAL 1 DAY)
                   AND av.Estado IN ('Activa', 'Finalizada')
                   {filter_vendedor}
                 ORDER BY mrc.Fecha_Movimiento ASC
@@ -1593,7 +1739,7 @@ def reporte_consolidado_carga_ventas_detalle():
             cargas_bodega = cursor.fetchall()
             
             # 2. Cargas Inmediatas a Venta / Compras de Proveedor en Ruta
-            params_carga_prov = [producto_id, fecha_inicio, fecha_fin]
+            params_carga_prov = [producto_id, id_empresa, fecha_inicio, fecha_fin]
             if vendedor_id:
                 params_carga_prov.append(vendedor_id)
                 
@@ -1613,8 +1759,10 @@ def reporte_consolidado_carga_ventas_detalle():
                 JOIN rutas r ON av.ID_Ruta = r.ID_Ruta
                 WHERE mrd.ID_Producto = %s
                   AND mrc.Estado = 'ACTIVO'
+                  AND mrc.ID_Empresa = %s
                   AND (mrc.ID_TipoMovimiento = 1 OR (mrc.ID_TipoMovimiento = 15 AND mrc.Documento_Numero NOT LIKE 'TS-%%' AND mrc.Documento_Numero NOT LIKE 'CARGA-%%')) -- Carga Inmediata / Proveedor
-                  AND DATE(mrc.Fecha_Movimiento) BETWEEN %s AND %s
+                  AND mrc.Fecha_Movimiento >= %s
+                  AND mrc.Fecha_Movimiento < DATE_ADD(%s, INTERVAL 1 DAY)
                   AND av.Estado IN ('Activa', 'Finalizada')
                   {filter_vendedor}
                 ORDER BY mrc.Fecha_Movimiento ASC
@@ -1622,7 +1770,7 @@ def reporte_consolidado_carga_ventas_detalle():
             cargas_proveedor = cursor.fetchall()
             
             # 3. Ventas (Facturas)
-            params_venta = [producto_id, fecha_inicio, fecha_fin]
+            params_venta = [producto_id, id_empresa, fecha_inicio, fecha_fin, fecha_inicio, fecha_fin]
             if vendedor_id:
                 params_venta.append(vendedor_id)
                 
@@ -1645,7 +1793,9 @@ def reporte_consolidado_carga_ventas_detalle():
                 JOIN clientes c ON fr.ID_Cliente = c.ID_Cliente
                 WHERE dfr.ID_Producto = %s
                   AND fr.Estado = 'Activa'
-                  AND DATE(COALESCE(fr.Fecha_Creacion, fr.Fecha)) BETWEEN %s AND %s
+                  AND fr.ID_Empresa = %s
+                  AND ((fr.Fecha_Creacion >= %s AND fr.Fecha_Creacion < DATE_ADD(%s, INTERVAL 1 DAY))
+                       OR (fr.Fecha_Creacion IS NULL AND fr.Fecha BETWEEN %s AND %s))
                   AND av.Estado IN ('Activa', 'Finalizada')
                   {filter_vendedor}
                 ORDER BY fr.Fecha_Creacion ASC
@@ -1653,7 +1803,7 @@ def reporte_consolidado_carga_ventas_detalle():
             ventas = cursor.fetchall()
             
             # 4. Devoluciones (ID 11)
-            params_devolucion = [producto_id, fecha_inicio, fecha_fin]
+            params_devolucion = [producto_id, id_empresa, fecha_inicio, fecha_fin]
             if vendedor_id:
                 params_devolucion.append(vendedor_id)
                 
@@ -1673,8 +1823,10 @@ def reporte_consolidado_carga_ventas_detalle():
                 JOIN rutas r ON av.ID_Ruta = r.ID_Ruta
                 WHERE mrd.ID_Producto = %s
                   AND mrc.Estado = 'ACTIVO'
+                  AND mrc.ID_Empresa = %s
                   AND mrc.ID_TipoMovimiento = 11 -- Devolución Ruta
-                  AND DATE(mrc.Fecha_Movimiento) BETWEEN %s AND %s
+                  AND mrc.Fecha_Movimiento >= %s
+                  AND mrc.Fecha_Movimiento < DATE_ADD(%s, INTERVAL 1 DAY)
                   AND av.Estado IN ('Activa', 'Finalizada')
                   {filter_vendedor}
                 ORDER BY mrc.Fecha_Movimiento ASC
@@ -1682,7 +1834,7 @@ def reporte_consolidado_carga_ventas_detalle():
             devoluciones = cursor.fetchall()
             
             # 5. Mermas (ID 7)
-            params_merma = [producto_id, fecha_inicio, fecha_fin]
+            params_merma = [producto_id, id_empresa, fecha_inicio, fecha_fin]
             if vendedor_id:
                 params_merma.append(vendedor_id)
                 
@@ -1702,8 +1854,10 @@ def reporte_consolidado_carga_ventas_detalle():
                 JOIN rutas r ON av.ID_Ruta = r.ID_Ruta
                 WHERE mrd.ID_Producto = %s
                   AND mrc.Estado = 'ACTIVO'
+                  AND mrc.ID_Empresa = %s
                   AND mrc.ID_TipoMovimiento = 7 -- Merma
-                  AND DATE(mrc.Fecha_Movimiento) BETWEEN %s AND %s
+                  AND mrc.Fecha_Movimiento >= %s
+                  AND mrc.Fecha_Movimiento < DATE_ADD(%s, INTERVAL 1 DAY)
                   AND av.Estado IN ('Activa', 'Finalizada')
                   {filter_vendedor}
                 ORDER BY mrc.Fecha_Movimiento ASC
@@ -1844,9 +1998,7 @@ def reporte_consolidado_carga_ventas_detalle():
                 'timeline': timeline_items
             })
     except Exception as e:
-        import traceback
-        print("Error en reporte_consolidado_carga_ventas_detalle:", e)
-        traceback.print_exc()
+        logger.exception("Error en reporte_consolidado_carga_ventas_detalle: %s", e)
         return jsonify({'error': str(e)}), 500
 
 @admin_bp.route('/admin/reporte/categoria_compras')
@@ -1857,8 +2009,9 @@ def reporte_categoria_compras():
     fecha_inicio, fecha_fin, periodo = get_period_date_range('dia')
     categoria_id = request.args.get('categoria_id', '')
     proveedor_id = request.args.get('proveedor_id', '')
+    id_empresa = get_empresa_id()
     
-    with get_db_cursor() as cursor:
+    with get_db_cursor(commit=False) as cursor:
         # Query de compras agrupadas por producto
         query = """
             SELECT 
@@ -1874,9 +2027,10 @@ def reporte_categoria_compras():
             JOIN categorias_producto cp ON p.ID_Categoria = cp.ID_Categoria
             WHERE mi.Estado = 'Activa'
               AND mi.ID_TipoMovimiento = 1 -- Compra
+              AND mi.ID_Empresa = %s
               AND mi.Fecha BETWEEN %s AND %s
         """
-        params = [fecha_inicio, fecha_fin]
+        params = [id_empresa, fecha_inicio, fecha_fin]
         
         if categoria_id:
             query += " AND p.ID_Categoria = %s"
@@ -1900,8 +2054,8 @@ def reporte_categoria_compras():
         cursor.execute("SELECT ID_Categoria, Descripcion FROM categorias_producto WHERE Estado = 'Activo' ORDER BY Descripcion")
         categorias = cursor.fetchall()
         
-        # Obtener proveedores
-        cursor.execute("SELECT ID_Proveedor, Nombre FROM proveedores WHERE Estado = 'ACTIVO' ORDER BY Nombre")
+        # Obtener proveedores de la empresa
+        cursor.execute("SELECT ID_Proveedor, Nombre FROM proveedores WHERE Estado = 'ACTIVO' AND ID_Empresa = %s ORDER BY Nombre", (id_empresa,))
         proveedores = cursor.fetchall()
         
         fecha_inicio_formatted = datetime.strptime(fecha_inicio, '%Y-%m-%d').strftime('%d/%m/%Y')
@@ -1927,8 +2081,9 @@ def reporte_categoria_ventas():
     """Reporte de Ventas por Categoría"""
     fecha_inicio, fecha_fin, periodo = get_period_date_range('dia')
     categoria_id = request.args.get('categoria_id', '')
+    id_empresa = get_empresa_id()
     
-    with get_db_cursor() as cursor:
+    with get_db_cursor(commit=False) as cursor:
         # Query de ventas agrupadas por producto
         query = """
             SELECT 
@@ -1948,7 +2103,9 @@ def reporte_categoria_ventas():
                 FROM facturacion fac
                 JOIN detalle_facturacion df ON fac.ID_Factura = df.ID_Factura
                 WHERE fac.Estado = 'Activa'
-                  AND DATE(fac.Fecha_Creacion) BETWEEN %s AND %s
+                  AND fac.ID_Empresa = %s
+                  AND fac.Fecha_Creacion >= %s
+                  AND fac.Fecha_Creacion < DATE_ADD(%s, INTERVAL 1 DAY)
                 
                 UNION ALL
                 
@@ -1959,11 +2116,13 @@ def reporte_categoria_ventas():
                 FROM facturacion_ruta fr
                 JOIN detalle_facturacion_ruta dfr ON fr.ID_FacturaRuta = dfr.ID_FacturaRuta
                 WHERE fr.Estado = 'Activa'
-                  AND DATE(fr.Fecha_Creacion) BETWEEN %s AND %s
+                  AND fr.ID_Empresa = %s
+                  AND fr.Fecha_Creacion >= %s
+                  AND fr.Fecha_Creacion < DATE_ADD(%s, INTERVAL 1 DAY)
             ) venta ON p.ID_Producto = venta.ID_Producto
-            WHERE 1=1
+            WHERE p.ID_Empresa = %s
         """
-        params = [fecha_inicio, fecha_fin, fecha_inicio, fecha_fin]
+        params = [id_empresa, fecha_inicio, fecha_fin, id_empresa, fecha_inicio, fecha_fin, id_empresa]
         
         if categoria_id:
             query += " AND p.ID_Categoria = %s"
@@ -2002,21 +2161,20 @@ def reporte_categoria_ventas():
 @report_handler('reporte_diario')
 def reporte_diario():
     """Reporte Diario Consolidado del Sistema (Finiquito Global)"""
-    from flask import session
     fecha_str = request.args.get('fecha', datetime.now().strftime('%Y-%m-%d'))
     try:
         fecha_dt = datetime.strptime(fecha_str, '%Y-%m-%d')
-    except ValueError:
+    except (ValueError, TypeError):
         fecha_dt = datetime.now()
         fecha_str = fecha_dt.strftime('%Y-%m-%d')
         
-    id_empresa = session.get('id_empresa', 1)
+    id_empresa = get_empresa_id()
     
-    with get_db_cursor() as cursor:
+    with get_db_cursor(commit=False) as cursor:
         # =========================================================
         # 1. VENTAS DEL DÍA (OFICINA Y RUTAS)
         # =========================================================
-        # Ventas Central / Oficina
+        # Ventas Central / Oficina (netas de descuento)
         cursor.execute("""
             SELECT 
                 fac.ID_Factura,
@@ -2027,18 +2185,22 @@ def reporte_diario():
                 cl.RUC_CEDULA AS Identificacion_Cliente,
                 u.NombreUsuario AS Vendedor,
                 CASE WHEN fac.Credito_Contado = 0 THEN 'CONTADO' ELSE 'CREDITO' END AS Tipo_Venta,
-                COALESCE(SUM(df.Total), 0) AS Total_Venta
+                fac.metodos_pago,
+                GREATEST(0, COALESCE(SUM(df.Total), 0) - COALESCE(fac.Descuento, 0)) AS Total_Venta
             FROM facturacion fac
             INNER JOIN detalle_facturacion df ON fac.ID_Factura = df.ID_Factura
             LEFT JOIN clientes cl ON fac.IDCliente = cl.ID_Cliente
             LEFT JOIN usuarios u ON fac.ID_Usuario_Creacion = u.ID_Usuario
-            WHERE DATE(fac.Fecha_Creacion) = %s AND fac.Estado = 'Activa'
-            GROUP BY fac.ID_Factura, fac.IDCliente, fac.Fecha_Creacion, cl.Nombre, cl.RUC_CEDULA, u.NombreUsuario, fac.Credito_Contado
+            WHERE fac.Fecha_Creacion >= %s
+              AND fac.Fecha_Creacion < DATE_ADD(%s, INTERVAL 1 DAY)
+              AND fac.Estado = 'Activa'
+              AND fac.ID_Empresa = %s
+            GROUP BY fac.ID_Factura, fac.IDCliente, fac.Fecha_Creacion, cl.Nombre, cl.RUC_CEDULA, u.NombreUsuario, fac.Credito_Contado, fac.metodos_pago, fac.Descuento
             ORDER BY fac.Fecha_Creacion ASC
-        """, [fecha_str])
+        """, [fecha_str, fecha_str, id_empresa])
         ventas_oficina_db = cursor.fetchall()
 
-        # Ventas en Ruta
+        # Ventas en Ruta (netas de descuento)
         cursor.execute("""
             SELECT 
                 fr.ID_FacturaRuta AS ID_Factura,
@@ -2049,17 +2211,43 @@ def reporte_diario():
                 cl.RUC_CEDULA AS Identificacion_Cliente,
                 u.NombreUsuario AS Vendedor,
                 CASE WHEN fr.Credito_Contado = 1 THEN 'CONTADO' ELSE 'CREDITO' END AS Tipo_Venta,
-                COALESCE(SUM(dfr.Total), 0) AS Total_Venta
+                fr.ID_MetodoPago,
+                COALESCE(mp.Nombre, 'Efectivo') AS Metodo_Pago,
+                GREATEST(0, COALESCE(SUM(dfr.Total), 0) - COALESCE(fr.Descuento, 0)) AS Total_Venta
             FROM facturacion_ruta fr
             INNER JOIN detalle_facturacion_ruta dfr ON fr.ID_FacturaRuta = dfr.ID_FacturaRuta
             LEFT JOIN clientes cl ON fr.ID_Cliente = cl.ID_Cliente
             LEFT JOIN asignacion_vendedores av ON fr.ID_Asignacion = av.ID_Asignacion
             LEFT JOIN usuarios u ON av.ID_Usuario = u.ID_Usuario
-            WHERE DATE(fr.Fecha_Creacion) = %s AND fr.Estado = 'Activa'
-            GROUP BY fr.ID_FacturaRuta, fr.ID_Cliente, fr.Fecha_Creacion, cl.Nombre, cl.RUC_CEDULA, u.NombreUsuario, fr.Credito_Contado
+            LEFT JOIN metodos_pago mp ON fr.ID_MetodoPago = mp.ID_MetodoPago
+            WHERE fr.Fecha_Creacion >= %s
+              AND fr.Fecha_Creacion < DATE_ADD(%s, INTERVAL 1 DAY)
+              AND fr.Estado = 'Activa'
+              AND fr.ID_Empresa = %s
+            GROUP BY fr.ID_FacturaRuta, fr.ID_Cliente, fr.Fecha_Creacion, cl.Nombre, cl.RUC_CEDULA, u.NombreUsuario, fr.Credito_Contado, fr.ID_MetodoPago, mp.Nombre, fr.Descuento
             ORDER BY fr.Fecha_Creacion ASC
-        """, [fecha_str])
+        """, [fecha_str, fecha_str, id_empresa])
         ventas_ruta_db = cursor.fetchall()
+
+        def _extraer_efectivo_oficina(metodos_raw, total_neto):
+            """Determina el monto en efectivo de una venta de oficina de contado."""
+            if not metodos_raw:
+                return total_neto
+            try:
+                parsed = json.loads(metodos_raw) if isinstance(metodos_raw, (str, bytes)) else metodos_raw
+                if isinstance(parsed, list):
+                    efectivo_sum = 0.0
+                    for item in parsed:
+                        if not isinstance(item, dict):
+                            continue
+                        id_m = item.get('id_metodo')
+                        nom = str(item.get('nombre') or '').upper()
+                        if id_m == 1 or str(id_m) == '1' or 'EFECTIVO' in nom:
+                            efectivo_sum += float(item.get('monto') or 0)
+                    return min(efectivo_sum, total_neto)
+            except (ValueError, TypeError):
+                pass
+            return total_neto if 'EFECTIVO' in str(metodos_raw).upper() else 0.0
 
         # Consolidar lista completa de ventas
         ventas_detalle_list = []
@@ -2068,6 +2256,8 @@ def reporte_diario():
         ventas_credito = 0.0
         ventas_normal = 0.0
         ventas_ruta = 0.0
+        ventas_contado_oficina_efectivo = 0.0
+        ventas_contado_ruta_efectivo = 0.0
 
         for v in ventas_oficina_db:
             monto = float(v['Total_Venta'] or 0)
@@ -2075,6 +2265,7 @@ def reporte_diario():
             ventas_normal += monto
             if v['Tipo_Venta'] == 'CONTADO':
                 ventas_contado += monto
+                ventas_contado_oficina_efectivo += _extraer_efectivo_oficina(v.get('metodos_pago'), monto)
             else:
                 ventas_credito += monto
             ventas_detalle_list.append({
@@ -2093,6 +2284,13 @@ def reporte_diario():
             ventas_ruta += monto
             if v['Tipo_Venta'] == 'CONTADO':
                 ventas_contado += monto
+                es_ef_ruta = (
+                    v.get('ID_MetodoPago') == 1
+                    or v.get('ID_MetodoPago') is None
+                    or 'EFECTIVO' in str(v.get('Metodo_Pago') or '').upper()
+                )
+                if es_ef_ruta:
+                    ventas_contado_ruta_efectivo += monto
             else:
                 ventas_credito += monto
             ventas_detalle_list.append({
@@ -2125,10 +2323,14 @@ def reporte_diario():
                 cxc.Num_Documento AS Factura_Referencia
             FROM abonos_detalle ad
             INNER JOIN clientes c ON ad.ID_Cliente = c.ID_Cliente
+            LEFT JOIN movimientos_caja_ruta mcr ON ad.ID_Movimiento_Caja = mcr.ID_Movimiento
             LEFT JOIN usuarios u ON ad.ID_Usuario = u.ID_Usuario
             LEFT JOIN metodos_pago mp ON ad.ID_MetodoPago = mp.ID_MetodoPago
             LEFT JOIN cuentas_por_cobrar cxc ON ad.ID_CuentaCobrar = cxc.ID_Movimiento
-            WHERE DATE(ad.Fecha) = %s
+            WHERE ad.Fecha >= %s
+              AND ad.Fecha < DATE_ADD(%s, INTERVAL 1 DAY)
+              AND c.ID_Empresa = %s
+              AND (ad.ID_Movimiento_Caja IS NULL OR mcr.Estado = 'ACTIVO')
 
             UNION ALL
 
@@ -2148,7 +2350,10 @@ def reporte_diario():
             LEFT JOIN usuarios u ON ag.ID_Usuario = u.ID_Usuario
             LEFT JOIN metodos_pago mp ON ag.ID_MetodoPago = mp.ID_MetodoPago
             LEFT JOIN cuentas_por_cobrar cxc ON ag.ID_CuentaCobrar = cxc.ID_Movimiento
-            WHERE DATE(ag.Fecha) = %s
+            WHERE ag.Fecha >= %s
+              AND ag.Fecha < DATE_ADD(%s, INTERVAL 1 DAY)
+              AND c.ID_Empresa = %s
+              AND COALESCE(ag.caja_movimientos, '') != 'Cruce de Cuentas'
 
             UNION ALL
 
@@ -2168,9 +2373,16 @@ def reporte_diario():
             INNER JOIN clientes c ON cxc.ID_Cliente = c.ID_Cliente
             LEFT JOIN usuarios u ON pc.ID_Usuario_Creacion = u.ID_Usuario
             LEFT JOIN metodos_pago mp ON pc.ID_MetodoPago = mp.ID_MetodoPago
-            WHERE DATE(pc.Fecha) = %s AND cxc.Estado != 'Anulada'
+            WHERE pc.Fecha >= %s
+              AND pc.Fecha < DATE_ADD(%s, INTERVAL 1 DAY)
+              AND cxc.Estado != 'Anulada'
+              AND cxc.ID_Empresa = %s
             ORDER BY Fecha ASC
-        """, [fecha_str, fecha_str, fecha_str])
+        """, [
+            fecha_str, fecha_str, id_empresa,
+            fecha_str, fecha_str, id_empresa,
+            fecha_str, fecha_str, id_empresa
+        ])
         abonos_db = cursor.fetchall()
 
         cobros_total = 0.0
@@ -2219,13 +2431,16 @@ def reporte_diario():
                 pr.Nombre AS proveedor,
                 COALESCE(v.Placa, 'N/A') AS vehiculo,
                 gg.Fecha,
-                gg.Descripcion AS concepto
+                gg.Descripcion AS concepto,
+                UPPER(COALESCE(gg.Metodo_Pago, 'EFECTIVO')) AS metodo_pago
             FROM gastos_generales gg
             JOIN tipos_gasto tg ON gg.ID_Tipo_Gasto = tg.ID_Tipo_Gasto
             LEFT JOIN subcategorias_gasto sg ON gg.ID_Subcategoria = sg.ID_Subcategoria
             LEFT JOIN proveedores pr ON gg.ID_Proveedor = pr.ID_Proveedor
             LEFT JOIN vehiculos v ON gg.ID_Vehiculo = v.ID_Vehiculo
-            WHERE gg.Estado = 'Activo' AND gg.ID_Empresa = %s AND DATE(gg.Fecha) = %s
+            WHERE gg.Estado = 'Activo'
+              AND gg.ID_Empresa = %s
+              AND gg.Fecha = %s
         """, [id_empresa, fecha_str])
         gastos_oficina_db = cursor.fetchall()
 
@@ -2250,17 +2465,22 @@ def reporte_diario():
             LEFT JOIN vehiculos veh ON av.ID_Vehiculo = veh.ID_Vehiculo
             WHERE mcr.Tipo = 'GASTO'
               AND mcr.Estado = 'ACTIVO'
-              AND DATE(mcr.Fecha) = %s
-        """, [fecha_str])
+              AND av.ID_Empresa = %s
+              AND mcr.Fecha >= %s
+              AND mcr.Fecha < DATE_ADD(%s, INTERVAL 1 DAY)
+        """, [id_empresa, fecha_str, fecha_str])
         gastos_ruta_db = cursor.fetchall()
         
         gastos_oficina_total = 0.0
+        gastos_oficina_efectivo = 0.0
         gastos_ruta_total = 0.0
         gastos_list = []
 
         for g in gastos_oficina_db:
             monto_val = float(g['monto'] or 0)
             gastos_oficina_total += monto_val
+            if str(g.get('metodo_pago') or 'EFECTIVO').upper() == 'EFECTIVO':
+                gastos_oficina_efectivo += monto_val
             gastos_list.append({
                 'origen': 'Oficina / Central',
                 'tipo_gasto': g['tipo_gasto'],
@@ -2291,34 +2511,32 @@ def reporte_diario():
         gastos_total = gastos_oficina_total + gastos_ruta_total
 
         # =========================================================
-        # 4. COMPRAS DEL DÍA
+        # 4. COMPRAS DEL DÍA (sin full-table scan en detalle)
         # =========================================================
         cursor.execute("""
             SELECT 
                 mi.ID_Movimiento,
                 mi.N_Factura_Externa,
-                p.Nombre as Proveedor,
+                p.Nombre AS Proveedor,
                 mi.Tipo_Compra,
-                COALESCE(detalle.Total_Compra, 0) as Total_Compra,
+                mi.ID_MetodoPago,
+                GREATEST(0, COALESCE(SUM(dmi.Subtotal), 0) - COALESCE(mi.Descuento, 0)) AS Total_Compra,
                 mi.Estado
             FROM movimientos_inventario mi
             LEFT JOIN proveedores p ON mi.ID_Proveedor = p.ID_Proveedor
-            LEFT JOIN (
-                SELECT 
-                    ID_Movimiento,
-                    SUM(COALESCE(Subtotal, 0)) as Total_Compra
-                FROM detalle_movimientos_inventario
-                GROUP BY ID_Movimiento
-            ) detalle ON mi.ID_Movimiento = detalle.ID_Movimiento
+            LEFT JOIN detalle_movimientos_inventario dmi ON mi.ID_Movimiento = dmi.ID_Movimiento
             WHERE mi.ID_TipoMovimiento = 1
-              AND (mi.ID_Factura_venta IS NULL OR mi.ID_Factura_venta = '')
+              AND (mi.ID_Factura_Venta IS NULL OR mi.ID_Factura_Venta = 0)
               AND mi.Estado = 'Activa'
-              AND DATE(mi.Fecha) = %s
-        """, [fecha_str])
+              AND mi.ID_Empresa = %s
+              AND mi.Fecha = %s
+            GROUP BY mi.ID_Movimiento, mi.N_Factura_Externa, p.Nombre, mi.Tipo_Compra, mi.ID_MetodoPago, mi.Descuento, mi.Estado
+        """, [id_empresa, fecha_str])
         compras_dia_db = cursor.fetchall()
         
         compras_total = 0.0
         compras_contado = 0.0
+        compras_contado_efectivo = 0.0
         compras_credito = 0.0
         compras_list = []
         for c in compras_dia_db:
@@ -2329,6 +2547,8 @@ def reporte_diario():
                 compras_credito += total_val
             else:
                 compras_contado += total_val
+                if c.get('ID_MetodoPago') in (None, 1):
+                    compras_contado_efectivo += total_val
                 
             compras_list.append({
                 'id_movimiento': c['ID_Movimiento'],
@@ -2341,40 +2561,46 @@ def reporte_diario():
         # =========================================================
         # 5. FLUJO DE CAJA CHICA Y CONCILIACIÓN DE EFECTIVO
         # =========================================================
-        # Obtener apertura de caja registrada
+        # Obtener apertura de caja registrada (acotado por empresa)
         cursor.execute("""
-            SELECT Monto, Descripcion, Fecha
-            FROM caja_movimientos
-            WHERE DATE(Fecha) = %s 
-              AND Estado = 'ACTIVO' 
-              AND UPPER(Descripcion) LIKE '%%APERTURA%%'
-            ORDER BY Fecha ASC
+            SELECT cm.Monto, cm.Descripcion, cm.Fecha
+            FROM caja_movimientos cm
+            INNER JOIN usuarios u ON cm.ID_Usuario = u.ID_Usuario
+            WHERE cm.Fecha >= %s
+              AND cm.Fecha < DATE_ADD(%s, INTERVAL 1 DAY)
+              AND cm.Estado = 'ACTIVO'
+              AND u.ID_Empresa = %s
+              AND UPPER(cm.Descripcion) LIKE '%%APERTURA%%'
+            ORDER BY cm.Fecha ASC
             LIMIT 1
-        """, [fecha_str])
+        """, [fecha_str, fecha_str, id_empresa])
         apertura_row = cursor.fetchone()
         caja_apertura = float(apertura_row['Monto']) if apertura_row else 0.0
 
         # Movimientos independientes manuales en caja (que no sean facturación, abonos ni aperturas)
         cursor.execute("""
             SELECT 
-                ID_Movimiento,
-                Tipo_Movimiento,
-                Descripcion,
-                Monto,
-                Referencia_Documento,
-                Fecha
-            FROM caja_movimientos
-            WHERE DATE(Fecha) = %s 
-              AND Estado = 'ACTIVO'
-              AND ID_Factura IS NULL
-              AND ID_Pagos_cxc IS NULL
-              AND UPPER(Descripcion) NOT LIKE '%%APERTURA%%'
-              AND UPPER(Descripcion) NOT LIKE '%%VENTA%%'
-              AND UPPER(Descripcion) NOT LIKE '%%ABONO%%'
-              AND UPPER(Descripcion) NOT LIKE '%%FACTURA%%'
-              AND UPPER(Descripcion) NOT LIKE '%%RUTA%%'
-            ORDER BY Fecha ASC
-        """, [fecha_str])
+                cm.ID_Movimiento,
+                cm.Tipo_Movimiento,
+                cm.Descripcion,
+                cm.Monto,
+                cm.Referencia_Documento,
+                cm.Fecha
+            FROM caja_movimientos cm
+            INNER JOIN usuarios u ON cm.ID_Usuario = u.ID_Usuario
+            WHERE cm.Fecha >= %s
+              AND cm.Fecha < DATE_ADD(%s, INTERVAL 1 DAY)
+              AND cm.Estado = 'ACTIVO'
+              AND u.ID_Empresa = %s
+              AND cm.ID_Factura IS NULL
+              AND cm.ID_Pagos_cxc IS NULL
+              AND UPPER(cm.Descripcion) NOT LIKE '%%APERTURA%%'
+              AND UPPER(cm.Descripcion) NOT LIKE '%%VENTA%%'
+              AND UPPER(cm.Descripcion) NOT LIKE '%%ABONO%%'
+              AND UPPER(cm.Descripcion) NOT LIKE '%%FACTURA%%'
+              AND UPPER(cm.Descripcion) NOT LIKE '%%RUTA%%'
+            ORDER BY cm.Fecha ASC
+        """, [fecha_str, fecha_str, id_empresa])
         caja_movimientos_manuales = cursor.fetchall()
 
         caja_otras_entradas = 0.0
@@ -2390,24 +2616,23 @@ def reporte_diario():
                 'fecha': apertura_row['Fecha'] if apertura_row else fecha_str
             })
 
-        # Sumar ingresos de ventas al contado (Oficina y Ruta)
-        ventas_contado_oficina_monto = sum(v['total'] for v in ventas_detalle_list if v['origen'] == 'Oficina / Central' and v['tipo_venta'] == 'CONTADO')
-        ventas_contado_ruta_monto = sum(v['total'] for v in ventas_detalle_list if v['origen'] == 'Venta en Ruta' and v['tipo_venta'] == 'CONTADO')
+        # Sumar ingresos de ventas al contado en EFECTIVO (Oficina y Ruta)
+        ventas_contado_efectivo = ventas_contado_oficina_efectivo + ventas_contado_ruta_efectivo
 
-        if ventas_contado_oficina_monto > 0:
+        if ventas_contado_oficina_efectivo > 0:
             caja_timeline.append({
                 'tipo': 'ENTRADA',
                 'descripcion': 'Ventas de Oficina al Contado (Efectivo)',
-                'monto': ventas_contado_oficina_monto,
+                'monto': ventas_contado_oficina_efectivo,
                 'referencia': 'VENTAS-OFICINA',
                 'fecha': f"{fecha_str} 12:00:00"
             })
 
-        if ventas_contado_ruta_monto > 0:
+        if ventas_contado_ruta_efectivo > 0:
             caja_timeline.append({
                 'tipo': 'ENTRADA',
-                'descripcion': 'Ventas de Ruta al Contado (Efectivo Bruto)',
-                'monto': ventas_contado_ruta_monto,
+                'descripcion': 'Ventas de Ruta al Contado (Efectivo)',
+                'monto': ventas_contado_ruta_efectivo,
                 'referencia': 'VENTAS-RUTA',
                 'fecha': f"{fecha_str} 17:00:00"
             })
@@ -2437,12 +2662,12 @@ def reporte_diario():
                 'fecha': m['Fecha']
             })
 
-        # Restar egresos operativos pagados en efectivo (Oficina y Ruta)
-        if gastos_oficina_total > 0:
+        # Restar egresos operativos pagados en EFECTIVO (Oficina y Ruta)
+        if gastos_oficina_efectivo > 0:
             caja_timeline.append({
                 'tipo': 'SALIDA',
-                'descripcion': 'Gastos Operativos de Oficina / Central',
-                'monto': gastos_oficina_total,
+                'descripcion': 'Gastos Operativos de Oficina / Central (Efectivo)',
+                'monto': gastos_oficina_efectivo,
                 'referencia': 'GASTOS-OFICINA',
                 'fecha': f"{fecha_str} 18:00:00"
             })
@@ -2456,18 +2681,18 @@ def reporte_diario():
                 'fecha': f"{fecha_str} 18:05:00"
             })
 
-        if compras_contado > 0:
+        if compras_contado_efectivo > 0:
             caja_timeline.append({
                 'tipo': 'SALIDA',
-                'descripcion': 'Compras a Proveedores de Contado',
-                'monto': compras_contado,
+                'descripcion': 'Compras a Proveedores de Contado (Efectivo)',
+                'monto': compras_contado_efectivo,
                 'referencia': 'COMPRAS-CONT',
                 'fecha': f"{fecha_str} 18:15:00"
             })
 
-        # Total entradas y salidas de caja consolidadas
-        caja_total_entradas_efectivo = ventas_contado + cobros_efectivo + caja_otras_entradas
-        caja_total_salidas_efectivo = gastos_total + compras_contado + caja_otras_salidas
+        # Total entradas y salidas de caja consolidadas (solo efectivo físico)
+        caja_total_entradas_efectivo = ventas_contado_efectivo + cobros_efectivo + caja_otras_entradas
+        caja_total_salidas_efectivo = gastos_oficina_efectivo + gastos_ruta_total + compras_contado_efectivo + caja_otras_salidas
         caja_saldo_efectivo_esperado = (caja_apertura + caja_total_entradas_efectivo) - caja_total_salidas_efectivo
 
         # =========================================================
@@ -2484,7 +2709,7 @@ def reporte_diario():
                 cid = v.get('ID_Cliente') or 0
                 creditos_por_cliente_map[cid] = creditos_por_cliente_map.get(cid, 0.0) + float(v['Total_Venta'] or 0)
 
-        # Consultar clientes con saldo actual o que tuvieron actividad hoy
+        # Consultar clientes con saldo actual o que tuvieron actividad hoy (acotado por empresa)
         cursor.execute("""
             SELECT 
                 c.ID_Cliente,
@@ -2495,20 +2720,43 @@ def reporte_diario():
                 SUM(CASE WHEN cxc.Fecha_Vencimiento < CURDATE() AND cxc.Saldo_Pendiente > 0 THEN 1 ELSE 0 END) AS Facturas_Vencidas,
                 SUM(CASE WHEN cxc.Estado IN ('Pendiente', 'Vencida') AND cxc.Saldo_Pendiente > 0 THEN 1 ELSE 0 END) AS Facturas_Pendientes
             FROM clientes c
-            LEFT JOIN cuentas_por_cobrar cxc ON c.ID_Cliente = cxc.ID_Cliente AND cxc.Estado IN ('Pendiente', 'Vencida') AND cxc.Saldo_Pendiente > 0
-            WHERE c.Estado = 'ACTIVO' OR c.Estado = 'Activo'
+            LEFT JOIN cuentas_por_cobrar cxc ON c.ID_Cliente = cxc.ID_Cliente
+                AND cxc.Estado IN ('Pendiente', 'Vencida')
+                AND cxc.Saldo_Pendiente > 0
+                AND cxc.ID_Empresa = %s
+            WHERE (c.Estado = 'ACTIVO' OR c.Estado = 'Activo')
+              AND c.ID_Empresa = %s
             GROUP BY c.ID_Cliente, c.Nombre, c.RUC_CEDULA, c.Telefono
             HAVING Saldo_Actual > 0 OR c.ID_Cliente IN (
-                SELECT IDCliente FROM facturacion WHERE DATE(Fecha_Creacion) = %s AND Estado = 'Activa' AND Credito_Contado = 1
+                SELECT IDCliente FROM facturacion
+                WHERE Fecha_Creacion >= %s AND Fecha_Creacion < DATE_ADD(%s, INTERVAL 1 DAY)
+                  AND Estado = 'Activa' AND Credito_Contado = 1 AND ID_Empresa = %s
                 UNION
-                SELECT ID_Cliente FROM facturacion_ruta WHERE DATE(Fecha_Creacion) = %s AND Estado = 'Activa' AND Credito_Contado = 2
+                SELECT ID_Cliente FROM facturacion_ruta
+                WHERE Fecha_Creacion >= %s AND Fecha_Creacion < DATE_ADD(%s, INTERVAL 1 DAY)
+                  AND Estado = 'Activa' AND Credito_Contado = 2 AND ID_Empresa = %s
                 UNION
-                SELECT ID_Cliente FROM abonos_detalle WHERE DATE(Fecha) = %s
+                SELECT ad.ID_Cliente FROM abonos_detalle ad
+                INNER JOIN clientes c2 ON ad.ID_Cliente = c2.ID_Cliente
+                LEFT JOIN movimientos_caja_ruta mcr2 ON ad.ID_Movimiento_Caja = mcr2.ID_Movimiento
+                WHERE ad.Fecha >= %s AND ad.Fecha < DATE_ADD(%s, INTERVAL 1 DAY)
+                  AND c2.ID_Empresa = %s
+                  AND (ad.ID_Movimiento_Caja IS NULL OR mcr2.Estado = 'ACTIVO')
                 UNION
-                SELECT ID_Cliente FROM abonos_general WHERE DATE(Fecha) = %s
+                SELECT ag.ID_Cliente FROM abonos_general ag
+                INNER JOIN clientes c3 ON ag.ID_Cliente = c3.ID_Cliente
+                WHERE ag.Fecha >= %s AND ag.Fecha < DATE_ADD(%s, INTERVAL 1 DAY)
+                  AND c3.ID_Empresa = %s
+                  AND COALESCE(ag.caja_movimientos, '') != 'Cruce de Cuentas'
             )
             ORDER BY Saldo_Actual DESC, c.Nombre ASC
-        """, [fecha_str, fecha_str, fecha_str, fecha_str])
+        """, [
+            id_empresa, id_empresa,
+            fecha_str, fecha_str, id_empresa,
+            fecha_str, fecha_str, id_empresa,
+            fecha_str, fecha_str, id_empresa,
+            fecha_str, fecha_str, id_empresa
+        ])
         clientes_cartera_db = cursor.fetchall()
 
         clientes_cartera = []
@@ -2576,34 +2824,61 @@ def reporte_diario():
                 'facturas_vencidas': vencidas
             })
 
-        # --- Cuentas por Cobrar y Pagar Globales ---
-        cursor.execute("SELECT COALESCE(SUM(Saldo_Pendiente), 0) as Saldo_Total FROM cuentas_por_cobrar WHERE Estado IN ('Pendiente', 'Vencida') AND Saldo_Pendiente > 0")
+        # --- Cuentas por Cobrar y Pagar Globales (acotado por empresa) ---
+        cursor.execute("""
+            SELECT COALESCE(SUM(Saldo_Pendiente), 0) AS Saldo_Total
+            FROM cuentas_por_cobrar
+            WHERE Estado IN ('Pendiente', 'Vencida')
+              AND Saldo_Pendiente > 0
+              AND ID_Empresa = %s
+        """, (id_empresa,))
         cxc_res = cursor.fetchone()
         cxc_saldo_total = float(cxc_res['Saldo_Total']) if cxc_res else 0.0
 
-        cursor.execute("SELECT COALESCE(SUM(Saldo_Pendiente), 0) as Saldo_Total FROM cuentas_por_pagar WHERE Estado IN ('Pendiente', 'Vencida') AND Saldo_Pendiente > 0")
+        cursor.execute("""
+            SELECT COALESCE(SUM(cpp.Saldo_Pendiente), 0) AS Saldo_Total
+            FROM cuentas_por_pagar cpp
+            INNER JOIN proveedores p ON cpp.ID_Proveedor = p.ID_Proveedor
+            WHERE cpp.Estado IN ('Pendiente', 'Vencida')
+              AND cpp.Saldo_Pendiente > 0
+              AND COALESCE(cpp.ID_Empresa, p.ID_Empresa) = %s
+        """, (id_empresa,))
         cxp_res = cursor.fetchone()
         cxp_saldo_total = float(cxp_res['Saldo_Total']) if cxp_res else 0.0
 
         # =========================================================
-        # 7. VENDEDORES Y RENDIMIENTO DE RUTA
+        # 7. VENDEDORES Y RENDIMIENTO DE RUTA (neto de descuentos)
         # =========================================================
         cursor.execute("""
             SELECT 
-                u.ID_Usuario,
-                u.NombreUsuario AS Vendedor,
-                COUNT(DISTINCT fr.ID_FacturaRuta) AS Facturas,
-                COALESCE(SUM(CASE WHEN fr.Credito_Contado = 1 THEN dfr.Total ELSE 0 END), 0) AS Ventas_Contado,
-                COALESCE(SUM(CASE WHEN fr.Credito_Contado = 2 THEN dfr.Total ELSE 0 END), 0) AS Ventas_Credito,
-                COALESCE(SUM(dfr.Total), 0) AS Total_Vendido
-            FROM facturacion_ruta fr
-            INNER JOIN detalle_facturacion_ruta dfr ON fr.ID_FacturaRuta = dfr.ID_FacturaRuta
-            INNER JOIN asignacion_vendedores av ON fr.ID_Asignacion = av.ID_Asignacion
-            INNER JOIN usuarios u ON av.ID_Usuario = u.ID_Usuario
-            WHERE DATE(fr.Fecha_Creacion) = %s AND fr.Estado = 'Activa'
-            GROUP BY u.ID_Usuario, u.NombreUsuario
+                sub.ID_Usuario,
+                sub.Vendedor,
+                COUNT(*) AS Facturas,
+                COALESCE(SUM(CASE WHEN sub.Credito_Contado = 1 THEN sub.Neto ELSE 0 END), 0) AS Ventas_Contado,
+                COALESCE(SUM(CASE WHEN sub.Credito_Contado = 1 AND sub.Es_Efectivo = 1 THEN sub.Neto ELSE 0 END), 0) AS Ventas_Contado_Efectivo,
+                COALESCE(SUM(CASE WHEN sub.Credito_Contado = 2 THEN sub.Neto ELSE 0 END), 0) AS Ventas_Credito,
+                COALESCE(SUM(sub.Neto), 0) AS Total_Vendido
+            FROM (
+                SELECT 
+                    u.ID_Usuario,
+                    u.NombreUsuario AS Vendedor,
+                    fr.ID_FacturaRuta,
+                    fr.Credito_Contado,
+                    CASE WHEN fr.ID_MetodoPago = 1 OR fr.ID_MetodoPago IS NULL THEN 1 ELSE 0 END AS Es_Efectivo,
+                    GREATEST(0, COALESCE(SUM(dfr.Total), 0) - COALESCE(fr.Descuento, 0)) AS Neto
+                FROM facturacion_ruta fr
+                INNER JOIN detalle_facturacion_ruta dfr ON fr.ID_FacturaRuta = dfr.ID_FacturaRuta
+                INNER JOIN asignacion_vendedores av ON fr.ID_Asignacion = av.ID_Asignacion
+                INNER JOIN usuarios u ON av.ID_Usuario = u.ID_Usuario
+                WHERE fr.Fecha_Creacion >= %s
+                  AND fr.Fecha_Creacion < DATE_ADD(%s, INTERVAL 1 DAY)
+                  AND fr.Estado = 'Activa'
+                  AND fr.ID_Empresa = %s
+                GROUP BY u.ID_Usuario, u.NombreUsuario, fr.ID_FacturaRuta, fr.Credito_Contado, fr.ID_MetodoPago, fr.Descuento
+            ) sub
+            GROUP BY sub.ID_Usuario, sub.Vendedor
             ORDER BY Total_Vendido DESC
-        """, [fecha_str])
+        """, [fecha_str, fecha_str, id_empresa])
         vendedores_resumen_db = cursor.fetchall()
 
         # Gastos por vendedor en ruta hoy
@@ -2612,14 +2887,17 @@ def reporte_diario():
                 mcr.ID_Usuario,
                 COALESCE(SUM(mcr.Monto), 0) AS Gastos_Ruta
             FROM movimientos_caja_ruta mcr
+            INNER JOIN asignacion_vendedores av ON mcr.ID_Asignacion = av.ID_Asignacion
             WHERE mcr.Tipo = 'GASTO'
               AND mcr.Estado = 'ACTIVO'
-              AND DATE(mcr.Fecha) = %s
+              AND av.ID_Empresa = %s
+              AND mcr.Fecha >= %s
+              AND mcr.Fecha < DATE_ADD(%s, INTERVAL 1 DAY)
             GROUP BY mcr.ID_Usuario
-        """, [fecha_str])
+        """, [id_empresa, fecha_str, fecha_str])
         gastos_vendedores_map = {row['ID_Usuario']: float(row['Gastos_Ruta']) for row in cursor.fetchall()}
 
-        # Abonos en efectivo cobrados por cada vendedor hoy
+        # Abonos en efectivo cobrados por cada vendedor hoy (sin anulados ni cruce duplicado)
         cursor.execute("""
             SELECT 
                 Cobrador_ID,
@@ -2627,37 +2905,58 @@ def reporte_diario():
             FROM (
                 SELECT ad.ID_Usuario AS Cobrador_ID, ad.Monto_Aplicado AS Monto
                 FROM abonos_detalle ad
+                INNER JOIN clientes c ON ad.ID_Cliente = c.ID_Cliente
+                LEFT JOIN movimientos_caja_ruta mcr ON ad.ID_Movimiento_Caja = mcr.ID_Movimiento
                 LEFT JOIN metodos_pago mp ON ad.ID_MetodoPago = mp.ID_MetodoPago
-                WHERE DATE(ad.Fecha) = %s AND (ad.ID_MetodoPago = 1 OR mp.Nombre LIKE '%%Efectivo%%' OR ad.ID_MetodoPago IS NULL)
+                WHERE ad.Fecha >= %s
+                  AND ad.Fecha < DATE_ADD(%s, INTERVAL 1 DAY)
+                  AND c.ID_Empresa = %s
+                  AND (ad.ID_Movimiento_Caja IS NULL OR mcr.Estado = 'ACTIVO')
+                  AND (ad.ID_MetodoPago = 1 OR mp.Nombre LIKE '%%Efectivo%%' OR ad.ID_MetodoPago IS NULL)
                 
                 UNION ALL
                 
                 SELECT ag.ID_Usuario AS Cobrador_ID, ag.Monto_Aplicado AS Monto
                 FROM abonos_general ag
+                INNER JOIN clientes c ON ag.ID_Cliente = c.ID_Cliente
                 LEFT JOIN metodos_pago mp ON ag.ID_MetodoPago = mp.ID_MetodoPago
-                WHERE DATE(ag.Fecha) = %s AND (ag.ID_MetodoPago = 1 OR mp.Nombre LIKE '%%Efectivo%%' OR ag.ID_MetodoPago IS NULL)
+                WHERE ag.Fecha >= %s
+                  AND ag.Fecha < DATE_ADD(%s, INTERVAL 1 DAY)
+                  AND c.ID_Empresa = %s
+                  AND COALESCE(ag.caja_movimientos, '') != 'Cruce de Cuentas'
+                  AND (ag.ID_MetodoPago = 1 OR mp.Nombre LIKE '%%Efectivo%%' OR ag.ID_MetodoPago IS NULL)
                 
                 UNION ALL
                 
                 SELECT pc.ID_Usuario_Creacion AS Cobrador_ID, pc.Monto AS Monto
                 FROM pagos_cuentascobrar pc
+                INNER JOIN cuentas_por_cobrar cxc ON pc.ID_Movimiento = cxc.ID_Movimiento
                 LEFT JOIN metodos_pago mp ON pc.ID_MetodoPago = mp.ID_MetodoPago
-                WHERE DATE(pc.Fecha) = %s AND (pc.ID_MetodoPago = 1 OR mp.Nombre LIKE '%%Efectivo%%' OR pc.ID_MetodoPago IS NULL)
+                WHERE pc.Fecha >= %s
+                  AND pc.Fecha < DATE_ADD(%s, INTERVAL 1 DAY)
+                  AND cxc.Estado != 'Anulada'
+                  AND cxc.ID_Empresa = %s
+                  AND (pc.ID_MetodoPago = 1 OR mp.Nombre LIKE '%%Efectivo%%' OR pc.ID_MetodoPago IS NULL)
             ) AS abonos
             WHERE Cobrador_ID IS NOT NULL
             GROUP BY Cobrador_ID
-        """, [fecha_str, fecha_str, fecha_str])
+        """, [
+            fecha_str, fecha_str, id_empresa,
+            fecha_str, fecha_str, id_empresa,
+            fecha_str, fecha_str, id_empresa
+        ])
         abonos_vendedores_map = {row['Cobrador_ID']: float(row['Abonos_Efectivo']) for row in cursor.fetchall()}
         
         vendedores_list = []
         for v in vendedores_resumen_db:
             vid = v['ID_Usuario']
             v_contado = float(v['Ventas_Contado'])
+            v_contado_efectivo = float(v['Ventas_Contado_Efectivo'])
             v_credito = float(v['Ventas_Credito'])
             v_total = float(v['Total_Vendido'])
             v_gastos = gastos_vendedores_map.get(vid, 0.0)
             v_abonos = abonos_vendedores_map.get(vid, 0.0)
-            v_efectivo_neto = v_contado + v_abonos - v_gastos
+            v_efectivo_neto = v_contado_efectivo + v_abonos - v_gastos
             vendedores_list.append({
                 'id_usuario': vid,
                 'vendedor': v['Vendedor'],
@@ -2683,20 +2982,26 @@ def reporte_diario():
                 SELECT df.ID_Producto, df.Cantidad, df.Total
                 FROM facturacion fac
                 INNER JOIN detalle_facturacion df ON fac.ID_Factura = df.ID_Factura
-                WHERE DATE(fac.Fecha_Creacion) = %s AND fac.Estado = 'Activa'
+                WHERE fac.Fecha_Creacion >= %s
+                  AND fac.Fecha_Creacion < DATE_ADD(%s, INTERVAL 1 DAY)
+                  AND fac.Estado = 'Activa'
+                  AND fac.ID_Empresa = %s
                 
                 UNION ALL
                 
                 SELECT dfr.ID_Producto, dfr.Cantidad, dfr.Total
                 FROM facturacion_ruta fr
                 INNER JOIN detalle_facturacion_ruta dfr ON fr.ID_FacturaRuta = dfr.ID_FacturaRuta
-                WHERE DATE(fr.Fecha_Creacion) = %s AND fr.Estado = 'Activa'
+                WHERE fr.Fecha_Creacion >= %s
+                  AND fr.Fecha_Creacion < DATE_ADD(%s, INTERVAL 1 DAY)
+                  AND fr.Estado = 'Activa'
+                  AND fr.ID_Empresa = %s
             ) AS det
             INNER JOIN productos p ON det.ID_Producto = p.ID_Producto
             GROUP BY p.ID_Producto, p.COD_Producto, p.Descripcion
             ORDER BY Cantidad_Vendida DESC
             LIMIT 15
-        """, [fecha_str, fecha_str])
+        """, [fecha_str, fecha_str, id_empresa, fecha_str, fecha_str, id_empresa])
         productos_vendidos_db = cursor.fetchall()
         
         productos_vendidos = []
@@ -2712,16 +3017,20 @@ def reporte_diario():
             SELECT 
                 p.Descripcion AS Producto,
                 p.COD_Producto AS Codigo,
-                ib.Existencias AS Stock_Actual,
+                SUM(COALESCE(ib.Existencias, 0)) AS Stock_Actual,
                 p.Stock_Minimo
             FROM inventario_bodega ib
+            INNER JOIN bodegas b ON ib.ID_Bodega = b.ID_Bodega
             INNER JOIN productos p ON ib.ID_Producto = p.ID_Producto
-            WHERE ib.ID_Bodega = 1
-              AND p.Estado = 'Activo'
-              AND ib.Existencias <= p.Stock_Minimo
-            ORDER BY ib.Existencias ASC
+            WHERE b.ID_Empresa = %s
+              AND LOWER(b.Estado) = 'activa'
+              AND p.ID_Empresa = %s
+              AND LOWER(p.Estado) = 'activo'
+            GROUP BY p.ID_Producto, p.Descripcion, p.COD_Producto, p.Stock_Minimo
+            HAVING Stock_Actual <= p.Stock_Minimo
+            ORDER BY Stock_Actual ASC
             LIMIT 10
-        """)
+        """, (id_empresa, id_empresa))
         bajo_stock_db = cursor.fetchall()
         bajo_stock = []
         for b in bajo_stock_db:
@@ -2732,7 +3041,7 @@ def reporte_diario():
                 'stock_minimo': b['Stock_Minimo']
             })
             
-        cursor.execute("SELECT COUNT(ID_Producto) as Total_Cat FROM productos WHERE Estado = 'activo'")
+        cursor.execute("SELECT COUNT(ID_Producto) AS Total_Cat FROM productos WHERE LOWER(Estado) = 'activo' AND ID_Empresa = %s", (id_empresa,))
         inv_cat = cursor.fetchone()
         inventario_total_productos = inv_cat['Total_Cat'] if inv_cat else 0
 
@@ -2816,25 +3125,30 @@ def reporte_competencia_vendedores():
     ruta_id = request.args.get('ruta_id', '')
     vendedor_id = request.args.get('vendedor_id', '')
     ordenar_por = request.args.get('ordenar_por', 'efectivo')  # 'efectivo', 'ventas', 'abonos', 'contado', 'credito'
+    id_empresa = get_empresa_id()
     
-    with get_db_cursor() as cursor:
-        # 1. Obtener catálogo de rutas para filtros
-        cursor.execute("SELECT ID_Ruta, Nombre_Ruta FROM rutas WHERE Estado = 'ACTIVO' OR Estado = 'Activo' ORDER BY Nombre_Ruta")
+    with get_db_cursor(commit=False) as cursor:
+        # 1. Obtener catálogo de rutas activas de la empresa para filtros
+        cursor.execute(
+            "SELECT ID_Ruta, Nombre_Ruta FROM rutas WHERE Estado = 'Activa' AND ID_Empresa = %s ORDER BY Nombre_Ruta",
+            (id_empresa,)
+        )
         rutas_lista = cursor.fetchall()
         
-        # 1.1 Obtener catálogo de vendedores para filtros
+        # 1.1 Obtener catálogo de vendedores de la empresa para filtros
         cursor.execute("""
             SELECT DISTINCT u.ID_Usuario, u.NombreUsuario
             FROM usuarios u
             INNER JOIN roles ro ON u.ID_Rol = ro.ID_Rol
-            WHERE (ro.Nombre_Rol LIKE '%Vendedor%' OR u.ID_Usuario IN (
-                SELECT DISTINCT ID_Usuario_Creacion FROM facturacion
-                UNION
-                SELECT DISTINCT av.ID_Usuario FROM asignacion_vendedores av
-            ))
-            AND (u.Estado = 'ACTIVO' OR u.Estado = 'Activo' OR u.Estado IS NULL)
+            WHERE u.ID_Empresa = %s
+              AND (ro.Nombre_Rol LIKE '%%Vendedor%%' OR u.ID_Usuario IN (
+                  SELECT DISTINCT ID_Usuario_Creacion FROM facturacion WHERE ID_Empresa = %s
+                  UNION
+                  SELECT DISTINCT av.ID_Usuario FROM asignacion_vendedores av WHERE av.ID_Empresa = %s
+              ))
+              AND (u.Estado = 'ACTIVO' OR u.Estado = 'Activo' OR u.Estado IS NULL)
             ORDER BY u.NombreUsuario
-        """)
+        """, (id_empresa, id_empresa, id_empresa))
         vendedores_lista = cursor.fetchall()
         
         # 2. Obtener lista de vendedores activos o que tienen asignaciones
@@ -2855,22 +3169,42 @@ def reporte_competencia_vendedores():
                 COALESCE(GROUP_CONCAT(DISTINCT r.Nombre_Ruta SEPARATOR ', '), 'Sin Ruta Fija') AS Rutas_Asignadas
             FROM usuarios u
             INNER JOIN roles ro ON u.ID_Rol = ro.ID_Rol
-            LEFT JOIN asignacion_vendedores av ON u.ID_Usuario = av.ID_Usuario AND av.Estado IN ('Activa', 'Finalizada')
+            LEFT JOIN asignacion_vendedores av ON u.ID_Usuario = av.ID_Usuario AND av.Estado IN ('Activa', 'Finalizada') AND av.ID_Empresa = %s
             LEFT JOIN rutas r ON av.ID_Ruta = r.ID_Ruta
-            WHERE (ro.Nombre_Rol LIKE '%%Vendedor%%' OR u.ID_Usuario IN (
-                SELECT DISTINCT ID_Usuario_Creacion FROM facturacion WHERE DATE(Fecha_Creacion) BETWEEN %s AND %s AND Estado = 'Activa'
-                UNION
-                SELECT DISTINCT av2.ID_Usuario FROM facturacion_ruta fr2 JOIN asignacion_vendedores av2 ON fr2.ID_Asignacion = av2.ID_Asignacion WHERE DATE(fr2.Fecha_Creacion) BETWEEN %s AND %s AND fr2.Estado = 'Activa'
-            ))
+            WHERE u.ID_Empresa = %s
+              AND (ro.Nombre_Rol LIKE '%%Vendedor%%' OR u.ID_Usuario IN (
+                  SELECT DISTINCT ID_Usuario_Creacion
+                  FROM facturacion
+                  WHERE Fecha_Creacion >= %s AND Fecha_Creacion < DATE_ADD(%s, INTERVAL 1 DAY)
+                    AND Estado = 'Activa'
+                    AND ID_Empresa = %s
+                  UNION
+                  SELECT DISTINCT av2.ID_Usuario
+                  FROM facturacion_ruta fr2
+                  JOIN asignacion_vendedores av2 ON fr2.ID_Asignacion = av2.ID_Asignacion
+                  WHERE fr2.Fecha_Creacion >= %s AND fr2.Fecha_Creacion < DATE_ADD(%s, INTERVAL 1 DAY)
+                    AND fr2.Estado = 'Activa'
+                    AND fr2.ID_Empresa = %s
+              ))
             {filter_ruta_asig}
             {filter_vendedor_asig}
             GROUP BY u.ID_Usuario, u.NombreUsuario
             ORDER BY u.NombreUsuario
-        """, [fecha_inicio, fecha_fin, fecha_inicio, fecha_fin] + params_asig)
+        """, [
+            id_empresa, id_empresa,
+            fecha_inicio, fecha_fin, id_empresa,
+            fecha_inicio, fecha_fin, id_empresa
+        ] + params_asig)
         vendedores_db = cursor.fetchall()
         
-        # 3. Ventas por Vendedor (Oficina y Ruta)
-        cursor.execute("""
+        # 3. Ventas por Vendedor (Oficina y Ruta, netas de descuento y filtradas por ruta si aplica)
+        filter_oficina_ruta = " AND 1=0" if ruta_id else ""
+        filter_ruta_ventas = " AND av.ID_Ruta = %s" if ruta_id else ""
+        params_ventas = [id_empresa, fecha_inicio, fecha_fin, id_empresa, fecha_inicio, fecha_fin]
+        if ruta_id:
+            params_ventas.append(ruta_id)
+
+        cursor.execute(f"""
             SELECT 
                 Vendedor_ID,
                 COALESCE(SUM(Total_Venta), 0) AS Total_Venta,
@@ -2887,12 +3221,15 @@ def reporte_competencia_vendedores():
                     CAST(fac.ID_Factura AS CHAR) AS Factura_Numero,
                     CASE WHEN fac.Credito_Contado = 0 THEN 'CONTADO' ELSE 'CREDITO' END AS Tipo_Venta,
                     SUM(df.Cantidad) AS Cantidad_Total,
-                    SUM(df.Total) AS Total_Venta
+                    GREATEST(0, COALESCE(SUM(df.Total), 0) - COALESCE(fac.Descuento, 0)) AS Total_Venta
                 FROM facturacion fac
                 INNER JOIN detalle_facturacion df ON fac.ID_Factura = df.ID_Factura
                 WHERE fac.Estado = 'Activa'
-                  AND DATE(fac.Fecha_Creacion) BETWEEN %s AND %s
-                GROUP BY fac.ID_Factura, fac.ID_Usuario_Creacion, fac.IDCliente, fac.Credito_Contado
+                  AND fac.ID_Empresa = %s
+                  AND fac.Fecha_Creacion >= %s
+                  AND fac.Fecha_Creacion < DATE_ADD(%s, INTERVAL 1 DAY)
+                  {filter_oficina_ruta}
+                GROUP BY fac.ID_Factura, fac.ID_Usuario_Creacion, fac.IDCliente, fac.Credito_Contado, fac.Descuento
                 
                 UNION ALL
                 
@@ -2903,20 +3240,30 @@ def reporte_competencia_vendedores():
                     CONCAT('R-', fr.ID_FacturaRuta) AS Factura_Numero,
                     CASE WHEN fr.Credito_Contado = 1 THEN 'CONTADO' ELSE 'CREDITO' END AS Tipo_Venta,
                     SUM(dfr.Cantidad) AS Cantidad_Total,
-                    SUM(dfr.Total) AS Total_Venta
+                    GREATEST(0, COALESCE(SUM(dfr.Total), 0) - COALESCE(fr.Descuento, 0)) AS Total_Venta
                 FROM facturacion_ruta fr
                 INNER JOIN detalle_facturacion_ruta dfr ON fr.ID_FacturaRuta = dfr.ID_FacturaRuta
                 INNER JOIN asignacion_vendedores av ON fr.ID_Asignacion = av.ID_Asignacion
                 WHERE fr.Estado = 'Activa'
-                  AND DATE(fr.Fecha_Creacion) BETWEEN %s AND %s
-                GROUP BY fr.ID_FacturaRuta, av.ID_Usuario, fr.ID_Cliente, fr.Credito_Contado
+                  AND fr.ID_Empresa = %s
+                  AND fr.Fecha_Creacion >= %s
+                  AND fr.Fecha_Creacion < DATE_ADD(%s, INTERVAL 1 DAY)
+                  {filter_ruta_ventas}
+                GROUP BY fr.ID_FacturaRuta, av.ID_Usuario, fr.ID_Cliente, fr.Credito_Contado, fr.Descuento
             ) AS ventas_consolidadas
             GROUP BY Vendedor_ID
-        """, [fecha_inicio, fecha_fin, fecha_inicio, fecha_fin])
+        """, params_ventas)
         ventas_stats_db = {row['Vendedor_ID']: row for row in cursor.fetchall()}
         
-        # 4. Cobros / Abonos recaudados por cada Vendedor
-        cursor.execute("""
+        # 4. Cobros / Abonos recaudados por cada Vendedor (sin anulados ni cruce duplicado, filtrados por ruta si aplica)
+        filter_abonos_ruta = " AND av.ID_Ruta = %s" if ruta_id else ""
+        filter_abonos_no_ruta = " AND 1=0" if ruta_id else ""
+        params_abonos = [fecha_inicio, fecha_fin, id_empresa]
+        if ruta_id:
+            params_abonos.append(ruta_id)
+        params_abonos.extend([fecha_inicio, fecha_fin, id_empresa, fecha_inicio, fecha_fin, id_empresa])
+
+        cursor.execute(f"""
             SELECT 
                 Cobrador_ID,
                 COALESCE(SUM(Monto), 0) AS Total_Abonos,
@@ -2927,21 +3274,33 @@ def reporte_competencia_vendedores():
                 SELECT 
                     ad.ID_Usuario AS Cobrador_ID,
                     ad.Monto_Aplicado AS Monto,
-                    CASE WHEN mp.Nombre LIKE '%%Efectivo%%' OR mp.Nombre LIKE '%%CONTADO%%' OR ad.ID_MetodoPago IS NULL THEN 1 ELSE 0 END AS Es_Efectivo
+                    CASE WHEN ad.ID_MetodoPago = 1 OR mp.Nombre LIKE '%%Efectivo%%' OR mp.Nombre LIKE '%%CONTADO%%' OR ad.ID_MetodoPago IS NULL THEN 1 ELSE 0 END AS Es_Efectivo
                 FROM abonos_detalle ad
+                INNER JOIN clientes c ON ad.ID_Cliente = c.ID_Cliente
+                INNER JOIN asignacion_vendedores av ON ad.ID_Asignacion = av.ID_Asignacion
+                LEFT JOIN movimientos_caja_ruta mcr ON ad.ID_Movimiento_Caja = mcr.ID_Movimiento
                 LEFT JOIN metodos_pago mp ON ad.ID_MetodoPago = mp.ID_MetodoPago
-                WHERE DATE(ad.Fecha) BETWEEN %s AND %s
+                WHERE ad.Fecha >= %s
+                  AND ad.Fecha < DATE_ADD(%s, INTERVAL 1 DAY)
+                  AND c.ID_Empresa = %s
+                  AND (ad.ID_Movimiento_Caja IS NULL OR mcr.Estado = 'ACTIVO')
+                  {filter_abonos_ruta}
                 
                 UNION ALL
                 
-                -- Abonos generales
+                -- Abonos generales (excluyendo duplicado de Cruce de Cuentas)
                 SELECT 
                     ag.ID_Usuario AS Cobrador_ID,
                     ag.Monto_Aplicado AS Monto,
-                    CASE WHEN mp.Nombre LIKE '%%Efectivo%%' OR mp.Nombre LIKE '%%CONTADO%%' OR ag.ID_MetodoPago IS NULL THEN 1 ELSE 0 END AS Es_Efectivo
+                    CASE WHEN ag.ID_MetodoPago = 1 OR mp.Nombre LIKE '%%Efectivo%%' OR mp.Nombre LIKE '%%CONTADO%%' OR ag.ID_MetodoPago IS NULL THEN 1 ELSE 0 END AS Es_Efectivo
                 FROM abonos_general ag
+                INNER JOIN clientes c ON ag.ID_Cliente = c.ID_Cliente
                 LEFT JOIN metodos_pago mp ON ag.ID_MetodoPago = mp.ID_MetodoPago
-                WHERE DATE(ag.Fecha) BETWEEN %s AND %s
+                WHERE ag.Fecha >= %s
+                  AND ag.Fecha < DATE_ADD(%s, INTERVAL 1 DAY)
+                  AND c.ID_Empresa = %s
+                  AND COALESCE(ag.caja_movimientos, '') != 'Cruce de Cuentas'
+                  {filter_abonos_no_ruta}
                 
                 UNION ALL
                 
@@ -2949,15 +3308,19 @@ def reporte_competencia_vendedores():
                 SELECT 
                     pc.ID_Usuario_Creacion AS Cobrador_ID,
                     pc.Monto AS Monto,
-                    CASE WHEN mp.Nombre LIKE '%%Efectivo%%' OR mp.Nombre LIKE '%%CONTADO%%' OR pc.ID_MetodoPago IS NULL THEN 1 ELSE 0 END AS Es_Efectivo
+                    CASE WHEN pc.ID_MetodoPago = 1 OR mp.Nombre LIKE '%%Efectivo%%' OR mp.Nombre LIKE '%%CONTADO%%' OR pc.ID_MetodoPago IS NULL THEN 1 ELSE 0 END AS Es_Efectivo
                 FROM pagos_cuentascobrar pc
                 LEFT JOIN metodos_pago mp ON pc.ID_MetodoPago = mp.ID_MetodoPago
-                JOIN cuentas_por_cobrar cxc ON pc.ID_Movimiento = cxc.ID_Movimiento
-                WHERE DATE(pc.Fecha) BETWEEN %s AND %s AND cxc.Estado != 'Anulada'
+                INNER JOIN cuentas_por_cobrar cxc ON pc.ID_Movimiento = cxc.ID_Movimiento
+                WHERE pc.Fecha >= %s
+                  AND pc.Fecha < DATE_ADD(%s, INTERVAL 1 DAY)
+                  AND cxc.Estado != 'Anulada'
+                  AND cxc.ID_Empresa = %s
+                  {filter_abonos_no_ruta}
             ) AS abonos_consolidados
             WHERE Cobrador_ID IS NOT NULL
             GROUP BY Cobrador_ID
-        """, [fecha_inicio, fecha_fin, fecha_inicio, fecha_fin, fecha_inicio, fecha_fin])
+        """, params_abonos)
         abonos_stats_db = {row['Cobrador_ID']: row for row in cursor.fetchall()}
         
         # 5. Consolidación de Competencia por Vendedor
@@ -3130,18 +3493,16 @@ def reporte_competencia_vendedores():
 @report_handler('reporte_gastos_categorias')
 def reporte_gastos_categorias():
     """Reporte Ejecutivo de Gastos clasificados por Categorías y Subcategorías"""
-    from datetime import datetime, timedelta
     from collections import defaultdict
-    import json
     
     fecha_inicio, fecha_fin, periodo = get_period_date_range('mes')
     tipo_id = request.args.get('tipo_id', '')
     subcategoria_id = request.args.get('subcategoria_id', '')
     origen_filtro = request.args.get('origen', 'TODOS')
     metodo_pago_filtro = request.args.get('metodo_pago', 'TODOS')
-    id_empresa = request.args.get('id_empresa') or session.get('id_empresa', 1)
+    id_empresa = get_empresa_id()
     
-    with get_db_cursor() as cursor:
+    with get_db_cursor(commit=False) as cursor:
         # 1. Catálogos para filtros
         cursor.execute("""
             SELECT ID_Tipo_Gasto, Nombre, Origen 
@@ -3166,7 +3527,7 @@ def reporte_gastos_categorias():
             query_gd = """
                 SELECT 
                     gg.ID_Gasto,
-                    DATE(gg.Fecha) AS Fecha,
+                    gg.Fecha AS Fecha,
                     CAST(gg.Monto AS DECIMAL(12,2)) AS Monto,
                     gg.Descripcion,
                     COALESCE(gg.N_Factura, 'S/F') AS Factura,
@@ -3189,7 +3550,7 @@ def reporte_gastos_categorias():
                 LEFT JOIN vehiculos v ON gg.ID_Vehiculo = v.ID_Vehiculo
                 LEFT JOIN usuarios u ON gg.ID_Usuario_Registro = u.ID_Usuario
                 WHERE gg.Estado = 'Activo' AND gg.ID_Empresa = %s
-                  AND DATE(gg.Fecha) BETWEEN %s AND %s
+                  AND gg.Fecha BETWEEN %s AND %s
             """
             params_gd = [id_empresa, fecha_inicio, fecha_fin]
             
@@ -3208,17 +3569,31 @@ def reporte_gastos_categorias():
             cursor.execute(query_gd, params_gd)
             gastos_directos = cursor.fetchall()
             
-        # 3. Consultar Compras de Inventario (si no se filtró subcategoría ni método de pago incompatible)
+        # 3. Consultar Compras de Inventario (netas de descuento y respetando método de pago)
         compras_inventario = []
-        if origen_filtro in ['TODOS', 'INVENTARIO'] and not subcategoria_id and metodo_pago_filtro in ['TODOS', 'TRANSFERENCIA', 'EFECTIVO']:
+        if origen_filtro in ['TODOS', 'INVENTARIO'] and not subcategoria_id:
             query_inv = """
                 SELECT 
                     mi.ID_Movimiento AS ID_Gasto,
-                    DATE(mi.Fecha) AS Fecha,
-                    CAST(COALESCE(SUM(dmi.Cantidad * dmi.Costo_Unitario), 0) AS DECIMAL(12,2)) AS Monto,
+                    mi.Fecha AS Fecha,
+                    CAST(
+                        GREATEST(
+                            0,
+                            COALESCE(SUM(dmi.Cantidad * dmi.Costo_Unitario), 0) -
+                            COALESCE(mi.Descuento, 0) * COALESCE(
+                                SUM(dmi.Cantidad * dmi.Costo_Unitario) / NULLIF(
+                                    (SELECT SUM(d2.Cantidad * d2.Costo_Unitario)
+                                     FROM detalle_movimientos_inventario d2
+                                     WHERE d2.ID_Movimiento = mi.ID_Movimiento),
+                                    0
+                                ),
+                                1
+                            )
+                        ) AS DECIMAL(12,2)
+                    ) AS Monto,
                     CONCAT('Recepción de Inventario: ', COALESCE(mi.Observacion, 'Stock fábrica')) AS Descripcion,
                     COALESCE(mi.N_Factura_Externa, CONCAT('MOV-', mi.ID_Movimiento)) AS Factura,
-                    'TRANSFERENCIA' AS Metodo_Pago,
+                    UPPER(COALESCE(mp.Nombre, CASE WHEN mi.Tipo_Compra = 'CREDITO' THEN 'CREDITO' ELSE 'TRANSFERENCIA' END)) AS Metodo_Pago,
                     mi.Estado,
                     cp.ID_Categoria AS ID_Tipo_Gasto,
                     CONCAT('Inv: ', cp.Descripcion) AS Tipo_Gasto,
@@ -3234,17 +3609,28 @@ def reporte_gastos_categorias():
                 INNER JOIN detalle_movimientos_inventario dmi ON mi.ID_Movimiento = dmi.ID_Movimiento
                 INNER JOIN productos p ON dmi.ID_Producto = p.ID_Producto
                 INNER JOIN categorias_producto cp ON p.ID_Categoria = cp.ID_Categoria
+                LEFT JOIN metodos_pago mp ON mi.ID_MetodoPago = mp.ID_MetodoPago
                 LEFT JOIN proveedores pr ON mi.ID_Proveedor = pr.ID_Proveedor
                 LEFT JOIN usuarios u ON mi.ID_Usuario_Creacion = u.ID_Usuario
                 WHERE mi.ID_TipoMovimiento = 1 AND mi.Estado = 'Activa' AND mi.ID_Empresa = %s
-                  AND DATE(mi.Fecha) BETWEEN %s AND %s
+                  AND mi.Fecha BETWEEN %s AND %s
             """
             params_inv = [id_empresa, fecha_inicio, fecha_fin]
+
+            if metodo_pago_filtro != 'TODOS':
+                if metodo_pago_filtro.upper() == 'EFECTIVO':
+                    query_inv += " AND (mi.ID_MetodoPago = 1 OR UPPER(COALESCE(mp.Nombre, '')) = 'EFECTIVO')"
+                else:
+                    query_inv += " AND UPPER(COALESCE(mp.Nombre, CASE WHEN mi.Tipo_Compra = 'CREDITO' THEN 'CREDITO' ELSE 'TRANSFERENCIA' END)) = %s"
+                    params_inv.append(metodo_pago_filtro.upper())
             
             # Si se filtró por un tipo de gasto de inventario específico
             if tipo_id and tipo_id.isdigit():
                 # Comprobar si ese tipo_id mapea a categoría de inventario
-                cursor.execute("SELECT ID_Categoria_Inventario FROM tipos_gasto WHERE ID_Tipo_Gasto = %s", [tipo_id])
+                cursor.execute(
+                    "SELECT ID_Categoria_Inventario FROM tipos_gasto WHERE ID_Tipo_Gasto = %s AND ID_Empresa = %s",
+                    [int(tipo_id), id_empresa]
+                )
                 tipo_row = cursor.fetchone()
                 if tipo_row and tipo_row['ID_Categoria_Inventario']:
                     query_inv += " AND cp.ID_Categoria = %s"
@@ -3252,7 +3638,7 @@ def reporte_gastos_categorias():
                 else:
                     query_inv += " AND 1=0"  # No coincide con inventario
                     
-            query_inv += " GROUP BY mi.ID_Movimiento, mi.Fecha, mi.Observacion, mi.N_Factura_Externa, cp.ID_Categoria, cp.Descripcion, pr.ID_Proveedor, pr.Nombre, u.NombreUsuario"
+            query_inv += " GROUP BY mi.ID_Movimiento, mi.Fecha, mi.Observacion, mi.N_Factura_Externa, mi.Descuento, mi.Tipo_Compra, mi.ID_MetodoPago, mp.Nombre, mi.Estado, cp.ID_Categoria, cp.Descripcion, pr.ID_Proveedor, pr.Nombre, u.NombreUsuario"
             
             cursor.execute(query_inv, params_inv)
             compras_inventario = cursor.fetchall()
@@ -3442,8 +3828,9 @@ def reporte_auditoria():
     from flask import make_response
     fecha_inicio, fecha_fin, periodo = get_period_date_range('mes')
     formato = request.args.get('formato', 'html')
+    id_empresa = get_empresa_id()
 
-    with get_db_cursor() as cursor:
+    with get_db_cursor(commit=False) as cursor:
         # 1. TODAS LAS FACTURAS EMITIDAS (OFICINA Y RUTA - ACTIVAS Y ANULADAS) PARA VERIFICAR CORRELATIVIDAD
         cursor.execute("""
             SELECT 
@@ -3472,14 +3859,16 @@ def reporte_auditoria():
                     CASE WHEN fac.Credito_Contado = 0 THEN 'CONTADO' WHEN fac.Credito_Contado = 1 THEN 'CREDITO' ELSE 'REPARTO' END AS Condicion_Pago,
                     fac.Estado AS Estado,
                     COALESCE(SUM(df.Total), 0) AS Subtotal_Bruto,
-                    0.00 AS Descuento,
+                    COALESCE(fac.Descuento, 0) AS Descuento,
                     COALESCE(fac.Observacion, '') AS Observacion
                 FROM facturacion fac
                 LEFT JOIN detalle_facturacion df ON fac.ID_Factura = df.ID_Factura
                 LEFT JOIN clientes c ON fac.IDCliente = c.ID_Cliente
                 LEFT JOIN usuarios u ON fac.ID_Usuario_Creacion = u.ID_Usuario
-                WHERE DATE(fac.Fecha_Creacion) BETWEEN %s AND %s
-                GROUP BY fac.ID_Factura, fac.Fecha_Creacion, c.Nombre, c.RUC_CEDULA, u.NombreUsuario, fac.Credito_Contado, fac.Estado, fac.Observacion
+                WHERE fac.Fecha_Creacion >= %s
+                  AND fac.Fecha_Creacion < DATE_ADD(%s, INTERVAL 1 DAY)
+                  AND fac.ID_Empresa = %s
+                GROUP BY fac.ID_Factura, fac.Fecha_Creacion, c.Nombre, c.RUC_CEDULA, u.NombreUsuario, fac.Credito_Contado, fac.Estado, fac.Descuento, fac.Observacion
 
                 UNION ALL
 
@@ -3494,18 +3883,20 @@ def reporte_auditoria():
                     CASE WHEN fr.Credito_Contado = 1 THEN 'CONTADO' ELSE 'CREDITO' END AS Condicion_Pago,
                     fr.Estado AS Estado,
                     COALESCE(SUM(dfr.Total), 0) AS Subtotal_Bruto,
-                    0.00 AS Descuento,
+                    COALESCE(fr.Descuento, 0) AS Descuento,
                     COALESCE(fr.Observacion, '') AS Observacion
                 FROM facturacion_ruta fr
                 LEFT JOIN detalle_facturacion_ruta dfr ON fr.ID_FacturaRuta = dfr.ID_FacturaRuta
                 LEFT JOIN clientes c ON fr.ID_Cliente = c.ID_Cliente
                 LEFT JOIN asignacion_vendedores av ON fr.ID_Asignacion = av.ID_Asignacion
                 LEFT JOIN usuarios u ON av.ID_Usuario = u.ID_Usuario
-                WHERE DATE(fr.Fecha_Creacion) BETWEEN %s AND %s
-                GROUP BY fr.ID_FacturaRuta, fr.Fecha_Creacion, c.Nombre, c.RUC_CEDULA, u.NombreUsuario, fr.Credito_Contado, fr.Estado, fr.Observacion
+                WHERE fr.Fecha_Creacion >= %s
+                  AND fr.Fecha_Creacion < DATE_ADD(%s, INTERVAL 1 DAY)
+                  AND fr.ID_Empresa = %s
+                GROUP BY fr.ID_FacturaRuta, fr.Fecha_Creacion, c.Nombre, c.RUC_CEDULA, u.NombreUsuario, fr.Credito_Contado, fr.Estado, fr.Descuento, fr.Observacion
             ) AS libro_ventas
             ORDER BY Origen ASC, ID_Raw ASC
-        """, [fecha_inicio, fecha_fin, fecha_inicio, fecha_fin])
+        """, [fecha_inicio, fecha_fin, id_empresa, fecha_inicio, fecha_fin, id_empresa])
         facturas_auditoria = cursor.fetchall()
 
         # Verificar saltos de correlatividad en Oficina y en Ruta dentro del rango
@@ -3534,9 +3925,11 @@ def reporte_auditoria():
                 la.Motivo
             FROM log_anulaciones la
             LEFT JOIN usuarios u ON la.ID_Usuario_Anula = u.ID_Usuario
-            WHERE DATE(la.Fecha_Anulacion) BETWEEN %s AND %s
+            WHERE la.Fecha_Anulacion >= %s
+              AND la.Fecha_Anulacion < DATE_ADD(%s, INTERVAL 1 DAY)
+              AND la.ID_Empresa = %s
             ORDER BY la.Fecha_Anulacion DESC
-        """, [fecha_inicio, fecha_fin])
+        """, [fecha_inicio, fecha_fin, id_empresa])
         anulaciones_log = cursor.fetchall()
 
         # 3. LIBRO DE COMPRAS Y GASTOS RESPALDADOS CON FACTURA
@@ -3548,7 +3941,7 @@ def reporte_auditoria():
                 COALESCE(p.Nombre, 'Proveedor General') AS Proveedor,
                 COALESCE(p.RUC_CEDULA, 'N/A') AS RUC_Proveedor,
                 COALESCE(mi.Tipo_Compra, 'CONTADO') AS Condicion,
-                ROUND(COALESCE(SUM(dmi.Subtotal), 0), 2) AS Monto_Total,
+                ROUND(GREATEST(0, COALESCE(SUM(dmi.Subtotal), 0) - COALESCE(mi.Descuento, 0)), 2) AS Monto_Total,
                 mi.Estado,
                 COALESCE(u.NombreUsuario, 'Sistema') AS Registrado_Por
             FROM movimientos_inventario mi
@@ -3556,8 +3949,9 @@ def reporte_auditoria():
             LEFT JOIN proveedores p ON mi.ID_Proveedor = p.ID_Proveedor
             LEFT JOIN usuarios u ON mi.ID_Usuario_Creacion = u.ID_Usuario
             WHERE mi.ID_TipoMovimiento = 1
-              AND DATE(mi.Fecha) BETWEEN %s AND %s
-            GROUP BY mi.ID_Movimiento, mi.Fecha, mi.N_Factura_Externa, p.Nombre, p.RUC_CEDULA, mi.Tipo_Compra, mi.Estado, u.NombreUsuario
+              AND mi.ID_Empresa = %s
+              AND mi.Fecha BETWEEN %s AND %s
+            GROUP BY mi.ID_Movimiento, mi.Fecha, mi.N_Factura_Externa, p.Nombre, p.RUC_CEDULA, mi.Tipo_Compra, mi.Descuento, mi.Estado, u.NombreUsuario
 
             UNION ALL
 
@@ -3575,9 +3969,10 @@ def reporte_auditoria():
             INNER JOIN tipos_gasto tg ON gg.ID_Tipo_Gasto = tg.ID_Tipo_Gasto
             LEFT JOIN proveedores pr ON gg.ID_Proveedor = pr.ID_Proveedor
             LEFT JOIN usuarios u ON gg.ID_Usuario_Registro = u.ID_Usuario
-            WHERE DATE(gg.Fecha) BETWEEN %s AND %s
+            WHERE gg.ID_Empresa = %s
+              AND gg.Fecha BETWEEN %s AND %s
             ORDER BY Fecha DESC
-        """, [fecha_inicio, fecha_fin, fecha_inicio, fecha_fin])
+        """, [id_empresa, fecha_inicio, fecha_fin, id_empresa, fecha_inicio, fecha_fin])
         compras_gastos_auditoria = cursor.fetchall()
 
         # 4. RESUMEN DE KARDEX DE INVENTARIO (ENTRADAS VS SALIDAS EN EL PERÍODO)
@@ -3587,16 +3982,24 @@ def reporte_auditoria():
                 p.Descripcion AS Producto,
                 ROUND(SUM(CASE WHEN cm.Letra IN ('E', 'C', 'TE') THEN ABS(dmi.Cantidad) ELSE 0 END), 2) AS Entradas_Periodo,
                 ROUND(SUM(CASE WHEN cm.Letra IN ('S', 'V', 'TS', 'T') THEN ABS(dmi.Cantidad) ELSE 0 END), 2) AS Salidas_Periodo,
-                ROUND(COALESCE((SELECT SUM(ib.Existencias) FROM inventario_bodega ib WHERE ib.ID_Producto = p.ID_Producto), 0), 2) AS Stock_Bodega_Actual
+                ROUND(COALESCE((
+                    SELECT SUM(ib.Existencias)
+                    FROM inventario_bodega ib
+                    INNER JOIN bodegas b ON ib.ID_Bodega = b.ID_Bodega
+                    WHERE ib.ID_Producto = p.ID_Producto
+                      AND b.ID_Empresa = %s
+                      AND LOWER(b.Estado) = 'activa'
+                ), 0), 2) AS Stock_Bodega_Actual
             FROM movimientos_inventario mi
             INNER JOIN detalle_movimientos_inventario dmi ON mi.ID_Movimiento = dmi.ID_Movimiento
             INNER JOIN productos p ON dmi.ID_Producto = p.ID_Producto
             INNER JOIN catalogo_movimientos cm ON mi.ID_TipoMovimiento = cm.ID_TipoMovimiento
             WHERE mi.Estado = 'Activa'
-              AND DATE(mi.Fecha) BETWEEN %s AND %s
+              AND mi.ID_Empresa = %s
+              AND mi.Fecha BETWEEN %s AND %s
             GROUP BY p.ID_Producto, p.COD_Producto, p.Descripcion
             ORDER BY Salidas_Periodo DESC
-        """, [fecha_inicio, fecha_fin])
+        """, [id_empresa, id_empresa, fecha_inicio, fecha_fin])
         kardex_resumen = cursor.fetchall()
 
         # 5. BITÁCORA DE SEGURIDAD, ACCESOS Y OPERACIONES CRÍTICAS
@@ -3609,11 +4012,13 @@ def reporte_auditoria():
                 COALESCE(b.Accion, '') AS Accion,
                 COALESCE(b.IP_Acceso, '127.0.0.1') AS IP_Acceso
             FROM bitacora b
-            LEFT JOIN usuarios u ON b.ID_Usuario = u.ID_Usuario
-            WHERE DATE(b.Fecha) BETWEEN %s AND %s
+            INNER JOIN usuarios u ON b.ID_Usuario = u.ID_Usuario
+            WHERE b.Fecha >= %s
+              AND b.Fecha < DATE_ADD(%s, INTERVAL 1 DAY)
+              AND u.ID_Empresa = %s
             ORDER BY b.Fecha DESC
             LIMIT 500
-        """, [fecha_inicio, fecha_fin])
+        """, [fecha_inicio, fecha_fin, id_empresa])
         bitacora_auditoria = cursor.fetchall()
 
         # 6. MÉTRICAS EJECUTIVAS DE AUDITORÍA

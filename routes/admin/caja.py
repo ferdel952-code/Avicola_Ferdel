@@ -1,19 +1,59 @@
 """
 Módulo de Caja Diaria - Gestión de movimientos y flujo de dinero
 """
-from flask import render_template, redirect, url_for, request, flash
-from flask_login import current_user
-from datetime import datetime, date
-from config.database import get_db_cursor
-from auth.decorators import admin_required
-from . import admin_bp
 import io
-from flask import make_response
+import logging
+from datetime import datetime
+from urllib.parse import urlparse
+from xml.sax.saxutils import escape as xml_escape
+
+from flask import render_template, redirect, url_for, request, flash, make_response
+from flask_login import current_user
 from reportlab.lib.pagesizes import letter
 from reportlab.lib import colors
 from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+
+from config.database import get_db_cursor
+from auth.decorators import admin_required
 from helpers.formatters import format_hora
+from . import admin_bp
+
+logger = logging.getLogger(__name__)
+
+
+def _obtener_estado_y_resumen_caja(cursor, fecha_objetivo):
+    """Calcula estado real (ABIERTA/CERRADA) y totales excluyendo el registro de CIERRE."""
+    cursor.execute("""
+        SELECT
+            CASE
+                WHEN EXISTS (
+                    SELECT 1 FROM caja_movimientos
+                    WHERE Tipo_Movimiento = 'ENTRADA'
+                      AND (Referencia_Documento = 'APERTURA' OR Descripcion LIKE '%%Apertura%%')
+                      AND Fecha >= %s AND Fecha < DATE_ADD(%s, INTERVAL 1 DAY)
+                      AND Estado = 'ACTIVO'
+                ) AND NOT EXISTS (
+                    SELECT 1 FROM caja_movimientos
+                    WHERE Referencia_Documento = 'CIERRE'
+                      AND Fecha >= %s AND Fecha < DATE_ADD(%s, INTERVAL 1 DAY)
+                      AND Estado = 'ACTIVO'
+                ) THEN 'ABIERTA'
+                ELSE 'CERRADA'
+            END AS estado,
+            COALESCE(SUM(CASE WHEN Tipo_Movimiento = 'ENTRADA' THEN Monto ELSE 0 END), 0) AS entradas,
+            COALESCE(SUM(CASE WHEN Tipo_Movimiento = 'SALIDA' AND COALESCE(Referencia_Documento, '') != 'CIERRE' THEN Monto ELSE 0 END), 0) AS salidas,
+            COALESCE(SUM(CASE
+                WHEN Tipo_Movimiento = 'ENTRADA' THEN Monto
+                WHEN Tipo_Movimiento = 'SALIDA' AND COALESCE(Referencia_Documento, '') != 'CIERRE' THEN -Monto
+                ELSE 0
+            END), 0) AS saldo_dia
+        FROM caja_movimientos
+        WHERE Fecha >= %s AND Fecha < DATE_ADD(%s, INTERVAL 1 DAY)
+          AND Estado = 'ACTIVO'
+    """, (fecha_objetivo, fecha_objetivo, fecha_objetivo, fecha_objetivo, fecha_objetivo, fecha_objetivo))
+    return cursor.fetchone() or {'estado': 'CERRADA', 'entradas': 0, 'salidas': 0, 'saldo_dia': 0}
+
 
 @admin_bp.route('/admin/caja')
 @admin_required
@@ -21,37 +61,9 @@ def admin_caja():
     """Vista principal de caja - Muestra estado actual"""
     fecha_actual = datetime.now().date()
     
-    with get_db_cursor(True) as cursor:
-        # Estado de caja (Abierta/Cerrada)
-        cursor.execute("""
-            SELECT CASE 
-                WHEN EXISTS (
-                    SELECT 1 FROM caja_movimientos 
-                    WHERE Tipo_Movimiento = 'ENTRADA' 
-                    AND Descripcion LIKE '%%Apertura%%'
-                    AND DATE(Fecha) = %s
-                    AND Estado = 'ACTIVO'
-                ) THEN 'ABIERTA'
-                ELSE 'CERRADA'
-            END as estado
-        """, (fecha_actual,))
-        estado = cursor.fetchone()['estado']
-        
-        # Resumen del día (solo movimientos ACTIVOS)
-        cursor.execute("""
-            SELECT 
-                COALESCE(SUM(CASE WHEN Tipo_Movimiento = 'ENTRADA' THEN Monto ELSE 0 END), 0) as entradas,
-                COALESCE(SUM(CASE WHEN Tipo_Movimiento = 'SALIDA' THEN Monto ELSE 0 END), 0) as salidas,
-                COALESCE(SUM(CASE 
-                    WHEN Tipo_Movimiento = 'ENTRADA' THEN Monto 
-                    ELSE -Monto 
-                END), 0) as saldo_dia
-            FROM caja_movimientos
-            WHERE DATE(Fecha) = %s
-            AND Estado = 'ACTIVO'
-        """, (fecha_actual,))
-        
-        resumen = cursor.fetchone()
+    with get_db_cursor(commit=False) as cursor:
+        resumen = _obtener_estado_y_resumen_caja(cursor, fecha_actual)
+        estado = resumen['estado']
         
         # Movimientos del día
         cursor.execute("""
@@ -64,12 +76,11 @@ def admin_caja():
                 Referencia_Documento,
                 Estado
             FROM caja_movimientos
-            WHERE DATE(Fecha) = %s
+            WHERE Fecha >= %s AND Fecha < DATE_ADD(%s, INTERVAL 1 DAY)
             ORDER BY Fecha DESC
-        """, (fecha_actual,))
+        """, (fecha_actual, fecha_actual))
         
-        movimientos = cursor.fetchall()
-        lista_movimientos = list(movimientos)
+        lista_movimientos = list(cursor.fetchall())
     
     entradas_totales = float(resumen['entradas'] or 0)
     saldo_dia_total = float(resumen['saldo_dia'] or 0)
@@ -93,41 +104,46 @@ def admin_caja_aperturar():
         monto = float(request.form.get('monto_inicial', 0))
         
         if monto < 0:
-            flash('El monto debe ser mayor o igual a 0', 'error')
+            flash('El monto debe ser mayor o igual a 0', 'danger')
             return redirect(url_for('admin.admin_caja'))
         
         fecha_actual = datetime.now().date()
         
-        with get_db_cursor(True) as cursor:
-            # Verificar si ya hay apertura hoy
-            cursor.execute("""
-                SELECT 1 FROM caja_movimientos 
-                WHERE Tipo_Movimiento = 'ENTRADA' 
-                AND Descripcion LIKE '%%Apertura%%'
-                AND DATE(Fecha) = %s
-                AND Estado = 'ACTIVO'
-                LIMIT 1
-            """, (fecha_actual,))
-            
-            if cursor.fetchone():
-                flash('La caja ya está aperturada hoy', 'error')
-                return redirect(url_for('admin.admin_caja'))
-            
-            # Registrar apertura
-            cursor.execute("""
-                INSERT INTO caja_movimientos 
-                (Fecha, Tipo_Movimiento, Descripcion, Monto, Referencia_Documento, ID_Usuario, Estado)
-                VALUES (NOW(), 'ENTRADA', %s, %s, 'APERTURA', %s, 'ACTIVO')
-            """, (f"Apertura de caja", monto, current_user.id))
+        with get_db_cursor(commit=True) as cursor:
+            cursor.execute("SELECT GET_LOCK('ferdel_caja_diaria_lock', 5) AS lck")
+            try:
+                # Verificar si ya hay apertura hoy
+                cursor.execute("""
+                    SELECT 1 FROM caja_movimientos 
+                    WHERE Tipo_Movimiento = 'ENTRADA' 
+                    AND (Referencia_Documento = 'APERTURA' OR Descripcion LIKE '%%Apertura%%')
+                    AND Fecha >= %s AND Fecha < DATE_ADD(%s, INTERVAL 1 DAY)
+                    AND Estado = 'ACTIVO'
+                    LIMIT 1
+                """, (fecha_actual, fecha_actual))
+                
+                if cursor.fetchone():
+                    flash('La caja ya está aperturada hoy', 'warning')
+                    return redirect(url_for('admin.admin_caja'))
+                
+                # Registrar apertura
+                cursor.execute("""
+                    INSERT INTO caja_movimientos 
+                    (Fecha, Tipo_Movimiento, Descripcion, Monto, Referencia_Documento, ID_Usuario, Estado)
+                    VALUES (NOW(), 'ENTRADA', %s, %s, 'APERTURA', %s, 'ACTIVO')
+                """, ("Apertura de caja", monto, current_user.id))
+            finally:
+                cursor.execute("SELECT RELEASE_LOCK('ferdel_caja_diaria_lock')")
             
             flash(f'Caja aperturada con C${monto:.2f}', 'success')
             return redirect(url_for('admin.admin_caja'))
             
     except ValueError:
-        flash('Monto inválido', 'error')
+        flash('Monto inválido', 'danger')
         return redirect(url_for('admin.admin_caja'))
-    except Exception as e:
-        flash(f'Error: {str(e)}', 'error')
+    except Exception:
+        logger.exception("Error al aperturar caja")
+        flash('Error al aperturar la caja.', 'danger')
         return redirect(url_for('admin.admin_caja'))
 
 @admin_bp.route('/admin/caja/movimiento', methods=['POST'])
@@ -142,18 +158,25 @@ def admin_caja_movimiento():
         
         # Validaciones básicas
         if tipo not in ['ENTRADA', 'SALIDA']:
-            flash('Tipo de movimiento inválido', 'error')
+            flash('Tipo de movimiento inválido', 'danger')
             return redirect(url_for('admin.admin_caja'))
         
         if monto <= 0:
-            flash('El monto debe ser mayor a 0', 'error')
+            flash('El monto debe ser mayor a 0', 'danger')
             return redirect(url_for('admin.admin_caja'))
         
         if not descripcion:
-            flash('Descripción requerida', 'error')
+            flash('Descripción requerida', 'danger')
             return redirect(url_for('admin.admin_caja'))
         
-        with get_db_cursor(True) as cursor:
+        fecha_actual = datetime.now().date()
+        with get_db_cursor(commit=True) as cursor:
+            # Verificar que la caja esté abierta (aperturada y no cerrada hoy)
+            resumen = _obtener_estado_y_resumen_caja(cursor, fecha_actual)
+            if resumen['estado'] != 'ABIERTA':
+                flash('La caja debe estar abierta (y sin cierre) para registrar movimientos.', 'danger')
+                return redirect(url_for('admin.admin_caja'))
+
             # Prevenir inserción duplicada por doble clic rápido (últimos 4 segundos)
             cursor.execute("""
                 SELECT 1 FROM caja_movimientos 
@@ -168,22 +191,6 @@ def admin_caja_movimiento():
             if cursor.fetchone():
                 flash('Este movimiento ya fue registrado hace un momento.', 'warning')
                 return redirect(url_for('admin.admin_caja'))
-
-            # Para salidas, verificar que la caja esté abierta
-            if tipo == 'SALIDA':
-                fecha_actual = datetime.now().date()
-                cursor.execute("""
-                    SELECT 1 FROM caja_movimientos 
-                    WHERE Tipo_Movimiento = 'ENTRADA' 
-                    AND Descripcion LIKE '%%Apertura%%'
-                    AND DATE(Fecha) = %s
-                    AND Estado = 'ACTIVO'
-                    LIMIT 1
-                """, (fecha_actual,))
-                
-                if not cursor.fetchone():
-                    flash('La caja no está aperturada', 'error')
-                    return redirect(url_for('admin.admin_caja'))
             
             # Registrar movimiento
             cursor.execute("""
@@ -196,10 +203,11 @@ def admin_caja_movimiento():
             return redirect(url_for('admin.admin_caja'))
             
     except ValueError:
-        flash('Monto inválido', 'error')
+        flash('Monto inválido', 'danger')
         return redirect(url_for('admin.admin_caja'))
-    except Exception as e:
-        flash(f'Error: {str(e)}', 'error')
+    except Exception:
+        logger.exception("Error al registrar movimiento de caja")
+        flash('Error al registrar movimiento de caja.', 'danger')
         return redirect(url_for('admin.admin_caja'))
 
 @admin_bp.route('/admin/caja/cerrar', methods=['POST'])
@@ -207,46 +215,48 @@ def admin_caja_movimiento():
 def admin_caja_cerrar():
     """Cierra la caja del día"""
     try:
-        with get_db_cursor(True) as cursor:
+        with get_db_cursor(commit=True) as cursor:
             fecha_actual = datetime.now().date()
-            
-            # Verificar si ya fue cerrada hoy
-            cursor.execute("""
-                SELECT 1 FROM caja_movimientos 
-                WHERE Referencia_Documento = 'CIERRE'
-                AND DATE(Fecha) = %s
-                AND Estado = 'ACTIVO'
-                LIMIT 1
-            """, (fecha_actual,))
-            
-            if cursor.fetchone():
-                flash('La caja ya fue cerrada hoy', 'warning')
-                return redirect(url_for('admin.admin_caja'))
+            cursor.execute("SELECT GET_LOCK('ferdel_caja_diaria_lock', 5) AS lck")
+            try:
+                resumen = _obtener_estado_y_resumen_caja(cursor, fecha_actual)
 
-            # Obtener saldo de cierre
-            cursor.execute("""
-                SELECT COALESCE(SUM(CASE 
-                    WHEN Tipo_Movimiento = 'ENTRADA' THEN Monto 
-                    ELSE -Monto 
-                END), 0) as saldo_final
-                FROM caja_movimientos
-                WHERE DATE(Fecha) = %s AND Estado = 'ACTIVO'
-            """, (fecha_actual,))
-            
-            saldo = cursor.fetchone()['saldo_final'] or 0
-            
-            # Registrar cierre
-            cursor.execute("""
-                INSERT INTO caja_movimientos 
-                (Fecha, Tipo_Movimiento, Descripcion, Monto, Referencia_Documento, ID_Usuario, Estado)
-                VALUES (NOW(), 'SALIDA', %s, %s, 'CIERRE', %s, 'ACTIVO')
-            """, ("Cierre de caja", saldo, current_user.id))
+                # Verificar si ya fue cerrada hoy
+                cursor.execute("""
+                    SELECT 1 FROM caja_movimientos 
+                    WHERE Referencia_Documento = 'CIERRE'
+                    AND Fecha >= %s AND Fecha < DATE_ADD(%s, INTERVAL 1 DAY)
+                    AND Estado = 'ACTIVO'
+                    LIMIT 1
+                """, (fecha_actual, fecha_actual))
+                if cursor.fetchone():
+                    flash('La caja ya fue cerrada hoy', 'warning')
+                    return redirect(url_for('admin.admin_caja'))
+
+                if resumen['estado'] != 'ABIERTA':
+                    flash('No se puede cerrar la caja porque no existe una apertura activa hoy.', 'warning')
+                    return redirect(url_for('admin.admin_caja'))
+
+                saldo = float(resumen['saldo_dia'] or 0)
+                if saldo < 0:
+                    flash(f'No se puede cerrar la caja con saldo negativo (C${saldo:,.2f}). Revise los movimientos.', 'danger')
+                    return redirect(url_for('admin.admin_caja'))
+                
+                # Registrar cierre
+                cursor.execute("""
+                    INSERT INTO caja_movimientos 
+                    (Fecha, Tipo_Movimiento, Descripcion, Monto, Referencia_Documento, ID_Usuario, Estado)
+                    VALUES (NOW(), 'SALIDA', %s, %s, 'CIERRE', %s, 'ACTIVO')
+                """, ("Cierre de caja", saldo, current_user.id))
+            finally:
+                cursor.execute("SELECT RELEASE_LOCK('ferdel_caja_diaria_lock')")
             
             flash(f'Caja cerrada. Saldo final: C${saldo:.2f}', 'success')
             return redirect(url_for('admin.admin_caja'))
             
-    except Exception as e:
-        flash(f'Error: {str(e)}', 'error')
+    except Exception:
+        logger.exception("Error al cerrar caja")
+        flash('Error al cerrar la caja.', 'danger')
         return redirect(url_for('admin.admin_caja'))
 
 @admin_bp.route('/admin/caja/anular/<int:id_movimiento>', methods=['POST'])
@@ -258,17 +268,18 @@ def admin_caja_anular(id_movimiento):
         if not motivo:
             motivo = "Anulación directa por administrador"
             
-        with get_db_cursor(True) as cursor:
-            # Obtener movimiento
+        with get_db_cursor(commit=True) as cursor:
+            # Obtener movimiento bloqueado
             cursor.execute("""
                 SELECT ID_Movimiento, Monto, Tipo_Movimiento, Descripcion, Referencia_Documento, Estado 
                 FROM caja_movimientos
                 WHERE ID_Movimiento = %s
+                FOR UPDATE
             """, (id_movimiento,))
             
             movimiento = cursor.fetchone()
             if not movimiento:
-                flash('Movimiento no encontrado', 'error')
+                flash('Movimiento no encontrado', 'danger')
                 return redirect(url_for('admin.admin_caja'))
                 
             if movimiento['Estado'] == 'ANULADO':
@@ -279,11 +290,11 @@ def admin_caja_anular(id_movimiento):
             ref = str(movimiento.get('Referencia_Documento') or '').upper()
             desc = str(movimiento.get('Descripcion') or '').lower()
             if 'APERTURA' in ref or 'apertura' in desc:
-                flash('No se puede anular la apertura de caja directamente', 'error')
+                flash('No se puede anular la apertura de caja directamente', 'danger')
                 return redirect(url_for('admin.admin_caja'))
                 
             if 'CIERRE' in ref or 'cierre' in desc:
-                flash('No se puede anular el cierre de caja directamente', 'error')
+                flash('No se puede anular el cierre de caja directamente', 'danger')
                 return redirect(url_for('admin.admin_caja'))
             
             # Marcar como anulado con fecha, usuario y motivo
@@ -303,12 +314,15 @@ def admin_caja_anular(id_movimiento):
             flash(f'Movimiento #{id_movimiento} anulado correctamente', 'success')
             
             referrer = request.referrer
-            if referrer and ('admin/caja/historial' in referrer or 'admin/caja' in referrer):
-                return redirect(referrer)
+            if referrer:
+                parsed = urlparse(referrer)
+                if (not parsed.netloc or parsed.netloc == request.host) and ('/caja' in parsed.path):
+                    return redirect(parsed.path + (f'?{parsed.query}' if parsed.query else ''))
             return redirect(url_for('admin.admin_caja'))
             
-    except Exception as e:
-        flash(f'Error al anular movimiento: {str(e)}', 'error')
+    except Exception:
+        logger.exception("Error al anular movimiento de caja %s", id_movimiento)
+        flash('Error al anular movimiento de caja.', 'danger')
         return redirect(url_for('admin.admin_caja'))
 
 @admin_bp.route('/admin/caja/historial')
@@ -316,23 +330,25 @@ def admin_caja_anular(id_movimiento):
 def admin_caja_historial():
     """Muestra historial de movimientos de caja con filtro por fecha (hoy por defecto)"""
     try:
-        from datetime import datetime
+        fecha_param = request.args.get('fecha', '').strip()
+        fecha_max_obj = datetime.now().date()
+        fecha_maxima = fecha_max_obj.strftime('%Y-%m-%d')
+
+        if fecha_param:
+            try:
+                fecha_obj = datetime.strptime(fecha_param, '%Y-%m-%d').date()
+            except ValueError:
+                fecha_obj = fecha_max_obj
+        else:
+            fecha_obj = fecha_max_obj
+
+        if fecha_obj > fecha_max_obj:
+            fecha_obj = fecha_max_obj
+
+        fecha_param = fecha_obj.strftime('%Y-%m-%d')
+        fecha_formateada = fecha_obj.strftime('%d/%m/%Y')
         
-        # Obtener fecha del parámetro GET (si no viene, usar hoy)
-        fecha_param = request.args.get('fecha', '')
-        
-        with get_db_cursor() as cursor:
-            # Si no se especificó fecha, usar la fecha actual
-            if not fecha_param:
-                cursor.execute("SELECT CURDATE() as hoy")
-                fecha_actual = cursor.fetchone()
-                fecha_param = fecha_actual['hoy'].strftime('%Y-%m-%d')
-            
-            # Validar que la fecha no sea futura
-            fecha_maxima = datetime.now().strftime('%Y-%m-%d')
-            if fecha_param > fecha_maxima:
-                fecha_param = fecha_maxima
-            
+        with get_db_cursor(commit=False) as cursor:
             # Obtener movimientos de la fecha seleccionada
             cursor.execute("""
                 SELECT 
@@ -346,21 +362,27 @@ def admin_caja_historial():
                     ID_Factura,
                     ID_Pagos_cxc
                 FROM caja_movimientos
-                WHERE DATE(Fecha) = %s
+                WHERE Fecha >= %s AND Fecha < DATE_ADD(%s, INTERVAL 1 DAY)
                 ORDER BY Fecha ASC
-            """, (fecha_param,))
+            """, (fecha_obj, fecha_obj))
             
             movimientos = cursor.fetchall()
             
-            # Calcular totales de la fecha seleccionada
-            entradas = sum(m['Monto'] for m in movimientos 
-                          if m['Tipo_Movimiento'] == 'ENTRADA' and m['Estado'] != 'ANULADO')
-            salidas = sum(m['Monto'] for m in movimientos 
-                         if m['Tipo_Movimiento'] == 'SALIDA' and m['Estado'] != 'ANULADO')
+            # Calcular totales excluyendo ANULADO y CIERRE
+            entradas = sum(
+                float(m['Monto'] or 0) for m in movimientos
+                if m['Tipo_Movimiento'] == 'ENTRADA' and m['Estado'] == 'ACTIVO'
+            )
+            salidas = sum(
+                float(m['Monto'] or 0) for m in movimientos
+                if m['Tipo_Movimiento'] == 'SALIDA'
+                and m['Estado'] == 'ACTIVO'
+                and (m.get('Referencia_Documento') or '') != 'CIERRE'
+            )
             saldo_dia = entradas - salidas
             
             # Contar movimientos
-            total = len([m for m in movimientos if m['Estado'] != 'ANULADO'])
+            total = len([m for m in movimientos if m['Estado'] == 'ACTIVO'])
             total_anulados = len([m for m in movimientos if m['Estado'] == 'ANULADO'])
             
             # Obtener fechas disponibles para el selector (últimos 30 días con movimientos)
@@ -372,10 +394,18 @@ def admin_caja_historial():
             """)
             fechas_disponibles = cursor.fetchall()
             
-            # Determinar estado de la caja basado en movimientos (sin tabla caja_estados)
-            # Si hay movimientos de apertura/cierre en la fecha
-            tiene_apertura = any(m.get('Referencia_Documento') == 'APERTURA' for m in movimientos)
-            tiene_cierre = any(m.get('Referencia_Documento') == 'CIERRE' for m in movimientos)
+            # Determinar estado de la caja solo sobre movimientos ACTIVOS
+            tiene_apertura = any(
+                m['Estado'] == 'ACTIVO' and (
+                    m.get('Referencia_Documento') == 'APERTURA'
+                    or 'apertura' in (m.get('Descripcion') or '').lower()
+                )
+                for m in movimientos
+            )
+            tiene_cierre = any(
+                m['Estado'] == 'ACTIVO' and m.get('Referencia_Documento') == 'CIERRE'
+                for m in movimientos
+            )
             
             if tiene_apertura and not tiene_cierre:
                 estado = 'ABIERTA'
@@ -383,10 +413,6 @@ def admin_caja_historial():
                 estado = 'CERRADA'
             else:
                 estado = 'SIN APERTURA'
-            
-            # Formatear fecha para mostrar
-            fecha_obj = datetime.strptime(fecha_param, '%Y-%m-%d')
-            fecha_formateada = fecha_obj.strftime('%d/%m/%Y')
         
         return render_template('admin/caja/historial.html',
                              movimientos=movimientos,
@@ -401,8 +427,9 @@ def admin_caja_historial():
                              total_anulados=total_anulados,
                              estado=estado)
         
-    except Exception as e:
-        flash(f'Error al cargar historial: {str(e)}', 'error')
+    except Exception:
+        logger.exception("Error al cargar historial de caja")
+        flash('Error al cargar historial de caja.', 'danger')
         return redirect(url_for('admin.admin_caja'))
 
 @admin_bp.route('/admin/caja/reporte')
@@ -417,20 +444,19 @@ def admin_caja_reporte():
             fecha_inicio = datetime.strptime(fecha_inicio_str, '%Y-%m-%d').date()
             fecha_fin = datetime.strptime(fecha_fin_str, '%Y-%m-%d').date()
             
-            # Asegurar que fecha_inicio sea menor o igual a fecha_fin
             if fecha_inicio > fecha_fin:
                 fecha_inicio, fecha_fin = fecha_fin, fecha_inicio
             
-            with get_db_cursor(True) as cursor:
-                # Reporte agrupado por día
+            with get_db_cursor(commit=False) as cursor:
+                # Reporte agrupado por día (excluyendo CIERRE de salidas)
                 cursor.execute("""
                     SELECT 
                         DATE(Fecha) as fecha,
                         COALESCE(SUM(CASE WHEN Tipo_Movimiento = 'ENTRADA' THEN Monto ELSE 0 END), 0) as entradas,
-                        COALESCE(SUM(CASE WHEN Tipo_Movimiento = 'SALIDA' THEN Monto ELSE 0 END), 0) as salidas,
+                        COALESCE(SUM(CASE WHEN Tipo_Movimiento = 'SALIDA' AND COALESCE(Referencia_Documento, '') != 'CIERRE' THEN Monto ELSE 0 END), 0) as salidas,
                         COUNT(*) as movimientos
                     FROM caja_movimientos
-                    WHERE DATE(Fecha) BETWEEN %s AND %s
+                    WHERE Fecha >= %s AND Fecha < DATE_ADD(%s, INTERVAL 1 DAY)
                     AND Estado = 'ACTIVO'
                     GROUP BY DATE(Fecha)
                     ORDER BY fecha DESC
@@ -442,10 +468,10 @@ def admin_caja_reporte():
                 cursor.execute("""
                     SELECT 
                         COALESCE(SUM(CASE WHEN Tipo_Movimiento = 'ENTRADA' THEN Monto ELSE 0 END), 0) as entradas_total,
-                        COALESCE(SUM(CASE WHEN Tipo_Movimiento = 'SALIDA' THEN Monto ELSE 0 END), 0) as salidas_total,
+                        COALESCE(SUM(CASE WHEN Tipo_Movimiento = 'SALIDA' AND COALESCE(Referencia_Documento, '') != 'CIERRE' THEN Monto ELSE 0 END), 0) as salidas_total,
                         COUNT(*) as total_movimientos
                     FROM caja_movimientos
-                    WHERE DATE(Fecha) BETWEEN %s AND %s
+                    WHERE Fecha >= %s AND Fecha < DATE_ADD(%s, INTERVAL 1 DAY)
                     AND Estado = 'ACTIVO'
                 """, (fecha_inicio, fecha_fin))
                 
@@ -462,10 +488,11 @@ def admin_caja_reporte():
         return render_template('admin/caja/reporte.html')
             
     except ValueError:
-        flash('Fechas inválidas', 'error')
+        flash('Fechas inválidas', 'danger')
         return redirect(url_for('admin.admin_caja_reporte'))
-    except Exception as e:
-        flash(f'Error: {str(e)}', 'error')
+    except Exception:
+        logger.exception("Error al generar reporte de caja")
+        flash('Error al generar el reporte de caja.', 'danger')
         return redirect(url_for('admin.admin_caja'))
 
 
@@ -479,38 +506,11 @@ def admin_caja_exportar_excel():
         else:
             fecha_actual = datetime.now().date()
             
-        with get_db_cursor(True) as cursor:
-            # Estado de caja
-            cursor.execute("""
-                SELECT CASE 
-                    WHEN EXISTS (
-                        SELECT 1 FROM caja_movimientos 
-                        WHERE Tipo_Movimiento = 'ENTRADA' 
-                        AND Descripcion LIKE '%%Apertura%%'
-                        AND DATE(Fecha) = %s
-                        AND Estado = 'ACTIVO'
-                    ) THEN 'ABIERTA'
-                    ELSE 'CERRADA'
-                END as estado
-            """, (fecha_actual,))
-            estado = cursor.fetchone()['estado']
+        with get_db_cursor(commit=False) as cursor:
+            resumen = _obtener_estado_y_resumen_caja(cursor, fecha_actual)
+            estado = resumen['estado']
             
-            # Resumen del día
-            cursor.execute("""
-                SELECT 
-                    COALESCE(SUM(CASE WHEN Tipo_Movimiento = 'ENTRADA' THEN Monto ELSE 0 END), 0) as entradas,
-                    COALESCE(SUM(CASE WHEN Tipo_Movimiento = 'SALIDA' THEN Monto ELSE 0 END), 0) as salidas,
-                    COALESCE(SUM(CASE 
-                        WHEN Tipo_Movimiento = 'ENTRADA' THEN Monto 
-                        ELSE -Monto 
-                    END), 0) as saldo_dia
-                FROM caja_movimientos
-                WHERE DATE(Fecha) = %s
-                AND Estado = 'ACTIVO'
-            """, (fecha_actual,))
-            resumen = cursor.fetchone()
-            
-            # Movimientos
+            # Movimientos alineados con el resumen
             cursor.execute("""
                 SELECT 
                     Fecha,
@@ -519,30 +519,24 @@ def admin_caja_exportar_excel():
                     Monto,
                     Referencia_Documento
                 FROM caja_movimientos
-                WHERE DATE(Fecha) = %s
+                WHERE Fecha >= %s AND Fecha < DATE_ADD(%s, INTERVAL 1 DAY)
                 AND Estado = 'ACTIVO'
-                AND (Descripcion NOT LIKE '%%Anulación%%' 
-                     AND Descripcion NOT LIKE '%%Contramovimiento%%'
-                     AND (Referencia_Documento IS NULL 
-                          OR Referencia_Documento NOT LIKE '%%ANUL%%'))
+                AND COALESCE(Referencia_Documento, '') != 'CIERRE'
                 ORDER BY Fecha ASC
-            """, (fecha_actual,))
+            """, (fecha_actual, fecha_actual))
             movimientos = cursor.fetchall()
             
-            lista_movimientos = []
-            for m in movimientos:
-                lista_movimientos.append({
-                    'Fecha': m['Fecha'],
-                    'Tipo_Movimiento': m['Tipo_Movimiento'],
-                    'Descripcion': m['Descripcion'],
-                    'Monto': float(m['Monto']),
-                    'Referencia_Documento': m['Referencia_Documento']
-                })
-                
-            lista_movimientos.sort(key=lambda x: x['Fecha'])
+            lista_movimientos = [{
+                'Fecha': m['Fecha'],
+                'Tipo_Movimiento': m['Tipo_Movimiento'],
+                'Descripcion': m['Descripcion'],
+                'Monto': float(m['Monto'] or 0),
+                'Referencia_Documento': m['Referencia_Documento']
+            } for m in movimientos]
             
-            resumen_entradas = float(resumen['entradas'] or 0) + total_ruta_efectivo
-            resumen_saldo_dia = float(resumen['saldo_dia'] or 0) + total_ruta_efectivo
+            resumen_entradas = float(resumen['entradas'] or 0)
+            resumen_salidas = float(resumen['salidas'] or 0)
+            resumen_saldo_dia = float(resumen['saldo_dia'] or 0)
             
         import openpyxl
         from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
@@ -592,7 +586,7 @@ def admin_caja_exportar_excel():
         ws["B5"].font = font_bold
         
         ws["A6"] = "Total Salidas"
-        ws["B6"] = float(resumen['salidas'] or 0)
+        ws["B6"] = resumen_salidas
         ws["B6"].number_format = '"C$"#,##0.00'
         ws["A6"].fill = fill_salida
         ws["B6"].fill = fill_salida
@@ -623,8 +617,6 @@ def admin_caja_exportar_excel():
             cell.alignment = Alignment(horizontal="center", vertical="center")
             cell.border = thin_border
             
-        from helpers.formatters import format_hora
-        
         current_row = start_row + 1
         for idx, mov in enumerate(lista_movimientos):
             hora_str = format_hora(mov['Fecha'])
@@ -638,7 +630,7 @@ def admin_caja_exportar_excel():
             else:
                 c_tipo.font = Font(name=font_family, size=11, bold=True, color="B71C1C")
                 
-            c_desc = ws.cell(row=current_row, column=3, value=mov['Descripcion'])
+            ws.cell(row=current_row, column=3, value=mov['Descripcion'])
             
             c_ref = ws.cell(row=current_row, column=4, value=mov['Referencia_Documento'] or "")
             c_ref.alignment = Alignment(horizontal="center")
@@ -662,8 +654,6 @@ def admin_caja_exportar_excel():
         ws.column_dimensions['D'].width = 25
         ws.column_dimensions['E'].width = 20
         
-        import io
-        from flask import make_response
         output = io.BytesIO()
         wb.save(output)
         output.seek(0)
@@ -672,8 +662,9 @@ def admin_caja_exportar_excel():
         response.headers['Content-Disposition'] = f'attachment; filename=flujo_caja_{fecha_actual.strftime("%Y%m%d")}.xlsx'
         response.headers['Content-type'] = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
         return response
-    except Exception as e:
-        flash(f"Error al exportar Excel: {str(e)}", "error")
+    except Exception:
+        logger.exception("Error al exportar caja a Excel")
+        flash("Error al exportar flujo de caja a Excel.", "danger")
         return redirect(url_for('admin.admin_caja'))
 
 
@@ -687,38 +678,11 @@ def admin_caja_exportar_pdf():
         else:
             fecha_actual = datetime.now().date()
             
-        with get_db_cursor(True) as cursor:
-            # Estado de caja
-            cursor.execute("""
-                SELECT CASE 
-                    WHEN EXISTS (
-                        SELECT 1 FROM caja_movimientos 
-                        WHERE Tipo_Movimiento = 'ENTRADA' 
-                        AND Descripcion LIKE '%%Apertura%%'
-                        AND DATE(Fecha) = %s
-                        AND Estado = 'ACTIVO'
-                    ) THEN 'ABIERTA'
-                    ELSE 'CERRADA'
-                END as estado
-            """, (fecha_actual,))
-            estado = cursor.fetchone()['estado']
+        with get_db_cursor(commit=False) as cursor:
+            resumen = _obtener_estado_y_resumen_caja(cursor, fecha_actual)
+            estado = resumen['estado']
             
-            # Resumen del día
-            cursor.execute("""
-                SELECT 
-                    COALESCE(SUM(CASE WHEN Tipo_Movimiento = 'ENTRADA' THEN Monto ELSE 0 END), 0) as entradas,
-                    COALESCE(SUM(CASE WHEN Tipo_Movimiento = 'SALIDA' THEN Monto ELSE 0 END), 0) as salidas,
-                    COALESCE(SUM(CASE 
-                        WHEN Tipo_Movimiento = 'ENTRADA' THEN Monto 
-                        ELSE -Monto 
-                    END), 0) as saldo_dia
-                FROM caja_movimientos
-                WHERE DATE(Fecha) = %s
-                AND Estado = 'ACTIVO'
-            """, (fecha_actual,))
-            resumen = cursor.fetchone()
-            
-            # Movimientos
+            # Movimientos alineados con el resumen
             cursor.execute("""
                 SELECT 
                     Fecha,
@@ -727,29 +691,23 @@ def admin_caja_exportar_pdf():
                     Monto,
                     Referencia_Documento
                 FROM caja_movimientos
-                WHERE DATE(Fecha) = %s
+                WHERE Fecha >= %s AND Fecha < DATE_ADD(%s, INTERVAL 1 DAY)
                 AND Estado = 'ACTIVO'
-                AND (Descripcion NOT LIKE '%%Anulación%%' 
-                     AND Descripcion NOT LIKE '%%Contramovimiento%%'
-                     AND (Referencia_Documento IS NULL 
-                          OR Referencia_Documento NOT LIKE '%%ANUL%%'))
+                AND COALESCE(Referencia_Documento, '') != 'CIERRE'
                 ORDER BY ID_Movimiento ASC
-            """, (fecha_actual,))
+            """, (fecha_actual, fecha_actual))
             movimientos = cursor.fetchall()
             
-            lista_movimientos = []
-            for m in movimientos:
-                lista_movimientos.append({
-                    'Fecha': m['Fecha'],
-                    'Tipo_Movimiento': m['Tipo_Movimiento'],
-                    'Descripcion': m['Descripcion'],
-                    'Monto': float(m['Monto']),
-                    'Referencia_Documento': m['Referencia_Documento']
-                })
-                
-            lista_movimientos.sort(key=lambda x: x['Fecha'])
+            lista_movimientos = [{
+                'Fecha': m['Fecha'],
+                'Tipo_Movimiento': m['Tipo_Movimiento'],
+                'Descripcion': m['Descripcion'],
+                'Monto': float(m['Monto'] or 0),
+                'Referencia_Documento': m['Referencia_Documento']
+            } for m in movimientos]
             
             resumen_entradas = float(resumen['entradas'] or 0)
+            resumen_salidas = float(resumen['salidas'] or 0)
             resumen_saldo_dia = float(resumen['saldo_dia'] or 0)
         
         buffer = io.BytesIO()
@@ -814,13 +772,13 @@ def admin_caja_exportar_pdf():
         )
         
         story.append(Paragraph("REPORTE DIARIO DE FLUJO DE CAJA - FERDEL", title_style))
-        story.append(Paragraph(f"Fecha de Reporte: {fecha_actual.strftime('%d/%m/%Y')} | Estado de Caja: {estado}", subtitle_style))
+        story.append(Paragraph(f"Fecha de Reporte: {fecha_actual.strftime('%d/%m/%Y')} | Estado de Caja: {xml_escape(str(estado))}", subtitle_style))
         
         story.append(Paragraph("RESUMEN DE CAJA", section_style))
         resumen_data = [
             [Paragraph("Concepto", cell_bold_style), Paragraph("Monto (C$)", cell_bold_style)],
             [Paragraph("Total Entradas", cell_style), Paragraph(f"C$ {resumen_entradas:,.2f}", cell_style)],
-            [Paragraph("Total Salidas", cell_style), Paragraph(f"C$ {float(resumen['salidas'] or 0):,.2f}", cell_style)],
+            [Paragraph("Total Salidas", cell_style), Paragraph(f"C$ {resumen_salidas:,.2f}", cell_style)],
             [Paragraph("Saldo Neto", cell_bold_style), Paragraph(f"C$ {resumen_saldo_dia:,.2f}", cell_bold_style)]
         ]
         
@@ -840,18 +798,19 @@ def admin_caja_exportar_pdf():
         story.append(Paragraph("DETALLE DE MOVIMIENTOS", section_style))
         
         mov_headers = ["Hora", "Tipo", "Descripción", "Referencia", "Monto"]
-        table_data = [[Paragraph(h, cell_bold_style) for h in mov_headers]]
+        header_style = ParagraphStyle('PdfHeaderCell', parent=cell_bold_style, textColor=colors.white)
+        table_data = [[Paragraph(h, header_style) for h in mov_headers]]
         
-        for idx, mov in enumerate(lista_movimientos):
+        for mov in lista_movimientos:
             hora_str = format_hora(mov['Fecha'])
-            tipo = mov['Tipo_Movimiento']
+            tipo = str(mov['Tipo_Movimiento'] or '')
             monto_val = f"C$ {float(mov['Monto'] or 0):,.2f}"
             
             row = [
-                Paragraph(hora_str, cell_center_style),
-                Paragraph(tipo, ParagraphStyle('tipo_st', parent=cell_center_style, textColor=colors.HexColor('#1B5E20') if tipo == 'ENTRADA' else colors.HexColor('#B71C1C'), fontName='Helvetica-Bold')),
-                Paragraph(mov['Descripcion'], cell_style),
-                Paragraph(mov['Referencia_Documento'] or "", cell_center_style),
+                Paragraph(xml_escape(str(hora_str)), cell_center_style),
+                Paragraph(xml_escape(tipo), ParagraphStyle('tipo_st', parent=cell_center_style, textColor=colors.HexColor('#1B5E20') if tipo == 'ENTRADA' else colors.HexColor('#B71C1C'), fontName='Helvetica-Bold')),
+                Paragraph(xml_escape(str(mov['Descripcion'] or '')), cell_style),
+                Paragraph(xml_escape(str(mov['Referencia_Documento'] or '')), cell_center_style),
                 Paragraph(monto_val, cell_right_style)
             ]
             table_data.append(row)
@@ -866,9 +825,6 @@ def admin_caja_exportar_pdf():
             ('GRID', (0,0), (-1,-1), 0.5, colors.HexColor('#cbd5e1')),
             ('PADDING', (0,0), (-1,-1), 6),
         ]
-        
-        for col_idx in range(len(mov_headers)):
-            table_data[0][col_idx].style.textColor = colors.white
             
         for i in range(1, len(table_data)):
             if i % 2 == 0:
@@ -884,6 +840,7 @@ def admin_caja_exportar_pdf():
         response.headers['Content-Disposition'] = f'attachment; filename=flujo_caja_{fecha_actual.strftime("%Y%m%d")}.pdf'
         response.headers['Content-type'] = 'application/pdf'
         return response
-    except Exception as e:
-        flash(f"Error al exportar PDF: {str(e)}", "error")
+    except Exception:
+        logger.exception("Error al exportar caja a PDF")
+        flash("Error al exportar flujo de caja a PDF.", "danger")
         return redirect(url_for('admin.admin_caja'))

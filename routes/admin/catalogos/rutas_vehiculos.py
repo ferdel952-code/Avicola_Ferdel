@@ -1,47 +1,54 @@
 # -*- coding: utf-8 -*-
-from collections import defaultdict
-from decimal import Decimal
+from datetime import datetime
 import logging
-import traceback
-from flask import render_template, redirect, session, url_for, request, flash, jsonify
-from flask_login import current_user, login_required
-from datetime import date, datetime, time, timedelta
+from flask import render_template, redirect, url_for, request, flash, jsonify
 from config.database import get_db_cursor
 from auth.decorators import admin_required
-from helpers.bitacora import bitacora_decorator, registrar_bitacora
-from werkzeug.security import generate_password_hash, check_password_hash
+from helpers.bitacora import bitacora_decorator
 from .. import admin_bp
+from ..utils import get_empresa_id
+
+logger = logging.getLogger(__name__)
+
+COMBUSTIBLES_VALIDOS = {'Gasolina', 'Diesel'}
+ESTADOS_VEHICULO_VALIDOS = {'Disponible', 'En Ruta', 'Mantenimiento', 'Inactivo'}
+
 
 @admin_bp.route('/admin/rutas', methods=['GET'])
 @admin_required
 @bitacora_decorator("RUTAS")
 def admin_rutas():
     try:
-        with get_db_cursor() as cursor:
-            # Obtener rutas - ACTUALIZADO para nueva estructura
+        id_empresa = get_empresa_id()
+        with get_db_cursor(commit=False) as cursor:
             cursor.execute("""
-                SELECT 
+                SELECT
                     r.ID_Ruta,
                     r.Nombre_Ruta,
                     r.Descripcion,
                     r.ID_Empresa,
                     r.Estado,
-                    DATE_FORMAT(r.Fecha_Creacion, '%d/%m/%Y %H:%i:%s') as Fecha_Creacion,
-                    e.Nombre_Empresa as Nombre_Empresa 
-                FROM rutas r 
+                    DATE_FORMAT(r.Fecha_Creacion, '%d/%m/%Y %H:%i:%s') AS Fecha_Creacion,
+                    e.Nombre_Empresa AS Nombre_Empresa
+                FROM rutas r
                 LEFT JOIN empresa e ON r.ID_Empresa = e.ID_Empresa
+                WHERE r.ID_Empresa = %s
                 ORDER BY r.ID_Ruta DESC
-            """)
-            
+            """, (id_empresa,))
             rutas = cursor.fetchall()
-            
-            # Obtener empresas activas para los select
-            cursor.execute("SELECT ID_Empresa, Nombre_Empresa FROM empresa WHERE Estado = 'Activo' ORDER BY Nombre_Empresa")
+
+            cursor.execute("""
+                SELECT ID_Empresa, Nombre_Empresa
+                FROM empresa
+                WHERE Estado = 'Activo' AND ID_Empresa = %s
+                ORDER BY Nombre_Empresa
+            """, (id_empresa,))
             empresas = cursor.fetchall()
-            
+
         return render_template('admin/catalog/rutas/rutas.html', rutas=rutas, empresas=empresas)
-    except Exception as e:
-        flash(f"Error al cargar rutas: {str(e)}", "danger")
+    except Exception:
+        logger.exception("Error al cargar rutas")
+        flash("Error al cargar las rutas.", "danger")
         return redirect(url_for('admin.admin_dashboard'))
 
 
@@ -50,48 +57,42 @@ def admin_rutas():
 @bitacora_decorator("CREAR-RUTA")
 def crear_ruta():
     try:
-        # Obtener datos del formulario - ACTUALIZADO (sin hora_inicio y hora_fin)
-        nombre_ruta = request.form.get('nombre_ruta', '').strip()
-        descripcion = request.form.get('descripcion', '').strip()
-        id_empresa = request.form.get('id_empresa')
-        
-        
-        # Validaciones básicas
+        id_empresa = get_empresa_id()
+        nombre_ruta = (request.form.get('nombre_ruta') or '').strip()
+        descripcion = (request.form.get('descripcion') or '').strip()
+
         if not nombre_ruta:
             flash("El nombre de la ruta es obligatorio", "danger")
             return redirect(url_for('admin.admin_rutas'))
-        
-        if not id_empresa:
-            flash("Debe seleccionar una empresa", "danger")
-            return redirect(url_for('admin.admin_rutas'))
-        
+
         with get_db_cursor(commit=True) as cursor:
-            # Verificar si ya existe una ruta con el mismo nombre
-            cursor.execute("SELECT ID_Ruta FROM rutas WHERE Nombre_Ruta = %s", (nombre_ruta,))
+            cursor.execute(
+                "SELECT ID_Ruta FROM rutas WHERE LOWER(Nombre_Ruta) = LOWER(%s) AND ID_Empresa = %s",
+                (nombre_ruta, id_empresa)
+            )
             if cursor.fetchone():
                 flash("Ya existe una ruta con ese nombre. Por favor, use un nombre diferente.", "warning")
                 return redirect(url_for('admin.admin_rutas'))
-            
-            # Verificar que la empresa existe
-            cursor.execute("SELECT ID_Empresa FROM empresa WHERE ID_Empresa = %s AND Estado = 'Activo'", (id_empresa,))
+
+            cursor.execute(
+                "SELECT ID_Empresa FROM empresa WHERE ID_Empresa = %s AND Estado = 'Activo'",
+                (id_empresa,)
+            )
             if not cursor.fetchone():
-                flash("La empresa seleccionada no existe o no está activa", "danger")
+                flash("La empresa actual no existe o no está activa", "danger")
                 return redirect(url_for('admin.admin_rutas'))
-            
-            # Insertar nueva ruta - ACTUALIZADO: Solo Nombre_Ruta, Descripcion, ID_Empresa, Estado
+
             cursor.execute("""
                 INSERT INTO rutas (Nombre_Ruta, Descripcion, ID_Empresa, Estado)
                 VALUES (%s, %s, %s, 'Activa')
             """, (nombre_ruta, descripcion or None, id_empresa))
-            
-            nuevo_id = cursor.lastrowid
-        
+
         flash("✅ Ruta creada exitosamente", "success")
         return redirect(url_for('admin.admin_rutas'))
-        
-    except Exception as e:
-        print(f"ERROR en crear_ruta: {str(e)}")
-        flash(f"Error al crear ruta: {str(e)}", "danger")
+
+    except Exception:
+        logger.exception("Error al crear ruta")
+        flash("Error al crear la ruta.", "danger")
         return redirect(url_for('admin.admin_rutas'))
 
 
@@ -100,18 +101,21 @@ def crear_ruta():
 @bitacora_decorator("EDITAR-RUTA")
 def admin_editar_ruta(id_ruta):
     """Maneja tanto la visualización como el procesamiento del formulario de edición"""
-    
     try:
-        with get_db_cursor() as cursor:
-            # Obtener empresas activas (se usa en ambos métodos)
-            cursor.execute("SELECT ID_Empresa, Nombre_Empresa FROM empresa WHERE Estado = 'Activo' ORDER BY Nombre_Empresa")
-            empresas = cursor.fetchall()
-            
-            # ========== MÉTODO GET: Mostrar formulario ==========
-            if request.method == 'GET':
-                # Obtener los datos de la ruta específica - ACTUALIZADO para nueva estructura
+        id_empresa = get_empresa_id()
+
+        if request.method == 'GET':
+            with get_db_cursor(commit=False) as cursor:
                 cursor.execute("""
-                    SELECT 
+                    SELECT ID_Empresa, Nombre_Empresa
+                    FROM empresa
+                    WHERE Estado = 'Activo' AND ID_Empresa = %s
+                    ORDER BY Nombre_Empresa
+                """, (id_empresa,))
+                empresas = cursor.fetchall()
+
+                cursor.execute("""
+                    SELECT
                         r.ID_Ruta,
                         r.Nombre_Ruta,
                         r.Descripcion,
@@ -119,215 +123,92 @@ def admin_editar_ruta(id_ruta):
                         r.ID_Empresa,
                         r.Fecha_Creacion,
                         e.Nombre_Empresa
-                    FROM rutas r 
+                    FROM rutas r
                     LEFT JOIN empresa e ON r.ID_Empresa = e.ID_Empresa
-                    WHERE r.ID_Ruta = %s
-                """, (id_ruta,))
+                    WHERE r.ID_Ruta = %s AND r.ID_Empresa = %s
+                """, (id_ruta, id_empresa))
                 ruta = cursor.fetchone()
-                
+
                 if not ruta:
                     flash("❌ La ruta no existe", "danger")
                     return redirect(url_for('admin.admin_rutas'))
-                
-                
-                return render_template('admin/catalog/rutas/editar_ruta.html', 
-                                     ruta=ruta, 
-                                     empresas=empresas)
-            
-            # ========== MÉTODO POST: Procesar formulario ==========
-            elif request.method == 'POST':
-                # Obtener datos del formulario - ACTUALIZADO (sin hora_inicio y hora_fin)
-                nombre_ruta = request.form.get('nombre_ruta', '').strip()
-                descripcion = request.form.get('descripcion', '').strip()
-                id_empresa = request.form.get('id_empresa')
-                
-                
-                # Validaciones
-                errores = []
-                
-                if not nombre_ruta:
-                    errores.append("El nombre de la ruta es obligatorio")
-                
-                if not id_empresa:
-                    errores.append("Debe seleccionar una empresa")
-                else:
-                    # Validar que el ID de empresa es numérico
-                    try:
-                        id_empresa = int(id_empresa)
-                    except ValueError:
-                        errores.append("El ID de empresa no es válido")
-                
-                if errores:
-                    for error in errores:
-                        flash(f"❌ {error}", "danger")
-                    
-                    # Obtener datos actuales para mostrar el formulario con errores
-                    cursor.execute("""
-                        SELECT 
-                            r.ID_Ruta,
-                            r.Nombre_Ruta,
-                            r.Descripcion,
-                            r.Estado,
-                            r.ID_Empresa,
-                            e.Nombre_Empresa
-                        FROM rutas r 
-                        LEFT JOIN empresa e ON r.ID_Empresa = e.ID_Empresa
-                        WHERE r.ID_Ruta = %s
-                    """, (id_ruta,))
-                    ruta = cursor.fetchone()
-                    
-                    return render_template('admin/catalog/rutas/editar_ruta.html', 
-                                         ruta=ruta, 
-                                         empresas=empresas)
-                
-                # Verificar si la ruta existe - ACTUALIZADO (sin hora_inicio y hora_fin)
-                cursor.execute("""
-                    SELECT ID_Ruta, Nombre_Ruta, Descripcion, ID_Empresa 
-                    FROM rutas 
-                    WHERE ID_Ruta = %s
-                """, (id_ruta,))
-                ruta_existente = cursor.fetchone()
-                
-                if not ruta_existente:
-                    flash("❌ La ruta no existe", "danger")
-                    return redirect(url_for('admin.admin_rutas'))
-                
-                # Verificar si ya existe otra ruta con el mismo nombre
-                cursor.execute("""
-                    SELECT ID_Ruta 
-                    FROM rutas 
-                    WHERE Nombre_Ruta = %s AND ID_Ruta != %s
-                """, (nombre_ruta, id_ruta))
-                
-                if cursor.fetchone():
-                    flash("⚠️ Ya existe otra ruta con ese nombre. Por favor, use un nombre diferente.", "warning")
-                    
-                    # Recargar datos para mostrar el formulario con el error
-                    cursor.execute("""
-                        SELECT 
-                            r.ID_Ruta,
-                            r.Nombre_Ruta,
-                            r.Descripcion,
-                            r.Estado,
-                            r.ID_Empresa,
-                            e.Nombre_Empresa
-                        FROM rutas r 
-                        LEFT JOIN empresa e ON r.ID_Empresa = e.ID_Empresa
-                        WHERE r.ID_Ruta = %s
-                    """, (id_ruta,))
-                    ruta = cursor.fetchone()
-                    
-                    return render_template('admin/catalog/rutas/editar_ruta.html', 
-                                         ruta=ruta, 
-                                         empresas=empresas)
-                
-                # Verificar que la empresa existe y está activa
-                cursor.execute("""
-                    SELECT ID_Empresa, Nombre_Empresa 
-                    FROM empresa 
-                    WHERE ID_Empresa = %s AND Estado = 'Activo'
-                """, (id_empresa,))
-                
-                empresa_valida = cursor.fetchone()
-                if not empresa_valida:
-                    flash("❌ La empresa seleccionada no existe o no está activa", "danger")
-                    
-                    # Recargar datos para mostrar el formulario con el error
-                    cursor.execute("""
-                        SELECT 
-                            r.ID_Ruta,
-                            r.Nombre_Ruta,
-                            r.Descripcion,
-                            r.Estado,
-                            r.ID_Empresa,
-                            e.Nombre_Empresa
-                        FROM rutas r 
-                        LEFT JOIN empresa e ON r.ID_Empresa = e.ID_Empresa
-                        WHERE r.ID_Ruta = %s
-                    """, (id_ruta,))
-                    ruta = cursor.fetchone()
-                    
-                    return render_template('admin/catalog/rutas/editar_ruta.html', 
-                                         ruta=ruta, 
-                                         empresas=empresas)
-                
-                # Comparar datos actuales con nuevos para ver si hubo cambios
-                hubo_cambios = False
-                cambios_detalle = []
-                
-                # Comparar nombre
-                if ruta_existente['Nombre_Ruta'] != nombre_ruta:
-                    hubo_cambios = True
-                    cambios_detalle.append(f"Nombre: '{ruta_existente['Nombre_Ruta']}' → '{nombre_ruta}'")
-                
-                # Comparar descripción (manejar valores None)
-                desc_actual = ruta_existente['Descripcion'] or ''
-                desc_nueva = descripcion or ''
-                if desc_actual != desc_nueva:
-                    hubo_cambios = True
-                    cambios_detalle.append(f"Descripción actualizada")
-                
-                # Comparar empresa
-                if ruta_existente['ID_Empresa'] != id_empresa:
-                    hubo_cambios = True
-                    cambios_detalle.append(f"Empresa: ID {ruta_existente['ID_Empresa']} → ID {id_empresa}")
-                
-                if not hubo_cambios:
-                    flash("ℹ No se realizaron cambios en la ruta", "info")
-                    return redirect(url_for('admin.admin_rutas'))
-                
-                # Actualizar ruta en la base de datos - ACTUALIZADO (sin hora_inicio y hora_fin)
-                cursor.execute("""
-                    UPDATE rutas 
-                    SET 
-                        Nombre_Ruta = %s,
-                        Descripcion = %s,
-                        ID_Empresa = %s
-                    WHERE ID_Ruta = %s
-                """, (nombre_ruta, descripcion or None, id_empresa, id_ruta))
-                
-                
-                # Registrar en bitácora
-                if cambios_detalle:
-                    cambios_texto = " | ".join(cambios_detalle)
-                
-                flash("✅ Ruta actualizada exitosamente", "success")
+
+                return render_template(
+                    'admin/catalog/rutas/editar_ruta.html',
+                    ruta=ruta,
+                    empresas=empresas
+                )
+
+        nombre_ruta = (request.form.get('nombre_ruta') or '').strip()
+        descripcion = (request.form.get('descripcion') or '').strip()
+
+        with get_db_cursor(commit=True) as cursor:
+            cursor.execute("""
+                SELECT ID_Empresa, Nombre_Empresa
+                FROM empresa
+                WHERE Estado = 'Activo' AND ID_Empresa = %s
+                ORDER BY Nombre_Empresa
+            """, (id_empresa,))
+            empresas = cursor.fetchall()
+
+            cursor.execute("""
+                SELECT
+                    r.ID_Ruta,
+                    r.Nombre_Ruta,
+                    r.Descripcion,
+                    r.Estado,
+                    r.ID_Empresa,
+                    e.Nombre_Empresa
+                FROM rutas r
+                LEFT JOIN empresa e ON r.ID_Empresa = e.ID_Empresa
+                WHERE r.ID_Ruta = %s AND r.ID_Empresa = %s
+            """, (id_ruta, id_empresa))
+            ruta_existente = cursor.fetchone()
+
+            if not ruta_existente:
+                flash("❌ La ruta no existe", "danger")
                 return redirect(url_for('admin.admin_rutas'))
-    
-    except Exception as e:
-        print(f"ERROR en editar_ruta (ID: {id_ruta}): {str(e)}")
-        
-        flash(f"❌ Error al procesar la ruta: {str(e)}", "danger")
-        
-        # Si es POST, intentar redirigir de nuevo al formulario con datos básicos
-        if request.method == 'POST':
-            try:
-                # Intentar obtener datos básicos para mostrar el formulario
-                with get_db_cursor() as cursor2:
-                    cursor2.execute("SELECT ID_Empresa, Nombre_Empresa FROM empresa WHERE Estado = 'Activo' ORDER BY Nombre_Empresa")
-                    empresas = cursor2.fetchall()
-                    
-                    cursor2.execute("""
-                        SELECT 
-                            r.ID_Ruta,
-                            r.Nombre_Ruta,
-                            r.Descripcion,
-                            r.Estado,
-                            r.ID_Empresa,
-                            e.Nombre_Empresa
-                        FROM rutas r 
-                        LEFT JOIN empresa e ON r.ID_Empresa = e.ID_Empresa
-                        WHERE r.ID_Ruta = %s
-                    """, (id_ruta,))
-                    ruta = cursor2.fetchone()
-                    
-                    if ruta:
-                        return render_template('admin/catalog/rutas/editar_ruta.html', 
-                                             ruta=ruta, 
-                                             empresas=empresas)
-            except Exception as e2:
-                print(f"ERROR secundario al recuperar datos: {str(e2)}")
-        
+
+            if not nombre_ruta:
+                flash("❌ El nombre de la ruta es obligatorio", "danger")
+                return render_template(
+                    'admin/catalog/rutas/editar_ruta.html',
+                    ruta=ruta_existente,
+                    empresas=empresas
+                )
+
+            cursor.execute("""
+                SELECT ID_Ruta
+                FROM rutas
+                WHERE LOWER(Nombre_Ruta) = LOWER(%s) AND ID_Empresa = %s AND ID_Ruta != %s
+            """, (nombre_ruta, id_empresa, id_ruta))
+            if cursor.fetchone():
+                flash("⚠️ Ya existe otra ruta con ese nombre. Por favor, use un nombre diferente.", "warning")
+                return render_template(
+                    'admin/catalog/rutas/editar_ruta.html',
+                    ruta=ruta_existente,
+                    empresas=empresas
+                )
+
+            desc_actual = ruta_existente['Descripcion'] or ''
+            desc_nueva = descripcion or ''
+            if ruta_existente['Nombre_Ruta'] == nombre_ruta and desc_actual == desc_nueva:
+                flash("ℹ No se realizaron cambios en la ruta", "info")
+                return redirect(url_for('admin.admin_rutas'))
+
+            cursor.execute("""
+                UPDATE rutas
+                SET Nombre_Ruta = %s,
+                    Descripcion = %s
+                WHERE ID_Ruta = %s AND ID_Empresa = %s
+            """, (nombre_ruta, descripcion or None, id_ruta, id_empresa))
+
+        flash("✅ Ruta actualizada exitosamente", "success")
+        return redirect(url_for('admin.admin_rutas'))
+
+    except Exception:
+        logger.exception("Error al editar ruta %s", id_ruta)
+        flash("❌ Error al procesar la ruta.", "danger")
         return redirect(url_for('admin.admin_rutas'))
 
 
@@ -336,314 +217,377 @@ def admin_editar_ruta(id_ruta):
 @bitacora_decorator("CAMBIAR-ESTADO-RUTA")
 def cambiar_estado_ruta(id_ruta):
     try:
+        id_empresa = get_empresa_id()
         with get_db_cursor(commit=True) as cursor:
-            # Obtener estado actual
-            cursor.execute("SELECT Estado, Nombre_Ruta FROM rutas WHERE ID_Ruta = %s", (id_ruta,))
+            cursor.execute(
+                "SELECT Estado, Nombre_Ruta FROM rutas WHERE ID_Ruta = %s AND ID_Empresa = %s",
+                (id_ruta, id_empresa)
+            )
             resultado = cursor.fetchone()
-            
+
             if not resultado:
                 flash("La ruta no existe", "danger")
                 return redirect(url_for('admin.admin_rutas'))
-            
+
             estado_actual = resultado['Estado']
             nombre_ruta = resultado['Nombre_Ruta']
             nuevo_estado = 'Inactiva' if estado_actual == 'Activa' else 'Activa'
-            
-            # Actualizar estado
+
             cursor.execute("""
-                UPDATE rutas 
+                UPDATE rutas
                 SET Estado = %s
-                WHERE ID_Ruta = %s
-            """, (nuevo_estado, id_ruta))
-            
-        
+                WHERE ID_Ruta = %s AND ID_Empresa = %s
+            """, (nuevo_estado, id_ruta, id_empresa))
+
         estado_texto = "desactivada" if nuevo_estado == 'Inactiva' else "activada"
         flash(f"✅ Ruta '{nombre_ruta}' {estado_texto} exitosamente", "success")
         return redirect(url_for('admin.admin_rutas'))
-        
-    except Exception as e:
-        print(f"ERROR en cambiar_estado_ruta: {str(e)}")
-        flash(f"Error al cambiar estado de ruta: {str(e)}", "danger")
+
+    except Exception:
+        logger.exception("Error al cambiar estado de ruta %s", id_ruta)
+        flash("Error al cambiar el estado de la ruta.", "danger")
         return redirect(url_for('admin.admin_rutas'))
 
 
 @admin_bp.route('/admin/rutas/eliminar', methods=['POST'])
 @admin_required
 @bitacora_decorator("ELIMINAR-RUTA")
-def eliminar_ruta(): 
+def eliminar_ruta():
     try:
-        # Obtener ID del formulario
-        id_ruta = request.form.get('id_ruta')
-        
-        # Validar que se recibió el ID
-        if not id_ruta:
+        id_empresa = get_empresa_id()
+        id_ruta_raw = (request.form.get('id_ruta') or '').strip()
+
+        if not id_ruta_raw:
             flash("ID de ruta no especificado", "danger")
             return redirect(url_for('admin.admin_rutas'))
-        
-        # Convertir a entero
-        id_ruta = int(id_ruta)
-        
+
+        try:
+            id_ruta = int(id_ruta_raw)
+        except (ValueError, TypeError):
+            flash("ID de ruta inválido", "danger")
+            return redirect(url_for('admin.admin_rutas'))
+
         with get_db_cursor(commit=True) as cursor:
-            # Verificar si la ruta existe
-            cursor.execute("SELECT Nombre_Ruta FROM rutas WHERE ID_Ruta = %s", (id_ruta,))
+            cursor.execute(
+                "SELECT Nombre_Ruta FROM rutas WHERE ID_Ruta = %s AND ID_Empresa = %s",
+                (id_ruta, id_empresa)
+            )
             ruta = cursor.fetchone()
-            
+
             if not ruta:
                 flash("La ruta no existe", "danger")
                 return redirect(url_for('admin.admin_rutas'))
-            
+
             nombre_ruta = ruta['Nombre_Ruta']
-            
-            # Eliminar ruta
-            cursor.execute("DELETE FROM rutas WHERE ID_Ruta = %s", (id_ruta,))
-            
-        
+
+            cursor.execute(
+                "DELETE FROM rutas WHERE ID_Ruta = %s AND ID_Empresa = %s",
+                (id_ruta, id_empresa)
+            )
+
         flash(f"✅ Ruta '{nombre_ruta}' eliminada exitosamente", "success")
         return redirect(url_for('admin.admin_rutas'))
-        
+
     except Exception as e:
-        print(f"ERROR en eliminar_ruta: {str(e)}")
-        flash(f"Error al eliminar ruta: {str(e)}", "danger")
-        return redirect(url_for('admin.admin_rutas')) 
+        if getattr(e, 'errno', None) == 1451 or "foreign key constraint" in str(e).lower():
+            flash("No se puede eliminar la ruta porque tiene registros asociados.", "danger")
+        else:
+            logger.exception("Error al eliminar ruta")
+            flash("Error al eliminar la ruta.", "danger")
+        return redirect(url_for('admin.admin_rutas'))
 
 
-@admin_bp.route('/admin/vehiculos/vehiculos')
+@admin_bp.route('/admin/vehiculos/vehiculos', methods=['GET'])
 @admin_required
+@bitacora_decorator("VEHICULOS")
 def admin_vehiculos():
     try:
-        with get_db_cursor(True) as cursor:
+        id_empresa = get_empresa_id()
+        with get_db_cursor(commit=False) as cursor:
             cursor.execute("""
-                SELECT v.*, e.Nombre_Empresa as Nombre_Empresa 
+                SELECT v.*, e.Nombre_Empresa AS Nombre_Empresa
                 FROM vehiculos v
                 LEFT JOIN empresa e ON v.ID_Empresa = e.ID_Empresa
+                WHERE v.ID_Empresa = %s
                 ORDER BY v.Fecha_Creacion DESC
-            """)
+            """, (id_empresa,))
             vehiculos = cursor.fetchall()
-            
-            cursor.execute("SELECT ID_Empresa, Nombre_Empresa FROM empresa WHERE Estado = 'Activo'")
+
+            cursor.execute(
+                "SELECT ID_Empresa, Nombre_Empresa FROM empresa WHERE Estado = 'Activo' AND ID_Empresa = %s",
+                (id_empresa,)
+            )
             empresas = cursor.fetchall()
-            
-        # Inyectar current_year directamente
-        from datetime import datetime
+
         current_year = datetime.now().year
-        
-        return render_template('admin/catalog/vehiculo/vehiculo.html', 
-                             vehiculos=vehiculos, 
-                             empresas=empresas,
-                             current_year=current_year) 
-        
-    except Exception as e:
-        flash(f'Error al cargar vehículos: {str(e)}', 'error')
+
+        return render_template(
+            'admin/catalog/vehiculo/vehiculo.html',
+            vehiculos=vehiculos,
+            empresas=empresas,
+            current_year=current_year
+        )
+
+    except Exception:
+        logger.exception("Error al cargar vehículos")
+        flash('Error al cargar los vehículos.', 'danger')
         return redirect(url_for('admin.admin_dashboard'))
 
 
 @admin_bp.route('/admin/vehiculos/crear', methods=['POST'])
 @admin_required
+@bitacora_decorator("CREAR-VEHICULO")
 def crear_vehiculo():
     try:
-        # Obtener datos del formulario
-        placa = request.form.get('placa')
-        marca = request.form.get('marca')
-        modelo = request.form.get('modelo')
-        anio = request.form.get('anio')
-        id_empresa = request.form.get('id_empresa')
-        tipo_combustible = request.form.get('tipo_combustible')
-        fecha_vencimiento_seguro = request.form.get('fecha_vencimiento_seguro')
-        
-        # Validar datos requeridos
-        if not all([placa, id_empresa]):
-            flash('Placa y Empresa son campos requeridos', 'error')
+        id_empresa = get_empresa_id()
+        placa = (request.form.get('placa') or '').strip()
+        marca = (request.form.get('marca') or '').strip() or None
+        modelo = (request.form.get('modelo') or '').strip() or None
+        anio_raw = (request.form.get('anio') or '').strip()
+        tipo_combustible = (request.form.get('tipo_combustible') or 'Gasolina').strip()
+        fecha_vencimiento_seguro = (request.form.get('fecha_vencimiento_seguro') or '').strip() or None
+
+        if not placa:
+            flash('La placa es un campo requerido', 'danger')
             return redirect(url_for('admin.admin_vehiculos'))
-        
-        with get_db_cursor() as cursor:
-            # Verificar si la placa ya existe para esta empresa
+
+        if tipo_combustible not in COMBUSTIBLES_VALIDOS:
+            flash('Tipo de combustible inválido', 'danger')
+            return redirect(url_for('admin.admin_vehiculos'))
+
+        if anio_raw:
+            try:
+                anio = int(anio_raw)
+                if anio < 1901 or anio > 2155:
+                    flash('El año del vehículo no es válido', 'danger')
+                    return redirect(url_for('admin.admin_vehiculos'))
+            except (ValueError, TypeError):
+                flash('El año del vehículo debe ser numérico', 'danger')
+                return redirect(url_for('admin.admin_vehiculos'))
+        else:
+            anio = None
+
+        with get_db_cursor(commit=True) as cursor:
             cursor.execute("""
-                SELECT ID_Vehiculo FROM vehiculos 
+                SELECT ID_Vehiculo FROM vehiculos
                 WHERE Placa = %s AND ID_Empresa = %s
             """, (placa, id_empresa))
-            
+
             if cursor.fetchone():
-                flash('La placa ya existe para esta empresa', 'error')
+                flash('La placa ya existe para esta empresa', 'danger')
                 return redirect(url_for('admin.admin_vehiculos'))
-            
-            # Insertar nuevo vehículo
+
             cursor.execute("""
-                INSERT INTO vehiculos 
+                INSERT INTO vehiculos
                 (Placa, Marca, Modelo, Anio, ID_Empresa, Tipo_Combustible, Fecha_Vencimiento_Seguro)
                 VALUES (%s, %s, %s, %s, %s, %s, %s)
             """, (placa, marca, modelo, anio, id_empresa, tipo_combustible, fecha_vencimiento_seguro))
-            
-            flash('Vehículo creado exitosamente', 'success')
-            return redirect(url_for('admin.admin_vehiculos'))
-            
-    except Exception as e:
-        flash(f'Error al crear vehículo: {str(e)}', 'error')
+
+        flash('Vehículo creado exitosamente', 'success')
+        return redirect(url_for('admin.admin_vehiculos'))
+
+    except Exception:
+        logger.exception("Error al crear vehículo")
+        flash('Error al crear el vehículo.', 'danger')
         return redirect(url_for('admin.admin_vehiculos'))
 
 
-@admin_bp.route('/admin/vehiculos/<int:id>')
+@admin_bp.route('/admin/vehiculos/<int:id>', methods=['GET'])
 @admin_required
+@bitacora_decorator("VER-VEHICULO")
 def obtener_vehiculo(id):
     try:
-        with get_db_cursor(True) as cursor:
+        id_empresa = get_empresa_id()
+        with get_db_cursor(commit=False) as cursor:
             cursor.execute("""
-                SELECT v.*, e.Nombre_Empresa as Nombre_Empresa 
+                SELECT v.*, e.Nombre_Empresa AS Nombre_Empresa
                 FROM vehiculos v
                 LEFT JOIN empresa e ON v.ID_Empresa = e.ID_Empresa
-                WHERE v.ID_Vehiculo = %s
-            """, (id,))
-            
+                WHERE v.ID_Vehiculo = %s AND v.ID_Empresa = %s
+            """, (id, id_empresa))
+
             vehiculo = cursor.fetchone()
-            
+
             if not vehiculo:
                 return jsonify({'error': 'Vehículo no encontrado'}), 404
-            
-            # Convertir a diccionario y manejar fechas
+
             vehiculo_dict = dict(vehiculo)
-            vehiculo_dict['Fecha_Vencimiento_Seguro'] = vehiculo['Fecha_Vencimiento_Seguro'].isoformat() if vehiculo['Fecha_Vencimiento_Seguro'] else None
-            
+            vehiculo_dict['Fecha_Vencimiento_Seguro'] = (
+                vehiculo['Fecha_Vencimiento_Seguro'].isoformat()
+                if vehiculo.get('Fecha_Vencimiento_Seguro') else None
+            )
+
             return jsonify(vehiculo_dict)
-            
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+
+    except Exception:
+        logger.exception("Error al obtener vehículo %s", id)
+        return jsonify({'error': 'Error al obtener los datos del vehículo'}), 500
 
 
-@admin_bp.route('/admin/vehiculos/editar/<int:id>')
+@admin_bp.route('/admin/vehiculos/editar/<int:id>', methods=['GET'])
 @admin_required
+@bitacora_decorator("VER-EDITAR-VEHICULO")
 def mostrar_editar_vehiculo(id):
     """Muestra el formulario de edición de vehículo (GET)"""
     try:
-        with get_db_cursor(True) as cursor:
-            # Obtener datos del vehículo
+        id_empresa = get_empresa_id()
+        with get_db_cursor(commit=False) as cursor:
             cursor.execute("""
-                SELECT v.*, e.Nombre_Empresa as Nombre_Empresa 
+                SELECT v.*, e.Nombre_Empresa AS Nombre_Empresa
                 FROM vehiculos v
                 LEFT JOIN empresa e ON v.ID_Empresa = e.ID_Empresa
-                WHERE v.ID_Vehiculo = %s
-            """, (id,))
-            
+                WHERE v.ID_Vehiculo = %s AND v.ID_Empresa = %s
+            """, (id, id_empresa))
+
             vehiculo = cursor.fetchone()
-            
+
             if not vehiculo:
-                flash('Vehículo no encontrado', 'error')
+                flash('Vehículo no encontrado', 'danger')
                 return redirect(url_for('admin.admin_vehiculos'))
-            
-            # Obtener lista de empresas activas
-            cursor.execute("SELECT ID_Empresa, Nombre_Empresa FROM empresa WHERE Estado = 'Activo'")
+
+            cursor.execute(
+                "SELECT ID_Empresa, Nombre_Empresa FROM empresa WHERE Estado = 'Activo' AND ID_Empresa = %s",
+                (id_empresa,)
+            )
             empresas = cursor.fetchall()
-            
-        # Inyectar current_year
-        from datetime import datetime
+
         current_year = datetime.now().year
-        
-        # Asegurar que el año sea un entero (year en MySQL puede devolver como decimal)
-        if vehiculo['Anio']:
+
+        if vehiculo.get('Anio'):
             vehiculo['Anio'] = int(vehiculo['Anio'])
-        
-        return render_template('admin/catalog/vehiculo/vehiculo_editar.html', 
-                             vehiculo=vehiculo, 
-                             empresas=empresas,
-                             current_year=current_year)
-            
-    except Exception as e:
-        flash(f'Error al cargar formulario de edición: {str(e)}', 'error')
-        return redirect(url_for('admin_vehiculos'))
+
+        return render_template(
+            'admin/catalog/vehiculo/vehiculo_editar.html',
+            vehiculo=vehiculo,
+            empresas=empresas,
+            current_year=current_year
+        )
+
+    except Exception:
+        logger.exception("Error al cargar formulario de edición del vehículo %s", id)
+        flash('Error al cargar el formulario de edición.', 'danger')
+        return redirect(url_for('admin.admin_vehiculos'))
 
 
 @admin_bp.route('/admin/vehiculos/editar/<int:id>', methods=['POST'])
 @admin_required
+@bitacora_decorator("EDITAR-VEHICULO")
 def procesar_editar_vehiculo(id):
     """Procesa el formulario de edición de vehículo (POST)"""
     try:
-        # Obtener datos del formulario
-        placa = request.form.get('placa')
-        marca = request.form.get('marca')
-        modelo = request.form.get('modelo')
-        anio = request.form.get('anio')
-        id_empresa = request.form.get('id_empresa')
-        tipo_combustible = request.form.get('tipo_combustible')
-        fecha_vencimiento_seguro = request.form.get('fecha_vencimiento_seguro')
-        estado = request.form.get('estado')  # Nuevo campo para estado
-        
-        # Validar datos requeridos
-        if not all([placa, id_empresa, estado]):
-            flash('Placa, Empresa y Estado son campos requeridos', 'error')
+        id_empresa = get_empresa_id()
+        placa = (request.form.get('placa') or '').strip()
+        marca = (request.form.get('marca') or '').strip() or None
+        modelo = (request.form.get('modelo') or '').strip() or None
+        anio_raw = (request.form.get('anio') or '').strip()
+        tipo_combustible = (request.form.get('tipo_combustible') or '').strip()
+        fecha_vencimiento_seguro = (request.form.get('fecha_vencimiento_seguro') or '').strip() or None
+        estado = (request.form.get('estado') or '').strip()
+
+        if not all([placa, estado]):
+            flash('Placa y Estado son campos requeridos', 'danger')
             return redirect(url_for('admin.mostrar_editar_vehiculo', id=id))
-        
-        # Validar que el estado sea válido
-        estados_validos = ['Disponible', 'En Ruta', 'Mantenimiento', 'Inactivo']
-        if estado not in estados_validos:
-            flash('Estado inválido', 'error')
+
+        if estado not in ESTADOS_VEHICULO_VALIDOS:
+            flash('Estado inválido', 'danger')
             return redirect(url_for('admin.mostrar_editar_vehiculo', id=id))
-        
-        with get_db_cursor() as cursor:
-            # Verificar si la placa ya existe para otra empresa u otro vehículo
+
+        if tipo_combustible not in COMBUSTIBLES_VALIDOS:
+            flash('Tipo de combustible inválido', 'danger')
+            return redirect(url_for('admin.mostrar_editar_vehiculo', id=id))
+
+        if anio_raw:
+            try:
+                anio = int(anio_raw)
+                if anio < 1901 or anio > 2155:
+                    flash('El año del vehículo no es válido', 'danger')
+                    return redirect(url_for('admin.mostrar_editar_vehiculo', id=id))
+            except (ValueError, TypeError):
+                flash('El año del vehículo debe ser numérico', 'danger')
+                return redirect(url_for('admin.mostrar_editar_vehiculo', id=id))
+        else:
+            anio = None
+
+        with get_db_cursor(commit=True) as cursor:
+            cursor.execute(
+                "SELECT ID_Vehiculo FROM vehiculos WHERE ID_Vehiculo = %s AND ID_Empresa = %s",
+                (id, id_empresa)
+            )
+            if not cursor.fetchone():
+                flash('Vehículo no encontrado', 'danger')
+                return redirect(url_for('admin.admin_vehiculos'))
+
             cursor.execute("""
-                SELECT ID_Vehiculo FROM vehiculos 
+                SELECT ID_Vehiculo FROM vehiculos
                 WHERE Placa = %s AND ID_Empresa = %s AND ID_Vehiculo != %s
             """, (placa, id_empresa, id))
-            
+
             if cursor.fetchone():
-                flash('La placa ya existe para esta empresa en otro vehículo', 'error')
+                flash('La placa ya existe para esta empresa en otro vehículo', 'danger')
                 return redirect(url_for('admin.mostrar_editar_vehiculo', id=id))
-            
-            # Actualizar vehículo con todos los campos incluyendo estado
+
             cursor.execute("""
-                UPDATE vehiculos 
+                UPDATE vehiculos
                 SET Placa = %s,
                     Marca = %s,
                     Modelo = %s,
                     Anio = %s,
-                    ID_Empresa = %s,
                     Tipo_Combustible = %s,
                     Fecha_Vencimiento_Seguro = %s,
                     Estado = %s
-                WHERE ID_Vehiculo = %s
-            """, (placa, marca, modelo, anio, id_empresa, tipo_combustible, 
-                  fecha_vencimiento_seguro, estado, id))
-            
-            flash('Vehículo actualizado exitosamente', 'success')
-            return redirect(url_for('admin.admin_vehiculos'))
-            
-    except Exception as e:
-        flash(f'Error al actualizar vehículo: {str(e)}', 'error')
+                WHERE ID_Vehiculo = %s AND ID_Empresa = %s
+            """, (placa, marca, modelo, anio, tipo_combustible, fecha_vencimiento_seguro, estado, id, id_empresa))
+
+            if cursor.rowcount == 0:
+                flash('No se realizaron cambios en el vehículo', 'info')
+            else:
+                flash('Vehículo actualizado exitosamente', 'success')
+
+        return redirect(url_for('admin.admin_vehiculos'))
+
+    except Exception:
+        logger.exception("Error al actualizar vehículo %s", id)
+        flash('Error al actualizar el vehículo.', 'danger')
         return redirect(url_for('admin.mostrar_editar_vehiculo', id=id))
 
 
 @admin_bp.route('/admin/vehiculos/cambiar-estado/<int:id>', methods=['POST'])
 @admin_required
+@bitacora_decorator("CAMBIAR-ESTADO-VEHICULO")
 def cambiar_estado_vehiculo(id):
-    """Cambia el estado del vehículo entre Activo/Inactivo (POST)"""
+    """Cambia el estado del vehículo (POST)"""
     try:
-        # Obtener el nuevo estado del formulario
-        nuevo_estado = request.form.get('nuevo_estado')
-        
+        id_empresa = get_empresa_id()
+        nuevo_estado = (request.form.get('nuevo_estado') or '').strip()
+
         if not nuevo_estado:
-            flash('Estado no especificado', 'error')
+            flash('Estado no especificado', 'danger')
             return redirect(url_for('admin.admin_vehiculos'))
-        
-        with get_db_cursor() as cursor:
-            # Verificar que el vehículo existe
-            cursor.execute("""
-                SELECT Estado FROM vehiculos WHERE ID_Vehiculo = %s
-            """, (id,))
-            
+
+        if nuevo_estado not in ESTADOS_VEHICULO_VALIDOS:
+            flash('Estado inválido', 'danger')
+            return redirect(url_for('admin.admin_vehiculos'))
+
+        with get_db_cursor(commit=True) as cursor:
+            cursor.execute(
+                "SELECT Estado FROM vehiculos WHERE ID_Vehiculo = %s AND ID_Empresa = %s",
+                (id, id_empresa)
+            )
             resultado = cursor.fetchone()
             if not resultado:
-                flash('Vehículo no encontrado', 'error')
+                flash('Vehículo no encontrado', 'danger')
                 return redirect(url_for('admin.admin_vehiculos'))
-            
-            # Actualizar solo el estado
+
             cursor.execute("""
-                UPDATE vehiculos 
+                UPDATE vehiculos
                 SET Estado = %s
-                WHERE ID_Vehiculo = %s
-            """, (nuevo_estado, id))
-            
-            flash(f'Estado del vehículo actualizado a {nuevo_estado}', 'success')
-            return redirect(url_for('admin.admin_vehiculos'))
-            
-    except Exception as e:
-        flash(f'Error al cambiar estado del vehículo: {str(e)}', 'error')
+                WHERE ID_Vehiculo = %s AND ID_Empresa = %s
+            """, (nuevo_estado, id, id_empresa))
+
+        flash(f'Estado del vehículo actualizado a {nuevo_estado}', 'success')
         return redirect(url_for('admin.admin_vehiculos'))
 
+    except Exception:
+        logger.exception("Error al cambiar estado del vehículo %s", id)
+        flash('Error al cambiar el estado del vehículo.', 'danger')
+        return redirect(url_for('admin.admin_vehiculos'))
