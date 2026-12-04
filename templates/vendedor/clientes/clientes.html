@@ -12,7 +12,11 @@
             </h1>
             <p class="text-muted small mb-0">
                 <i class="bi bi-calendar me-2"></i>{{ fecha_actual }} | 
+                {% if en_ruta_activa %}
                 <i class="bi bi-list me-2 ms-2"></i>Gestión de cobros
+                {% else %}
+                <i class="bi bi-eye me-2 ms-2"></i>Modo solo lectura (fuera de ruta)
+                {% endif %}
             </p>
         </div>
         <div>
@@ -21,6 +25,16 @@
             </span>
         </div>
     </div>
+
+    {% if not en_ruta_activa %}
+    <div class="alert alert-warning d-flex align-items-center mb-3 mb-md-4" role="alert">
+        <i class="bi bi-info-circle-fill me-2 fs-5"></i>
+        <div>
+            <strong>Fuera de ruta{% if ruta_actual %} ({{ ruta_actual }}){% endif %}:</strong>
+            Puedes consultar los saldos pendientes y el detalle de tus clientes, pero para registrar abonos debes tener una ruta activa.
+        </div>
+    </div>
+    {% endif %}
 
     <!-- FILTROS -->
     <div class="card shadow-sm mb-3 mb-md-4">
@@ -113,7 +127,7 @@
                             <a href="{{ url_for('vendedor.vendedor_cliente_detalle', id_cliente=cliente.ID_Cliente) }}" class="btn btn-outline-primary flex-grow-1">
                                 <i class="bi bi-eye me-1"></i> Detalle
                             </a>
-                            {% if cliente.Saldo_Pendiente_Total and cliente.Saldo_Pendiente_Total > 0 %}
+                            {% if en_ruta_activa and cliente.Saldo_Pendiente_Total and cliente.Saldo_Pendiente_Total > 0 %}
                             <button class="btn btn-success flex-grow-1" 
                                     onclick="abrirModalAbono({{ cliente.ID_Cliente }}, '{{ cliente.Nombre|replace("'", "\\'") }}', {{ cliente.Saldo_Pendiente_Total }})">
                                 <i class="bi bi-cash-stack me-1"></i> Abono
@@ -182,7 +196,7 @@
                                         <a href="{{ url_for('vendedor.vendedor_cliente_detalle', id_cliente=cliente.ID_Cliente) }}" class="btn btn-sm btn-outline-primary">
                                             <i class="bi bi-eye"></i> Detalle
                                         </a>
-                                        {% if cliente.Saldo_Pendiente_Total and cliente.Saldo_Pendiente_Total > 0 %}
+                                        {% if en_ruta_activa and cliente.Saldo_Pendiente_Total and cliente.Saldo_Pendiente_Total > 0 %}
                                         <button class="btn btn-sm btn-success" 
                                                 onclick="abrirModalAbono({{ cliente.ID_Cliente }}, '{{ cliente.Nombre|replace("'", "\\'") }}', {{ cliente.Saldo_Pendiente_Total }})">
                                             <i class="bi bi-cash-stack me-1"></i> Abono
@@ -237,6 +251,7 @@
     </div>
 </div>
 
+{% if en_ruta_activa %}
 <!-- MODAL PARA ABONOS PUROS (CORREGIDO - VERSIÓN DEFINITIVA) -->
 <div class="modal fade" id="modalAbono" tabindex="-1" aria-labelledby="modalAbonoLabel" aria-hidden="true" data-bs-backdrop="static">
     <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
@@ -645,7 +660,10 @@ document.addEventListener('DOMContentLoaded', function() {
         });
     }
 });
+</script>
+{% endif %}
 
+<script>
 window.addEventListener('pageshow', function (event) {
     if (event.persisted || (window.performance && window.performance.getEntriesByType && window.performance.getEntriesByType("navigation")[0]?.type === "back_forward")) {
         window.location.reload();

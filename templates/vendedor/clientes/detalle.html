@@ -27,13 +27,23 @@
                 <i class="bi bi-telephone me-1"></i> Llamar
             </a>
             {% endif %}
-            {% if cliente.Saldo_Pendiente_Total > 0 %}
+            {% if en_ruta_activa and cliente.Saldo_Pendiente_Total > 0 %}
             <a href="{{ url_for('vendedor.vendedor_clientes') }}?q={{ cliente.Nombre }}" class="btn btn-success flex-grow-1 flex-md-grow-0">
                 <i class="bi bi-cash-stack me-1"></i> Registrar Abono
             </a>
             {% endif %}
         </div>
     </div>
+
+    {% if not en_ruta_activa %}
+    <div class="alert alert-warning d-flex align-items-center mb-3" role="alert">
+        <i class="bi bi-info-circle-fill me-2 fs-5"></i>
+        <div>
+            <strong>Modo solo lectura (fuera de ruta):</strong>
+            Puedes visualizar el saldo pendiente y el historial del cliente, pero no registrar abonos sin una ruta activa.
+        </div>
+    </div>
+    {% endif %}
 
     <div class="row g-3">
         <!-- DETALLE CLIENTE / RESUMEN -->

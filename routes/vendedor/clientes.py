@@ -8,6 +8,44 @@ from auth.decorators import vendedor_required
 from . import vendedor_bp
 from .utils import convertir_hora_db, procesar_asignacion, procesar_lista_asignaciones
 
+
+def _obtener_ruta_vendedor(cursor, id_vendedor):
+    """
+    Obtiene la asignación activa del vendedor o, si está fuera de ruta,
+    la última ruta que tuvo asignada para consulta en modo solo lectura.
+
+    Retorna: (asignacion_dict_o_None, en_ruta_activa_bool)
+    """
+    cursor.execute("""
+        SELECT av.ID_Asignacion, av.ID_Ruta, r.Nombre_Ruta,
+               COALESCE(av.ID_Empresa, r.ID_Empresa) AS ID_Empresa,
+               av.Estado
+        FROM asignacion_vendedores av
+        INNER JOIN rutas r ON av.ID_Ruta = r.ID_Ruta
+        WHERE av.ID_Usuario = %s AND av.Estado = 'Activa'
+        ORDER BY av.Fecha_Asignacion DESC, av.ID_Asignacion DESC
+        LIMIT 1
+    """, (id_vendedor,))
+    asignacion_activa = cursor.fetchone()
+    if asignacion_activa:
+        return asignacion_activa, True
+
+    cursor.execute("""
+        SELECT av.ID_Asignacion, av.ID_Ruta, r.Nombre_Ruta,
+               COALESCE(av.ID_Empresa, r.ID_Empresa) AS ID_Empresa,
+               av.Estado
+        FROM asignacion_vendedores av
+        INNER JOIN rutas r ON av.ID_Ruta = r.ID_Ruta
+        WHERE av.ID_Usuario = %s
+        ORDER BY av.Fecha_Asignacion DESC, av.ID_Asignacion DESC
+        LIMIT 1
+    """, (id_vendedor,))
+    ultima_asignacion = cursor.fetchone()
+    if ultima_asignacion:
+        return ultima_asignacion, False
+
+    return None, False
+
 @vendedor_bp.route('/api/vendedor/procesar_abono', methods=['POST'])
 @vendedor_required
 def api_procesar_abono():
@@ -62,7 +100,7 @@ def api_procesar_abono():
             
             asignacion = cursor.fetchone()
             if not asignacion:
-                return jsonify({'success': False, 'error': 'Sin ruta activa asignada'}), 400
+                return jsonify({'success': False, 'error': 'Sin ruta activa asignada. No puedes registrar abonos fuera de ruta.'}), 403
             
             
             # 3. Obtener facturas pendientes del cliente
@@ -689,23 +727,16 @@ def mis_abonos_detalle():
 @vendedor_bp.route('/vendedor/clientes')
 @vendedor_required
 def vendedor_clientes():
-    """Lista de clientes del vendedor con su ruta asignada"""
+    """Lista de clientes del vendedor (con ruta activa o en modo solo lectura fuera de ruta)"""
     try:
         id_vendedor = int(current_user.id)
         
-        # Obtener la ruta asignada al vendedor
+        # Obtener la ruta activa del vendedor o su última ruta asignada (solo lectura)
         with get_db_cursor() as cursor:
-            cursor.execute("""
-                SELECT av.ID_Asignacion, av.ID_Ruta, r.Nombre_Ruta
-                FROM asignacion_vendedores av
-                INNER JOIN rutas r ON av.ID_Ruta = r.ID_Ruta
-                WHERE av.ID_Usuario = %s AND av.Estado = 'Activa'
-            """, (id_vendedor,))
-            
-            asignacion = cursor.fetchone()
+            asignacion, en_ruta_activa = _obtener_ruta_vendedor(cursor, id_vendedor)
             
             if not asignacion:
-                flash('No tienes una ruta activa asignada', 'warning')
+                flash('No tienes ninguna ruta asignada en tu historial', 'warning')
                 return redirect(url_for('vendedor.vendedor_dashboard'))
             
             # Parámetros de paginación y filtros
@@ -768,13 +799,15 @@ def vendedor_clientes():
             """, (id_vendedor,))
             rutas = cursor.fetchall()
             
-            # OBTENER MÉTODOS DE PAGO
-            cursor.execute("""
-                SELECT ID_MetodoPago, Nombre 
-                FROM metodos_pago 
-                ORDER BY Nombre
-            """)
-            metodos_pago = cursor.fetchall()
+            # Obtener métodos de pago solo si está en ruta activa
+            metodos_pago = []
+            if en_ruta_activa:
+                cursor.execute("""
+                    SELECT ID_MetodoPago, Nombre 
+                    FROM metodos_pago 
+                    ORDER BY Nombre
+                """)
+                metodos_pago = cursor.fetchall()
             
             total_pages = (total + per_page - 1) // per_page
             
@@ -788,6 +821,8 @@ def vendedor_clientes():
                                  ruta_seleccionada=ruta_seleccionada,
                                  rutas=rutas,
                                  metodos_pago=metodos_pago,
+                                 en_ruta_activa=en_ruta_activa,
+                                 ruta_actual=asignacion['Nombre_Ruta'],
                                  fecha_actual=datetime.now().strftime('%d/%m/%Y'))
                              
     except Exception as e:
@@ -1210,23 +1245,16 @@ def vendedor_cliente_detalle(id_cliente):
         id_vendedor = int(current_user.id)
         
         with get_db_cursor() as cursor:
-            # 1. Obtener la asignación activa del vendedor para validar su ruta
-            cursor.execute("""
-                SELECT av.ID_Asignacion, av.ID_Ruta, r.Nombre_Ruta
-                FROM asignacion_vendedores av
-                INNER JOIN rutas r ON av.ID_Ruta = r.ID_Ruta
-                WHERE av.ID_Usuario = %s AND av.Estado = 'Activa'
-                LIMIT 1
-            """, (id_vendedor,))
-            asignacion = cursor.fetchone()
+            # 1. Obtener la ruta activa del vendedor o su última ruta asignada (solo lectura)
+            asignacion, en_ruta_activa = _obtener_ruta_vendedor(cursor, id_vendedor)
             
             if not asignacion:
-                flash('No tienes una ruta activa asignada', 'warning')
+                flash('No tienes ninguna ruta asignada en tu historial', 'warning')
                 return redirect(url_for('vendedor.vendedor_dashboard'))
                 
             id_ruta = asignacion['ID_Ruta']
             
-            # 2. Obtener datos del cliente (debe pertenecer a la ruta asignada)
+            # 2. Obtener datos del cliente (debe pertenecer a la ruta del vendedor)
             cursor.execute("""
                 SELECT c.ID_Cliente, c.Nombre, c.RUC_CEDULA, c.Telefono, c.Direccion,
                        c.tipo_cliente, c.perfil_cliente, COALESCE(c.Saldo_Pendiente_Total, 0) as Saldo_Pendiente_Total,
@@ -1238,7 +1266,7 @@ def vendedor_cliente_detalle(id_cliente):
             cliente = cursor.fetchone()
             
             if not cliente:
-                flash('Cliente no encontrado o no pertenece a tu ruta activa', 'danger')
+                flash('Cliente no encontrado o no pertenece a tu ruta asignada', 'danger')
                 return redirect(url_for('vendedor.vendedor_clientes'))
                 
             # Convertir Decimal/Float
@@ -1360,6 +1388,7 @@ def vendedor_cliente_detalle(id_cliente):
                                  facturas_pendientes=facturas_pendientes,
                                  abonos=abonos_lista,
                                  ultimo_abono=ultimo_abono,
+                                 en_ruta_activa=en_ruta_activa,
                                  fecha_actual=datetime.now().strftime('%d/%m/%Y'))
                                  
     except Exception as e:
