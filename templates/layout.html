@@ -294,6 +294,19 @@
             .sidebar.collapsed .has-submenu>.nav-link {
                 position: relative;
             }
+
+            .sidebar.collapsed .sidebar-section-label {
+                font-size: 0;
+                padding: 0;
+                margin: 0.5rem 0.75rem;
+                height: 1px;
+                background: rgba(255, 255, 255, 0.12);
+                overflow: hidden;
+            }
+
+            .sidebar.collapsed .sidebar-section-label:first-child {
+                display: none;
+            }
         }
 
         /* Estado en móviles */
@@ -333,8 +346,23 @@
         /* Navegación */
         .sidebar .nav {
             flex-direction: column;
-            padding: 0 0.5rem;
+            padding: 0 0.5rem 1.25rem;
             overflow: visible;
+        }
+
+        .sidebar-section-label {
+            padding: 0.85rem 0.8rem 0.3rem;
+            font-size: 0.67rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.08em;
+            color: rgba(255, 255, 255, 0.4);
+            user-select: none;
+            white-space: nowrap;
+        }
+
+        .sidebar-section-label:first-child {
+            padding-top: 0.35rem;
         }
 
         .sidebar .nav-link {
@@ -1180,334 +1208,336 @@
         </div>
 
         <div class="nav flex-column">
+            {% set ep = request.endpoint or '' %}
             {% if current_user.rol == 'Administrador' %}
-            <!-- Dashboard -->
-            <a class="nav-link {% if request.endpoint == 'admin_dashboard' %}active{% endif %}"
-                href="{{ url_for('admin.admin_dashboard') }}" data-tooltip="Dashboard">
-                <i class="bi bi-speedometer2"></i> <span>Dashboard</span>
+            {% set ventas_active = ('reporte' not in ep) and (ep in ['admin.admin_ventas_salidas', 'admin.admin_crear_venta', 'admin.admin_facturas_ventas', 'admin.admin_pedidos_venta', 'admin.admin_clientes_anticipos', 'admin.admin_cuentascobrar'] or 'ventas' in ep or 'factura' in ep or 'pedido' in ep or 'anticipo' in ep or 'cuentascobrar' in ep) %}
+            {% set rutas_active = ep in ['admin.admin_asignacion_rutas', 'admin.admin_monitoreo_vendedores'] %}
+            {% set compras_active = ('reporte' not in ep) and (ep in ['admin.admin_compras_entradas', 'admin.admin_cuentas_por_pagar', 'admin.admin_gastos_operativos', 'admin.registrar_gasto'] or 'compras' in ep or 'cuentas_por_pagar' in ep or 'gastos_operativos' in ep) %}
+            {% set bodega_active = ep.startswith('bodega.') %}
+            {% set reportes_active = (ep == 'admin.reportes') or ('reporte' in ep and ep != 'admin.reporte_auditoria') %}
+            {% set catalogos_active = ep in ['admin.admin_productos', 'admin.admin_categorias', 'admin.admin_unidades_medidas', 'admin.admin_clientes', 'admin.admin_proveedores', 'admin.admin_bodega', 'admin.admin_rutas', 'admin.admin_vehiculos', 'admin.admin_roles', 'admin.admin_usuarios', 'admin.admin_empresas', 'admin.admin_metodos_pago', 'admin.admin_tipos_gasto', 'admin.admin_subcategorias', 'admin.admin_movimientos_inventario'] %}
+            {% set herramientas_active = ep in ['admin.admin_bitacora', 'admin.config_visibilidad', 'admin.config_general', 'admin.admin_backup'] or 'bitacora' in ep or 'config_' in ep or 'backup' in ep %}
+
+            <!-- SECCIÓN: PRINCIPAL -->
+            <div class="sidebar-section-label">Principal</div>
+            <a class="nav-link {% if ep == 'admin.admin_dashboard' %}active{% endif %}"
+                href="{{ url_for('admin.admin_dashboard') }}" data-tooltip="Inicio / Dashboard">
+                <i class="bi bi-speedometer2"></i> <span>Inicio</span>
             </a>
 
-            <!-- Ventas -->
-            <div class="has-submenu {% if 'ventas' in request.endpoint or 'cuentascobrar' in request.endpoint %}active{% endif %}"
-                data-tooltip="Ventas">
+            <!-- SECCIÓN: OPERACIÓN -->
+            <div class="sidebar-section-label">Operación</div>
+
+            <!-- Ventas y Cobros -->
+            <div class="has-submenu {% if ventas_active %}active{% endif %}"
+                data-tooltip="Ventas y Cobros">
                 <a class="nav-link submenu-toggle-btn" href="#ventas-submenu">
-                    <i class="bi bi-cart4"></i> <span>Ventas</span>
+                    <i class="bi bi-cart4"></i> <span>Ventas y Cobros</span>
                     <i class="bi bi-chevron-right submenu-toggle ms-auto"></i>
                 </a>
-                <div class="submenu {% if 'ventas' in request.endpoint or 'cuentascobrar' in request.endpoint %}show{% endif %}"
-                    id="ventas-submenu">
-                    <a class="nav-link {% if request.endpoint == 'admin.admin_ventas_salidas' %}active{% endif %}"
+                <div class="submenu {% if ventas_active %}show{% endif %}" id="ventas-submenu">
+                    <a class="nav-link {% if ep == 'admin.admin_ventas_salidas' %}active{% endif %}"
                         href="{{ url_for('admin.admin_ventas_salidas') }}">
-                        <i class="bi bi-list-ul"></i> Ventas
+                        <i class="bi bi-bag-check"></i> Gestión de Ventas
                     </a>
-                    <a class="nav-link {% if request.endpoint == 'admin.admin_clientes_anticipos' %}active{% endif %}"
+                    <a class="nav-link {% if ep == 'admin.admin_facturas_ventas' %}active{% endif %}"
+                        href="{{ url_for('admin.admin_facturas_ventas') }}">
+                        <i class="bi bi-receipt"></i> Facturas (Local y Rutas)
+                    </a>
+                    <a class="nav-link {% if ep == 'admin.admin_pedidos_venta' %}active{% endif %}"
+                        href="{{ url_for('admin.admin_pedidos_venta') }}">
+                        <i class="bi bi-cart-check"></i> Pedidos de Clientes
+                    </a>
+                    <a class="nav-link {% if ep == 'admin.admin_clientes_anticipos' %}active{% endif %}"
                         href="{{ url_for('admin.admin_clientes_anticipos') }}">
-                        <i class="bi bi-cash-coin"></i> Anticipos Clientes
+                        <i class="bi bi-cash-coin"></i> Anticipos de Clientes
                     </a>
-                    <a class="nav-link {% if request.endpoint == 'admin.admin_monitoreo_vendedores' %}active{% endif %}"
-                        href="{{ url_for('admin.admin_monitoreo_vendedores') }}">
-                        <i class="bi bi-people"></i> Monitoreo Vendedores
-                    </a>
-                    <a class="nav-link {% if request.endpoint == 'admin.admin_cuentascobrar' %}active{% endif %}"
+                    <a class="nav-link {% if ep == 'admin.admin_cuentascobrar' %}active{% endif %}"
                         href="{{ url_for('admin.admin_cuentascobrar') }}">
                         <i class="bi bi-wallet2"></i> Cuentas por Cobrar
                     </a>
-                    <a class="nav-link {% if request.endpoint == 'admin.admin_pedidos_venta' %}active{% endif %}"
-                        href="{{ url_for('admin.admin_pedidos_venta') }}">
-                        <i class="bi bi-cart-check"></i> Pedidos Clientes
-                    </a>
-                    <a class="nav-link {% if request.endpoint == 'admin.admin_asignacion_rutas' %}active{% endif %}"
+                </div>
+            </div>
+
+            <!-- Rutas y Vendedores -->
+            <div class="has-submenu {% if rutas_active %}active{% endif %}"
+                data-tooltip="Rutas y Vendedores">
+                <a class="nav-link submenu-toggle-btn" href="#rutas-submenu">
+                    <i class="bi bi-truck"></i> <span>Rutas y Vendedores</span>
+                    <i class="bi bi-chevron-right submenu-toggle ms-auto"></i>
+                </a>
+                <div class="submenu {% if rutas_active %}show{% endif %}" id="rutas-submenu">
+                    <a class="nav-link {% if ep == 'admin.admin_asignacion_rutas' %}active{% endif %}"
                         href="{{ url_for('admin.admin_asignacion_rutas') }}">
-                        <i class="bi bi-geo-alt"></i> Rutas
+                        <i class="bi bi-geo-alt"></i> Asignación de Rutas
                     </a>
-                    <a class="nav-link {% if request.endpoint == 'admin.admin_facturas_ventas' %}active{% endif %}"
-                        href="{{ url_for('admin.admin_facturas_ventas') }}">
-                        <i class="bi bi-receipt"></i> Facturas de Ventas
-                    </a>
-                    <a class="nav-link {% if request.endpoint == 'admin.admin_cruce_cuentas' %}active{% endif %}"
-                        href="{{ url_for('admin.admin_cruce_cuentas') }}">
-                        <i class="bi bi-arrow-left-right"></i> Cruce de Cuentas
+                    <a class="nav-link {% if ep == 'admin.admin_monitoreo_vendedores' %}active{% endif %}"
+                        href="{{ url_for('admin.admin_monitoreo_vendedores') }}">
+                        <i class="bi bi-people"></i> Monitoreo de Vendedores
                     </a>
                 </div>
             </div>
 
             <!-- Compras y Gastos -->
-            <div class="has-submenu {% if 'compras' in request.endpoint or 'cuentas_por_pagar' in request.endpoint or 'gastos' in request.endpoint %}active{% endif %}"
+            <div class="has-submenu {% if compras_active %}active{% endif %}"
                 data-tooltip="Compras y Gastos">
                 <a class="nav-link submenu-toggle-btn" href="#compras-submenu">
-                    <i class="bi bi-tags"></i> <span>Compras y Gastos</span>
+                    <i class="bi bi-bag-plus"></i> <span>Compras y Gastos</span>
                     <i class="bi bi-chevron-right submenu-toggle ms-auto"></i>
                 </a>
-                <div class="submenu {% if 'compras' in request.endpoint or 'cuentas_por_pagar' in request.endpoint or 'gastos' in request.endpoint %}show{% endif %}"
-                    id="compras-submenu">
-                    <a class="nav-link {% if request.endpoint == 'admin.admin_compras_entradas' %}active{% endif %}"
+                <div class="submenu {% if compras_active %}show{% endif %}" id="compras-submenu">
+                    <a class="nav-link {% if ep == 'admin.admin_compras_entradas' %}active{% endif %}"
                         href="{{ url_for('admin.admin_compras_entradas') }}">
-                        <i class="bi bi-list-ul"></i> Compras
+                        <i class="bi bi-box-arrow-in-down"></i> Compras a Proveedores
                     </a>
-                    <a class="nav-link {% if request.endpoint == 'admin.admin_cuentas_por_pagar' %}active{% endif %}"
+                    <a class="nav-link {% if ep == 'admin.admin_cuentas_por_pagar' %}active{% endif %}"
                         href="{{ url_for('admin.admin_cuentas_por_pagar') }}">
-                        <i class="bi bi-wallet2"></i> Cuentas por Pagar
+                        <i class="bi bi-credit-card-2-back"></i> Cuentas por Pagar
                     </a>
-                    <a class="nav-link {% if request.endpoint in ['admin.admin_gastos_operativos', 'admin.registrar_gasto'] %}active{% endif %}"
+                    <a class="nav-link {% if ep in ['admin.admin_gastos_operativos', 'admin.registrar_gasto'] %}active{% endif %}"
                         href="{{ url_for('admin.admin_gastos_operativos') }}">
-                        <i class="bi bi-file-earmark-text"></i> Control de Gastos
-                    </a>
-                    <a class="nav-link {% if request.endpoint == 'admin.admin_cruce_cuentas' %}active{% endif %}"
-                        href="{{ url_for('admin.admin_cruce_cuentas') }}">
-                        <i class="bi bi-arrow-left-right"></i> Cruce de Cuentas
+                        <i class="bi bi-file-earmark-text"></i> Gastos Operativos
                     </a>
                 </div>
             </div>
 
-            <!-- Cruce de Cuentas (Acceso Rápido Directo) -->
-            <a class="nav-link {% if request.endpoint == 'admin.admin_cruce_cuentas' %}active{% endif %}"
+            <!-- Balance de Caja -->
+            <a class="nav-link {% if ep.startswith('admin.admin_caja') %}active{% endif %}"
+                href="{{ url_for('admin.admin_caja') }}" data-tooltip="Balance de Caja">
+                <i class="bi bi-cash-stack"></i> <span>Balance de Caja</span>
+            </a>
+
+            <!-- Cruce de Cuentas -->
+            <a class="nav-link {% if ep.startswith('admin.admin_cruce_cuentas') %}active{% endif %}"
                 href="{{ url_for('admin.admin_cruce_cuentas') }}" data-tooltip="Cruce de Cuentas">
                 <i class="bi bi-arrow-left-right"></i> <span>Cruce de Cuentas</span>
             </a>
 
             <!-- Bodega e Inventario -->
-            <div class="has-submenu {% if 'bodega' in request.endpoint and request.endpoint != 'admin.admin_bodega' %}active{% endif %}"
+            <div class="has-submenu {% if bodega_active %}active{% endif %}"
                 data-tooltip="Bodega e Inventario">
                 <a class="nav-link submenu-toggle-btn" href="#bodega-submenu">
-                    <i class="bi bi-house-door"></i> <span>Bodega e Inventario</span>
+                    <i class="bi bi-box-seam"></i> <span>Bodega e Inventario</span>
                     <i class="bi bi-chevron-right submenu-toggle ms-auto"></i>
                 </a>
-                <div class="submenu {% if 'bodega' in request.endpoint and request.endpoint != 'admin.admin_bodega' %}show{% endif %}"
-                    id="bodega-submenu">
-                    <a class="nav-link {% if request.endpoint == 'bodega.bodega_dashboard' %}active{% endif %}"
+                <div class="submenu {% if bodega_active %}show{% endif %}" id="bodega-submenu">
+                    <a class="nav-link {% if ep == 'bodega.bodega_dashboard' %}active{% endif %}"
                         href="{{ url_for('bodega.bodega_dashboard') }}">
-                        <i class="bi bi-clipboard-data"></i> Inventario
+                        <i class="bi bi-clipboard-data"></i> Panel de Inventario
                     </a>
-                    <a class="nav-link {% if request.endpoint == 'bodega.bodega_historial_movimientos' %}active{% endif %}"
+                    <a class="nav-link {% if ep == 'bodega.bodega_historial_movimientos' %}active{% endif %}"
                         href="{{ url_for('bodega.bodega_historial_movimientos') }}">
-                        <i class="bi bi-arrow-left-right"></i> Movimientos
+                        <i class="bi bi-clock-history"></i> Historial de Movimientos
                     </a>
                 </div>
             </div>
 
-            <!-- Caja de movimientos -->
-            <div class="has-submenu {% if 'caja' in request.endpoint %}active{% endif %}"
-                data-tooltip="Caja de Movimientos">
-                <a class="nav-link submenu-toggle-btn" href="#caja-submenu">
-                    <i class="bi bi-cash-stack"></i> <span>Caja de Movimientos</span>
-                    <i class="bi bi-chevron-right submenu-toggle ms-auto"></i>
-                </a>
-                <div class="submenu {% if 'caja' in request.endpoint %}show{% endif %}" id="caja-submenu">
-                    <a class="nav-link {% if request.endpoint == 'admin.admin_caja' %}active{% endif %}"
-                        href="{{ url_for('admin.admin_caja') }}">
-                        <i class="bi bi-list-ul"></i> Movimientos de Caja
-                    </a>
-                </div>
-            </div>
-
-            <!-- Catálogos -->
-            <div class="has-submenu {% if request.endpoint in ['admin.admin_productos', 'admin.admin_categorias', 'admin.admin_unidades_medidas', 'admin.admin_clientes', 'admin.admin_proveedores', 'admin.admin_bodega', 'admin.admin_rutas', 'admin.admin_vehiculos', 'admin.admin_roles', 'admin.admin_usuarios', 'admin.admin_empresas', 'admin.admin_metodos_pago', 'admin.admin_tipos_gasto', 'admin.admin_subcategorias', 'admin.admin_movimientos_inventario'] %}active{% endif %}"
-                data-tooltip="Catálogos">
-                <a class="nav-link submenu-toggle-btn" href="#catalogos-submenu">
-                    <i class="bi bi-collection"></i> <span>Catálogos</span>
-                    <i class="bi bi-chevron-right submenu-toggle ms-auto"></i>
-                </a>
-                <div class="submenu {% if request.endpoint in ['admin.admin_productos', 'admin.admin_categorias', 'admin.admin_unidades_medidas', 'admin.admin_clientes', 'admin.admin_proveedores', 'admin.admin_bodega', 'admin.admin_rutas', 'admin.admin_vehiculos', 'admin.admin_roles', 'admin.admin_usuarios', 'admin.admin_empresas', 'admin.admin_metodos_pago', 'admin.admin_tipos_gasto', 'admin.admin_subcategorias', 'admin.admin_movimientos_inventario'] %}show{% endif %}"
-                    id="catalogos-submenu">
-                    <a class="nav-link {% if request.endpoint == 'admin.admin_productos' %}active{% endif %}"
-                        href="{{ url_for('admin.admin_productos') }}">
-                        <i class="bi bi-list-ul"></i> Productos
-                    </a>
-                    <a class="nav-link {% if request.endpoint == 'admin.admin_categorias' %}active{% endif %}"
-                        href="{{ url_for('admin.admin_categorias') }}">
-                        <i class="bi bi-tags"></i> Categorías de Productos
-                    </a>
-                    <a class="nav-link {% if request.endpoint == 'admin.admin_unidades_medidas' %}active{% endif %}"
-                        href="{{ url_for('admin.admin_unidades_medidas') }}">
-                        <i class="bi bi-rulers"></i> Unidades de Medida
-                    </a>
-                    <a class="nav-link {% if request.endpoint == 'admin.admin_clientes' %}active{% endif %}"
-                        href="{{ url_for('admin.admin_clientes') }}">
-                        <i class="bi bi-people"></i> Clientes
-                    </a>
-                    <a class="nav-link {% if request.endpoint == 'admin.admin_proveedores' %}active{% endif %}"
-                        href="{{ url_for('admin.admin_proveedores') }}">
-                        <i class="bi bi-people"></i> Proveedores
-                    </a>
-                    <a class="nav-link {% if request.endpoint == 'admin.admin_bodega' %}active{% endif %}"
-                        href="{{ url_for('admin.admin_bodega') }}">
-                        <i class="bi bi-building"></i> Bodegas
-                    </a>
-                    <a class="nav-link {% if request.endpoint == 'admin.admin_rutas' %}active{% endif %}"
-                        href="{{ url_for('admin.admin_rutas') }}">
-                        <i class="bi bi-geo-alt"></i> Rutas
-                    </a>
-                    <a class="nav-link {% if request.endpoint == 'admin.admin_vehiculos' %}active{% endif %}"
-                        href="{{ url_for('admin.admin_vehiculos') }}">
-                        <i class="bi bi-truck"></i> Vehículos
-                    </a>
-                    <a class="nav-link {% if request.endpoint == 'admin.admin_roles' %}active{% endif %}"
-                        href="{{ url_for('admin.admin_roles') }}">
-                        <i class="bi bi-shield-lock"></i> Roles
-                    </a>
-                    <a class="nav-link {% if request.endpoint == 'admin.admin_usuarios' %}active{% endif %}"
-                        href="{{ url_for('admin.admin_usuarios') }}">
-                        <i class="bi bi-people"></i> Usuarios
-                    </a>
-                    <a class="nav-link {% if request.endpoint == 'admin.admin_empresas' %}active{% endif %}"
-                        href="{{ url_for('admin.admin_empresas') }}">
-                        <i class="bi bi-building"></i> Empresas
-                    </a>
-                    <a class="nav-link {% if request.endpoint == 'admin.admin_metodos_pago' %}active{% endif %}"
-                        href="{{ url_for('admin.admin_metodos_pago') }}">
-                        <i class="bi bi-credit-card"></i> Métodos de Pago
-                    </a>
-                    <a class="nav-link {% if request.endpoint == 'admin.admin_tipos_gasto' %}active{% endif %}"
-                        href="{{ url_for('admin.admin_tipos_gasto') }}">
-                        <i class="bi bi-list-ul"></i> Tipos de Gastos
-                    </a>
-                    <a class="nav-link {% if request.endpoint == 'admin.admin_subcategorias' %}active{% endif %}"
-                        href="{{ url_for('admin.admin_subcategorias') }}">
-                        <i class="bi bi-tags-fill"></i> Subcategorías de Gastos
-                    </a>
-                    <a class="nav-link {% if request.endpoint == 'admin.admin_movimientos_inventario' %}active{% endif %}"
-                        href="{{ url_for('admin.admin_movimientos_inventario') }}">
-                        <i class="bi bi-arrow-left-right"></i> Movimientos de Inventario
-                    </a>
-                </div>
-            </div>
+            <!-- SECCIÓN: ANÁLISIS Y CONTROL -->
+            <div class="sidebar-section-label">Análisis y Control</div>
 
             <!-- Reportes -->
-            <div class="has-submenu {% if 'reporte' in request.endpoint or request.endpoint == 'admin.reportes' %}active{% endif %}"
+            <div class="has-submenu {% if reportes_active %}active{% endif %}"
                 data-tooltip="Reportes">
                 <a class="nav-link submenu-toggle-btn" href="#reportes-submenu">
                     <i class="bi bi-bar-chart-line"></i> <span>Reportes</span>
                     <i class="bi bi-chevron-right submenu-toggle ms-auto"></i>
                 </a>
-                <div class="submenu {% if 'reporte' in request.endpoint or request.endpoint == 'admin.reportes' %}show{% endif %}"
-                    id="reportes-submenu">
-                    <!-- Panel General -->
-                    <a class="nav-link {% if request.endpoint == 'admin.reportes' %}active{% endif %}"
+                <div class="submenu {% if reportes_active %}show{% endif %}" id="reportes-submenu">
+                    <a class="nav-link {% if ep == 'admin.reportes' %}active{% endif %}"
                         href="{{ url_for('admin.reportes') }}">
                         <i class="bi bi-grid-fill"></i> Panel de Reportes
                     </a>
 
-                    <!-- Finanzas y Ventas -->
-                    <div class="submenu-heading"><i class="bi bi-bank"></i> Finanzas & Ventas</div>
-                    <a class="nav-link {% if request.endpoint == 'admin.reporte_diario' %}active{% endif %}"
+                    <div class="submenu-heading"><i class="bi bi-bank"></i> Finanzas y Ventas</div>
+                    <a class="nav-link {% if ep == 'admin.reporte_diario' %}active{% endif %}"
                         href="{{ url_for('admin.reporte_diario') }}">
                         <i class="bi bi-calendar-check"></i> Resumen Diario
                     </a>
-                    <a class="nav-link {% if request.endpoint == 'admin.reporte_ventas' %}active{% endif %}"
+                    <a class="nav-link {% if ep == 'admin.reporte_ventas' %}active{% endif %}"
                         href="{{ url_for('admin.reporte_ventas') }}">
                         <i class="bi bi-graph-up"></i> Ventas Generales
                     </a>
-                    <a class="nav-link {% if request.endpoint == 'admin.reporte_categoria_ventas' %}active{% endif %}"
+                    <a class="nav-link {% if ep == 'admin.reporte_categoria_ventas' %}active{% endif %}"
                         href="{{ url_for('admin.reporte_categoria_ventas') }}">
                         <i class="bi bi-cart-check"></i> Ventas por Categoría
                     </a>
-                    <a class="nav-link {% if request.endpoint == 'admin.reporte_gastos_categorias' %}active{% endif %}"
-                        href="{{ url_for('admin.reporte_gastos_categorias') }}">
-                        <i class="bi bi-pie-chart-fill"></i> Gastos por Categoría
-                    </a>
-                    <a class="nav-link {% if request.endpoint == 'admin.reporte_utilidad_ventas' %}active{% endif %}"
+                    <a class="nav-link {% if ep == 'admin.reporte_utilidad_ventas' %}active{% endif %}"
                         href="{{ url_for('admin.reporte_utilidad_ventas') }}">
                         <i class="bi bi-wallet2"></i> Utilidades y Márgenes
                     </a>
-                    <a class="nav-link {% if request.endpoint == 'admin.reporte_cartera' %}active{% endif %}"
+                    <a class="nav-link {% if ep == 'admin.reporte_cartera' %}active{% endif %}"
                         href="{{ url_for('admin.reporte_cartera') }}">
                         <i class="bi bi-file-earmark-person"></i> Cartera por Cobrar
                     </a>
-                    <a class="nav-link {% if request.endpoint == 'admin.reporte_cxp' %}active{% endif %}"
+                    <a class="nav-link {% if ep == 'admin.reporte_cxp' %}active{% endif %}"
                         href="{{ url_for('admin.reporte_cxp') }}">
                         <i class="bi bi-credit-card-2-back"></i> Cuentas por Pagar (CxP)
                     </a>
-                    <a class="nav-link {% if request.endpoint == 'admin.reporte_flujo_caja' %}active{% endif %}"
-                        href="{{ url_for('admin.reporte_flujo_caja') }}">
-                        <i class="bi bi-cash-stack"></i> Flujo de Caja
-                    </a>
-                    <a class="nav-link {% if request.endpoint == 'admin.reporte_estado_resultados' %}active{% endif %}"
-                        href="{{ url_for('admin.reporte_estado_resultados') }}">
-                        <i class="bi bi-pie-chart"></i> Estado de Resultados
-                    </a>
-                    <a class="nav-link {% if request.endpoint == 'admin.reporte_categoria_compras' %}active{% endif %}"
+                    <a class="nav-link {% if ep == 'admin.reporte_categoria_compras' %}active{% endif %}"
                         href="{{ url_for('admin.reporte_categoria_compras') }}">
                         <i class="bi bi-bag-plus"></i> Compras por Categoría
                     </a>
-
-                    <!-- Operaciones en Ruta -->
-                    <div class="submenu-heading"><i class="bi bi-truck"></i> Operaciones en Ruta</div>
-                    <a class="nav-link {% if request.endpoint == 'admin.reporte_competencia_vendedores' %}active{% endif %}"
-                        href="{{ url_for('admin.reporte_competencia_vendedores') }}">
-                        <i class="bi bi-trophy"></i> Competencia / Ranking
+                    <a class="nav-link {% if ep == 'admin.reporte_gastos_categorias' %}active{% endif %}"
+                        href="{{ url_for('admin.reporte_gastos_categorias') }}">
+                        <i class="bi bi-pie-chart-fill"></i> Gastos por Categoría
                     </a>
-                    <a class="nav-link {% if request.endpoint == 'admin.reporte_conciliacion_monetaria' %}active{% endif %}"
+                    <a class="nav-link {% if ep == 'admin.reporte_flujo_caja' %}active{% endif %}"
+                        href="{{ url_for('admin.reporte_flujo_caja') }}">
+                        <i class="bi bi-cash-stack"></i> Flujo de Caja
+                    </a>
+                    <a class="nav-link {% if ep == 'admin.reporte_estado_resultados' %}active{% endif %}"
+                        href="{{ url_for('admin.reporte_estado_resultados') }}">
+                        <i class="bi bi-pie-chart"></i> Estado de Resultados
+                    </a>
+
+                    <div class="submenu-heading"><i class="bi bi-truck"></i> Rutas y Vendedores</div>
+                    <a class="nav-link {% if ep == 'admin.reporte_competencia_vendedores' %}active{% endif %}"
+                        href="{{ url_for('admin.reporte_competencia_vendedores') }}">
+                        <i class="bi bi-trophy"></i> Ranking de Vendedores
+                    </a>
+                    <a class="nav-link {% if ep == 'admin.reporte_conciliacion_monetaria' %}active{% endif %}"
                         href="{{ url_for('admin.reporte_conciliacion_monetaria') }}">
                         <i class="bi bi-currency-exchange"></i> Conciliación Monetaria
                     </a>
-                    <a class="nav-link {% if request.endpoint == 'admin.reporte_consolidado_carga_ventas' %}active{% endif %}"
+                    <a class="nav-link {% if ep == 'admin.reporte_consolidado_carga_ventas' %}active{% endif %}"
                         href="{{ url_for('admin.reporte_consolidado_carga_ventas') }}">
                         <i class="bi bi-intersect"></i> Carga vs Ventas
                     </a>
 
-                    <!-- Inventarios y Almacén -->
                     <div class="submenu-heading"><i class="bi bi-box-seam"></i> Inventarios</div>
-                    <a class="nav-link {% if request.endpoint == 'admin.reporte_inventario' %}active{% endif %}"
+                    <a class="nav-link {% if ep == 'admin.reporte_inventario' %}active{% endif %}"
                         href="{{ url_for('admin.reporte_inventario') }}">
                         <i class="bi bi-box-seam"></i> Inventario General
                     </a>
-                    <a class="nav-link {% if request.endpoint == 'admin.reporte_kardex' %}active{% endif %}"
+                    <a class="nav-link {% if ep == 'admin.reporte_kardex' %}active{% endif %}"
                         href="{{ url_for('admin.reporte_kardex') }}">
-                        <i class="bi bi-arrow-down-up"></i> Kardex Movimientos
+                        <i class="bi bi-arrow-down-up"></i> Kardex de Movimientos
                     </a>
-                    <a class="nav-link {% if request.endpoint == 'admin.reporte_rotacion_productos' %}active{% endif %}"
+                    <a class="nav-link {% if ep == 'admin.reporte_rotacion_productos' %}active{% endif %}"
                         href="{{ url_for('admin.reporte_rotacion_productos') }}">
                         <i class="bi bi-arrow-repeat"></i> Rotación de Productos
                     </a>
 
-                    <!-- Logística y Proveedores -->
-                    <div class="submenu-heading"><i class="bi bi-car-front"></i> Logística & Flota</div>
-                    <a class="nav-link {% if request.endpoint == 'admin.reporte_gastos_vehiculos' %}active{% endif %}"
+                    <div class="submenu-heading"><i class="bi bi-car-front"></i> Logística y Flota</div>
+                    <a class="nav-link {% if ep == 'admin.reporte_gastos_vehiculos' %}active{% endif %}"
                         href="{{ url_for('admin.reporte_gastos_vehiculos') }}">
                         <i class="bi bi-car-front"></i> Gastos por Vehículo
                     </a>
-                    <a class="nav-link {% if request.endpoint == 'admin.reporte_compras_cargas' %}active{% endif %}"
+                    <a class="nav-link {% if ep == 'admin.reporte_compras_cargas' %}active{% endif %}"
                         href="{{ url_for('admin.reporte_compras_cargas') }}">
                         <i class="bi bi-shield-check"></i> Cargas y Compras Fábrica
-                    </a>
-
-                    <!-- Auditoría y Cumplimiento -->
-                    <div class="submenu-heading"><i class="bi bi-shield-lock"></i> Auditoría Fiscal</div>
-                    <a class="nav-link {% if request.endpoint == 'admin.reporte_auditoria' %}active{% endif %}"
-                        href="{{ url_for('admin.reporte_auditoria') }}">
-                        <i class="bi bi-shield-lock-fill"></i> Centro de Auditoría
                     </a>
                 </div>
             </div>
 
-            <!-- Acceso Directo a Centro de Auditoría -->
-            <a class="nav-link {% if request.endpoint == 'admin.reporte_auditoria' %}active{% endif %}"
+            <!-- Auditoría Fiscal -->
+            <a class="nav-link {% if ep == 'admin.reporte_auditoria' %}active{% endif %}"
                 href="{{ url_for('admin.reporte_auditoria') }}" data-tooltip="Auditoría Fiscal">
                 <i class="bi bi-shield-lock-fill"></i> <span>Auditoría Fiscal</span>
             </a>
 
-            <!-- Herramientas -->
-            <div class="has-submenu {% if 'bitacora' in request.endpoint or 'config' in request.endpoint %}active{% endif %}"
-                data-tooltip="Herramientas">
-                <a class="nav-link submenu-toggle-btn" href="#herramientas-submenu">
-                    <i class="bi bi-tools"></i> <span>Herramientas</span>
+            <!-- SECCIÓN: ADMINISTRACIÓN -->
+            <div class="sidebar-section-label">Administración</div>
+
+            <!-- Catálogos -->
+            <div class="has-submenu {% if catalogos_active %}active{% endif %}"
+                data-tooltip="Catálogos">
+                <a class="nav-link submenu-toggle-btn" href="#catalogos-submenu">
+                    <i class="bi bi-collection"></i> <span>Catálogos</span>
                     <i class="bi bi-chevron-right submenu-toggle ms-auto"></i>
                 </a>
-                <div class="submenu {% if 'bitacora' in request.endpoint or 'config' in request.endpoint %}show{% endif %}"
-                    id="herramientas-submenu">
-                    <a class="nav-link {% if request.endpoint == 'admin.admin_bitacora' %}active{% endif %}"
-                        href="{{ url_for('admin.admin_bitacora') }}">
-                        <i class="bi bi-clipboard-check"></i> Bitácora
+                <div class="submenu {% if catalogos_active %}show{% endif %}" id="catalogos-submenu">
+                    <div class="submenu-heading"><i class="bi bi-box-seam"></i> Productos e Inventario</div>
+                    <a class="nav-link {% if ep == 'admin.admin_productos' %}active{% endif %}"
+                        href="{{ url_for('admin.admin_productos') }}">
+                        <i class="bi bi-box"></i> Productos
                     </a>
-                    <a class="nav-link {% if request.endpoint == 'admin.config_visibilidad' %}active{% endif %}"
-                        href="{{ url_for('admin.config_visibilidad') }}">
-                        <i class="bi bi-gear"></i> Configuración de Clientes
+                    <a class="nav-link {% if ep == 'admin.admin_categorias' %}active{% endif %}"
+                        href="{{ url_for('admin.admin_categorias') }}">
+                        <i class="bi bi-tags"></i> Categorías de Productos
                     </a>
-                    <a class="nav-link {% if request.endpoint == 'admin.config_general' %}active{% endif %}"
+                    <a class="nav-link {% if ep == 'admin.admin_unidades_medidas' %}active{% endif %}"
+                        href="{{ url_for('admin.admin_unidades_medidas') }}">
+                        <i class="bi bi-rulers"></i> Unidades de Medida
+                    </a>
+                    <a class="nav-link {% if ep == 'admin.admin_bodega' %}active{% endif %}"
+                        href="{{ url_for('admin.admin_bodega') }}">
+                        <i class="bi bi-building"></i> Bodegas
+                    </a>
+                    <a class="nav-link {% if ep == 'admin.admin_movimientos_inventario' %}active{% endif %}"
+                        href="{{ url_for('admin.admin_movimientos_inventario') }}">
+                        <i class="bi bi-arrow-left-right"></i> Tipos de Movimientos
+                    </a>
+
+                    <div class="submenu-heading"><i class="bi bi-truck"></i> Comercial y Logística</div>
+                    <a class="nav-link {% if ep == 'admin.admin_clientes' %}active{% endif %}"
+                        href="{{ url_for('admin.admin_clientes') }}">
+                        <i class="bi bi-people"></i> Clientes
+                    </a>
+                    <a class="nav-link {% if ep == 'admin.admin_proveedores' %}active{% endif %}"
+                        href="{{ url_for('admin.admin_proveedores') }}">
+                        <i class="bi bi-briefcase"></i> Proveedores
+                    </a>
+                    <a class="nav-link {% if ep == 'admin.admin_rutas' %}active{% endif %}"
+                        href="{{ url_for('admin.admin_rutas') }}">
+                        <i class="bi bi-signpost-split"></i> Catálogo de Rutas
+                    </a>
+                    <a class="nav-link {% if ep == 'admin.admin_vehiculos' %}active{% endif %}"
+                        href="{{ url_for('admin.admin_vehiculos') }}">
+                        <i class="bi bi-truck"></i> Vehículos
+                    </a>
+
+                    <div class="submenu-heading"><i class="bi bi-cash-coin"></i> Finanzas y Gastos</div>
+                    <a class="nav-link {% if ep == 'admin.admin_metodos_pago' %}active{% endif %}"
+                        href="{{ url_for('admin.admin_metodos_pago') }}">
+                        <i class="bi bi-credit-card"></i> Métodos de Pago
+                    </a>
+                    <a class="nav-link {% if ep == 'admin.admin_tipos_gasto' %}active{% endif %}"
+                        href="{{ url_for('admin.admin_tipos_gasto') }}">
+                        <i class="bi bi-list-ul"></i> Tipos de Gasto
+                    </a>
+                    <a class="nav-link {% if ep == 'admin.admin_subcategorias' %}active{% endif %}"
+                        href="{{ url_for('admin.admin_subcategorias') }}">
+                        <i class="bi bi-tags-fill"></i> Subcategorías de Gasto
+                    </a>
+
+                    <div class="submenu-heading"><i class="bi bi-shield-lock"></i> Seguridad y Empresa</div>
+                    <a class="nav-link {% if ep == 'admin.admin_usuarios' %}active{% endif %}"
+                        href="{{ url_for('admin.admin_usuarios') }}">
+                        <i class="bi bi-person-gear"></i> Usuarios
+                    </a>
+                    <a class="nav-link {% if ep == 'admin.admin_roles' %}active{% endif %}"
+                        href="{{ url_for('admin.admin_roles') }}">
+                        <i class="bi bi-shield-lock"></i> Roles
+                    </a>
+                    <a class="nav-link {% if ep == 'admin.admin_empresas' %}active{% endif %}"
+                        href="{{ url_for('admin.admin_empresas') }}">
+                        <i class="bi bi-buildings"></i> Empresas
+                    </a>
+                </div>
+            </div>
+
+            <!-- Sistema y Herramientas -->
+            <div class="has-submenu {% if herramientas_active %}active{% endif %}"
+                data-tooltip="Sistema y Herramientas">
+                <a class="nav-link submenu-toggle-btn" href="#herramientas-submenu">
+                    <i class="bi bi-gear"></i> <span>Sistema</span>
+                    <i class="bi bi-chevron-right submenu-toggle ms-auto"></i>
+                </a>
+                <div class="submenu {% if herramientas_active %}show{% endif %}" id="herramientas-submenu">
+                    <a class="nav-link {% if ep == 'admin.config_general' %}active{% endif %}"
                         href="{{ url_for('admin.config_general') }}">
                         <i class="bi bi-sliders"></i> Configuración General
                     </a>
-                    <a class="nav-link {% if request.endpoint == 'admin.admin_backup' %}active{% endif %}"
+                    <a class="nav-link {% if ep == 'admin.config_visibilidad' %}active{% endif %}"
+                        href="{{ url_for('admin.config_visibilidad') }}">
+                        <i class="bi bi-eye"></i> Visibilidad (Cat. y Bodegas)
+                    </a>
+                    <a class="nav-link {% if ep == 'admin.admin_bitacora' %}active{% endif %}"
+                        href="{{ url_for('admin.admin_bitacora') }}">
+                        <i class="bi bi-clipboard-check"></i> Bitácora del Sistema
+                    </a>
+                    <a class="nav-link {% if ep == 'admin.admin_backup' %}active{% endif %}"
                         href="{{ url_for('admin.admin_backup') }}">
                         <i class="bi bi-database"></i> Respaldos del Sistema
                     </a>
@@ -1515,64 +1545,85 @@
             </div>
 
             {% elif current_user.rol == 'Vendedor' %}
-            <a class="nav-link {% if request.endpoint == 'vendedor.vendedor_dashboard' %}active{% endif %}"
-                href="{{ url_for('vendedor.vendedor_dashboard') }}" data-tooltip="Dashboard">
-                <i class="bi bi-speedometer2"></i> <span>Dashboard</span>
+            <!-- SECCIÓN: PRINCIPAL -->
+            <div class="sidebar-section-label">Principal</div>
+            <a class="nav-link {% if ep == 'vendedor.vendedor_dashboard' %}active{% endif %}"
+                href="{{ url_for('vendedor.vendedor_dashboard') }}" data-tooltip="Inicio">
+                <i class="bi bi-speedometer2"></i> <span>Inicio</span>
             </a>
-            <a class="nav-link {% if request.endpoint == 'vendedor.vendedor_mis_rutas' %}active{% endif %}"
+
+            <!-- SECCIÓN: MI JORNADA -->
+            <div class="sidebar-section-label">Mi Jornada</div>
+            <a class="nav-link {% if ep == 'vendedor.vendedor_mis_rutas' %}active{% endif %}"
                 href="{{ url_for('vendedor.vendedor_mis_rutas') }}" data-tooltip="Mi Ruta">
                 <i class="bi bi-signpost"></i> <span>Mi Ruta</span>
             </a>
-            <a class="nav-link {% if request.endpoint == 'vendedor.vendedor_clientes' %}active{% endif %}"
-                href="{{ url_for('vendedor.vendedor_clientes') }}" data-tooltip="Clientes">
-                <i class="bi bi-people"></i> <span>Clientes</span>
+            <a class="nav-link {% if ep == 'vendedor.vendedor_inventario' %}active{% endif %}"
+                href="{{ url_for('vendedor.vendedor_inventario') }}" data-tooltip="Inventario en Ruta">
+                <i class="bi bi-box-seam"></i> <span>Inventario en Ruta</span>
             </a>
-            <a class="nav-link {% if request.endpoint == 'vendedor.vendedor_inventario' %}active{% endif %}"
-                href="{{ url_for('vendedor.vendedor_inventario') }}" data-tooltip="Inventario Ruta">
-                <i class="bi bi-box-seam"></i> <span>Inventario Ruta</span>
+            <a class="nav-link {% if ep == 'vendedor.vendedor_clientes' %}active{% endif %}"
+                href="{{ url_for('vendedor.vendedor_clientes') }}" data-tooltip="Mis Clientes">
+                <i class="bi bi-people"></i> <span>Mis Clientes</span>
             </a>
-            <a class="nav-link {% if request.endpoint == 'vendedor.vendedor_ventas' %}active{% endif %}"
-                href="{{ url_for('vendedor.vendedor_ventas') }}" data-tooltip="Ventas">
-                <i class="bi bi-receipt"></i> <span>Ventas</span>
+
+            <!-- SECCIÓN: VENTAS Y COBROS -->
+            <div class="sidebar-section-label">Ventas y Cobros</div>
+            <a class="nav-link {% if ep == 'vendedor.vendedor_ventas' %}active{% endif %}"
+                href="{{ url_for('vendedor.vendedor_ventas') }}" data-tooltip="Ventas del Día">
+                <i class="bi bi-receipt"></i> <span>Ventas del Día</span>
             </a>
-            <a class="nav-link {% if request.endpoint == 'vendedor.vendedor_abonos' %}active{% endif %}"
-                href="{{ url_for('vendedor.vendedor_abonos') }}" data-tooltip="Abonos Recibidos">
-                <i class="bi bi-cash-coin"></i> <span>Abonos Recibidos</span>
+            <a class="nav-link {% if ep == 'vendedor.vendedor_abonos' %}active{% endif %}"
+                href="{{ url_for('vendedor.vendedor_abonos') }}" data-tooltip="Cobros y Abonos">
+                <i class="bi bi-cash-coin"></i> <span>Cobros y Abonos</span>
             </a>
-            <a class="nav-link {% if request.endpoint == 'vendedor.vendedor_gastos' %}active{% endif %}"
-                href="{{ url_for('vendedor.vendedor_gastos') }}" data-tooltip="Gastos">
-                <i class="bi bi-file-earmark-text"></i> <span>Gastos</span>
+
+            <!-- SECCIÓN: CAJA Y GASTOS -->
+            <div class="sidebar-section-label">Caja y Gastos</div>
+            <a class="nav-link {% if ep == 'vendedor.mis_movimientos_caja' %}active{% endif %}"
+                href="{{ url_for('vendedor.mis_movimientos_caja') }}" data-tooltip="Caja de Ruta">
+                <i class="bi bi-cash-stack"></i> <span>Caja de Ruta</span>
             </a>
-            <a class="nav-link {% if request.endpoint == 'vendedor.mis_movimientos_caja' %}active{% endif %}"
-                href="{{ url_for('vendedor.mis_movimientos_caja') }}" data-tooltip="Caja de Efectivo">
-                <i class="bi bi-cash-stack"></i> <span>Caja de Efectivo</span>
+            <a class="nav-link {% if ep == 'vendedor.vendedor_gastos' %}active{% endif %}"
+                href="{{ url_for('vendedor.vendedor_gastos') }}" data-tooltip="Gastos de Ruta">
+                <i class="bi bi-file-earmark-text"></i> <span>Gastos de Ruta</span>
             </a>
 
             {% elif current_user.rol == 'Bodega' %}
-            <a class="nav-link {% if request.endpoint == 'bodega.bodega_dashboard' %}active{% endif %}"
-                href="{{ url_for('bodega.bodega_dashboard') }}" data-tooltip="Dashboard">
-                <i class="bi bi-speedometer2"></i> <span>Dashboard</span>
+            <!-- SECCIÓN: PRINCIPAL -->
+            <div class="sidebar-section-label">Principal</div>
+            <a class="nav-link {% if ep == 'bodega.bodega_dashboard' %}active{% endif %}"
+                href="{{ url_for('bodega.bodega_dashboard') }}" data-tooltip="Panel de Bodega">
+                <i class="bi bi-speedometer2"></i> <span>Panel de Bodega</span>
             </a>
-            <a class="nav-link {% if request.endpoint == 'bodega.bodega_historial_movimientos' %}active{% endif %}"
-                href="{{ url_for('bodega.bodega_historial_movimientos') }}" data-tooltip="Inventario">
-                <i class="bi bi-box"></i> <span>Inventario</span>
+
+            <!-- SECCIÓN: INVENTARIO Y CARGAS -->
+            <div class="sidebar-section-label">Inventario y Cargas</div>
+            <a class="nav-link {% if ep == 'bodega.bodega_historial_movimientos' %}active{% endif %}"
+                href="{{ url_for('bodega.bodega_historial_movimientos') }}" data-tooltip="Historial de Movimientos">
+                <i class="bi bi-clock-history"></i> <span>Historial de Movimientos</span>
             </a>
-            <a class="nav-link {% if request.endpoint == 'admin.admin_pedidos_venta' %}active{% endif %}"
-                href="{{ url_for('admin.admin_pedidos_venta') }}" data-tooltip="Pedidos">
-                <i class="bi bi-cart-check"></i> <span>Pedidos</span>
-            </a>
-            <!--RECIBIR CARGAS-->
-            <a class="nav-link {% if request.endpoint == 'bodega.cargas_pendientes' %}active{% endif %}"
+            <a class="nav-link {% if ep == 'bodega.cargas_pendientes' %}active{% endif %}"
                 href="{{ url_for('bodega.cargas_pendientes') }}" data-tooltip="Recibir Cargas">
                 <i class="bi bi-truck"></i> <span>Recibir Cargas</span>
             </a>
-            <a class="nav-link {% if request.endpoint == 'admin.admin_crear_venta' %}active{% endif %}"
-                href="{{ url_for('admin.admin_crear_venta') }}" data-tooltip="Ventas">
-                <i class="bi bi-receipt"></i> <span>Ventas</span>
+
+            <!-- SECCIÓN: DESPACHO Y VENTAS -->
+            <div class="sidebar-section-label">Despacho y Ventas</div>
+            <a class="nav-link {% if ep == 'admin.admin_pedidos_venta' %}active{% endif %}"
+                href="{{ url_for('admin.admin_pedidos_venta') }}" data-tooltip="Pedidos de Clientes">
+                <i class="bi bi-cart-check"></i> <span>Pedidos de Clientes</span>
             </a>
-            <a class="nav-link {% if request.endpoint == 'bodega.bodega_reportes_avanzados' %}active{% endif %}"
-                href="{{ url_for('bodega.bodega_reportes_avanzados') }}" data-tooltip="Reportes Avanzados">
-                <i class="bi bi-bar-chart"></i> <span>Reportes Avanzados</span>
+            <a class="nav-link {% if ep == 'admin.admin_crear_venta' %}active{% endif %}"
+                href="{{ url_for('admin.admin_crear_venta') }}" data-tooltip="Nueva Venta">
+                <i class="bi bi-receipt"></i> <span>Nueva Venta</span>
+            </a>
+
+            <!-- SECCIÓN: ANÁLISIS -->
+            <div class="sidebar-section-label">Análisis</div>
+            <a class="nav-link {% if ep == 'bodega.bodega_reportes_avanzados' %}active{% endif %}"
+                href="{{ url_for('bodega.bodega_reportes_avanzados') }}" data-tooltip="Reportes de Bodega">
+                <i class="bi bi-bar-chart"></i> <span>Reportes de Bodega</span>
             </a>
             {% endif %}
         </div>
