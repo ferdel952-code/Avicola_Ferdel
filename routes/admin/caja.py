@@ -111,6 +111,10 @@ def admin_caja_aperturar():
         
         with get_db_cursor(commit=True) as cursor:
             cursor.execute("SELECT GET_LOCK('ferdel_caja_diaria_lock', 5) AS lck")
+            lock_row = cursor.fetchone()
+            if not lock_row or lock_row.get('lck') != 1:
+                flash('La caja está siendo procesada en este momento. Intente nuevamente.', 'warning')
+                return redirect(url_for('admin.admin_caja'))
             try:
                 # Verificar si ya hay apertura hoy
                 cursor.execute("""
@@ -133,7 +137,11 @@ def admin_caja_aperturar():
                     VALUES (NOW(), 'ENTRADA', %s, %s, 'APERTURA', %s, 'ACTIVO')
                 """, ("Apertura de caja", monto, current_user.id))
             finally:
-                cursor.execute("SELECT RELEASE_LOCK('ferdel_caja_diaria_lock')")
+                try:
+                    cursor.execute("SELECT RELEASE_LOCK('ferdel_caja_diaria_lock')")
+                    cursor.fetchone()
+                except Exception:
+                    pass
             
             flash(f'Caja aperturada con C${monto:.2f}', 'success')
             return redirect(url_for('admin.admin_caja'))
@@ -218,6 +226,10 @@ def admin_caja_cerrar():
         with get_db_cursor(commit=True) as cursor:
             fecha_actual = datetime.now().date()
             cursor.execute("SELECT GET_LOCK('ferdel_caja_diaria_lock', 5) AS lck")
+            lock_row = cursor.fetchone()
+            if not lock_row or lock_row.get('lck') != 1:
+                flash('La caja está siendo procesada en este momento. Intente nuevamente.', 'warning')
+                return redirect(url_for('admin.admin_caja'))
             try:
                 resumen = _obtener_estado_y_resumen_caja(cursor, fecha_actual)
 
@@ -249,7 +261,11 @@ def admin_caja_cerrar():
                     VALUES (NOW(), 'SALIDA', %s, %s, 'CIERRE', %s, 'ACTIVO')
                 """, ("Cierre de caja", saldo, current_user.id))
             finally:
-                cursor.execute("SELECT RELEASE_LOCK('ferdel_caja_diaria_lock')")
+                try:
+                    cursor.execute("SELECT RELEASE_LOCK('ferdel_caja_diaria_lock')")
+                    cursor.fetchone()
+                except Exception:
+                    pass
             
             flash(f'Caja cerrada. Saldo final: C${saldo:.2f}', 'success')
             return redirect(url_for('admin.admin_caja'))

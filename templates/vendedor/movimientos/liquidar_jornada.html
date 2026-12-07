@@ -208,7 +208,7 @@
                     <div class="alert alert-warning border-0 bg-warning bg-opacity-10 text-slate-800 rounded-3 p-3 mb-4 d-flex align-items-start gap-3">
                         <i class="fas fa-exclamation-triangle text-warning fa-lg mt-1"></i>
                         <div class="small">
-                            <strong>Aviso importante:</strong> Al confirmar la liquidación, el inventario sobrante retornará a la <strong>Bodega Central</strong> y se finalizará tu jornada activa. Si recaudaste efectivo, se te consultará si el dinero fue depositado en banco o si debe trasladarse a la caja física del local.
+                            <strong>Aviso importante:</strong> Al confirmar la liquidación, el inventario sobrante retornará a la <strong>Bodega Central</strong> y se finalizará tu jornada activa. Si recaudaste efectivo, se te consultará si fue depositado en banco o entregado en efectivo (solo como constancia en el cierre; el ingreso a la caja del local se registra manualmente en Balance de Caja).
                         </div>
                     </div>
 
@@ -328,7 +328,7 @@ document.addEventListener('DOMContentLoaded', function() {
                             </div>
                             
                             <p class="text-secondary small mb-3">
-                                Selecciona una opción para el destino del dinero:
+                                Indica el destino del dinero como constancia informativa para el cierre, PDF y ticket:
                             </p>
 
                             <div class="d-grid gap-2 mb-2">
@@ -338,23 +338,23 @@ document.addEventListener('DOMContentLoaded', function() {
                                         <i class="fas fa-university text-primary me-1"></i> Sí, el dinero fue depositado en banco
                                     </label>
                                     <div class="text-muted small ps-4 mt-1">
-                                        <i class="fas fa-shield-alt text-primary me-1"></i> El dinero <strong>NO</strong> se trasladará a la caja física del local.
+                                        <i class="fas fa-shield-alt text-primary me-1"></i> Quedará registrado como <strong>DEPOSITADO EN BANCO</strong> en el cierre y comprobantes.
                                     </div>
                                 </div>
 
                                 <div class="form-check p-3 border rounded-3 bg-white shadow-xs" style="cursor: pointer;" onclick="document.getElementById('radio_depositado_no').checked = true;">
                                     <input class="form-check-input ms-0 me-2" type="radio" name="swal_opcion_deposito" id="radio_depositado_no" value="no" checked>
                                     <label class="form-check-label fw-bold text-dark cursor-pointer" for="radio_depositado_no" style="cursor: pointer;">
-                                        <i class="fas fa-cash-register text-success me-1"></i> No, entregar a la caja física del local
+                                        <i class="fas fa-cash-register text-success me-1"></i> No, entregado en efectivo al local
                                     </label>
                                     <div class="text-muted small ps-4 mt-1">
-                                        Se registrará como entrada en la caja física del local.
+                                        Quedará registrado como <strong>ENTREGADO EN EFECTIVO</strong>. El ingreso a la caja del local se registra manualmente en Balance de Caja.
                                     </div>
                                 </div>
                             </div>
 
                             <div class="text-muted small mt-3" style="font-size: 0.76rem;">
-                                <i class="fas fa-info-circle me-1 text-info"></i> Los productos sobrantes se devolverán automáticamente a la Bodega Central.
+                                <i class="fas fa-info-circle me-1 text-info"></i> Los productos sobrantes se devolverán automáticamente a la Bodega Central. No se creará ningún movimiento automático en la caja del local.
                             </div>
                         </div>
                     `,

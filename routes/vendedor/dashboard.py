@@ -731,45 +731,30 @@ def vendedor_finalizar_ruta(id):
                     WHERE ID_Vehiculo = %s
                 """, (asignacion['ID_Vehiculo'],))
 
-            # 5. Si hay dinero acumulado, enviar a la caja principal como consolidado (si no fue depositado)
+            # 5. El efectivo de ruta NO se traslada automáticamente a caja_movimientos;
+            # el ingreso a la caja del local se registra manualmente en Balance de Caja.
             fue_depositado = request.form.get('dinero_depositado', 'no').strip().lower() in ['si', '1', 'true', 'yes']
-            
-            if monto_transferir > 0 and not fue_depositado:
-                cursor.execute("""
-                    SELECT ID_Movimiento 
-                    FROM caja_movimientos 
-                    WHERE Referencia_Documento IN (%s, %s) AND Estado = 'ACTIVO'
-                """, (f"RUTA-{id}", f"RUT-LIQ-{id}"))
-                ya_registrado = cursor.fetchone()
-                
-                if not ya_registrado:
-                    desc_dif = ""
-                    if cierre_existente:
-                        if abs(diferencia_cierre) <= 0.01:
-                            desc_dif = " (Caja Cuadrada)"
-                        elif diferencia_cierre > 0.01:
-                            desc_dif = f" (Sobrante: +C$ {diferencia_cierre:,.2f})"
-                        else:
-                            desc_dif = f" (Faltante: -C$ {abs(diferencia_cierre):,.2f})"
-                            
-                    descripcion = f"Consolidado de Ruta: {nombre_ruta} - Vendedor: {nombre_vendedor}{desc_dif}"
+            if cierre_existente and monto_transferir > 0:
+                dep_tag = " | [DEPOSITADO EN BANCO]" if fue_depositado else " | [ENTREGADO EN EFECTIVO]"
+                concepto_previo = cierre_existente.get('Concepto') or ''
+                if '[DEPOSITADO EN BANCO]' not in concepto_previo and '[ENTREGADO EN EFECTIVO]' not in concepto_previo:
                     cursor.execute("""
-                        INSERT INTO caja_movimientos 
-                        (Fecha, Tipo_Movimiento, Descripcion, Monto, Referencia_Documento, ID_Usuario, Estado)
-                        VALUES (NOW(), 'ENTRADA', %s, %s, %s, %s, 'ACTIVO')
-                    """, (descripcion, monto_transferir, f"RUTA-{id}", usuario_id))
+                        UPDATE movimientos_caja_ruta
+                        SET Concepto = CONCAT(SUBSTRING(Concepto, 1, 150), %s)
+                        WHERE ID_Asignacion = %s AND Tipo = 'CIERRE' AND Estado = 'ACTIVO'
+                    """, (dep_tag, id))
             
         if monto_transferir > 0:
             if fue_depositado:
-                flash(f'Ruta finalizada exitosamente. El dinero recaudado (C$ {monto_transferir:,.2f}) fue registrado como DEPOSITADO y no se trasladó a la caja del local.', 'success')
+                flash(f'Ruta finalizada exitosamente. El dinero recaudado (C$ {monto_transferir:,.2f}) quedó registrado como DEPOSITADO EN BANCO (sin movimiento automático en caja del local).', 'success')
             elif cierre_existente and diferencia_cierre > 0.01:
-                flash(f'Ruta finalizada exitosamente. Caja con SOBRANTE de C$ {diferencia_cierre:,.2f}. Se transfirieron C$ {monto_transferir:,.2f} a la caja del local.', 'success')
+                flash(f'Ruta finalizada exitosamente. Caja con SOBRANTE de C$ {diferencia_cierre:,.2f} (Total C$ {monto_transferir:,.2f}; el ingreso a la caja del local se registra manualmente en Balance de Caja).', 'success')
             elif cierre_existente and diferencia_cierre < -0.01:
-                flash(f'Ruta finalizada exitosamente. Caja con FALTANTE de C$ {abs(diferencia_cierre):,.2f}. Se transfirieron C$ {monto_transferir:,.2f} a la caja del local.', 'warning')
+                flash(f'Ruta finalizada exitosamente. Caja con FALTANTE de C$ {abs(diferencia_cierre):,.2f} (Total C$ {monto_transferir:,.2f}; el ingreso a la caja del local se registra manualmente en Balance de Caja).', 'warning')
             else:
-                flash(f'Ruta finalizada exitosamente. Se transfirieron C$ {monto_transferir:,.2f} a la caja del local.', 'success')
+                flash(f'Ruta finalizada exitosamente. Saldo de ruta: C$ {monto_transferir:,.2f} (el ingreso a la caja del local se registra manualmente en Balance de Caja).', 'success')
         else:
-            flash('Ruta finalizada exitosamente. No se registró traslado de efectivo (saldo de ruta en C$ 0.00).', 'info')
+            flash('Ruta finalizada exitosamente. Saldo de ruta en C$ 0.00.', 'info')
         
         return redirect(url_for('vendedor.vendedor_dashboard', download_pdf=id))
         

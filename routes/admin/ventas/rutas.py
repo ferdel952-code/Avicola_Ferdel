@@ -1072,20 +1072,6 @@ def finalizar_asignacion_ruta(id):
                 flash('Asignación no encontrada o ya finalizada', 'danger')
                 return redirect(url_for('admin.admin_asignacion_rutas'))
 
-            # Evitar liquidación duplicada en caja_movimientos
-            ref_liq = f"RUT-LIQ-{id}"
-            ref_ruta = f"RUTA-{id}"
-            cursor.execute("""
-                SELECT ID_Movimiento
-                FROM caja_movimientos
-                WHERE Referencia_Documento IN (%s, %s)
-                  AND Estado = 'ACTIVO'
-                LIMIT 1
-            """, (ref_liq, ref_ruta))
-            if cursor.fetchone():
-                flash('Esta asignación ya tiene una liquidación activa registrada en caja', 'danger')
-                return redirect(url_for('admin.admin_asignacion_rutas'))
-
             # Verificar si queda stock pendiente de devolución en inventario_ruta
             cursor.execute("""
                 SELECT COUNT(*) AS items_restantes, COALESCE(SUM(Cantidad), 0) AS cantidad_restante
@@ -1096,7 +1082,7 @@ def finalizar_asignacion_ruta(id):
             stock_restante_items = int(stock_info.get('items_restantes') or 0)
             stock_restante_cantidad = float(stock_info.get('cantidad_restante') or 0.0)
 
-            # Calcular efectivo real desde movimientos_caja_ruta (consistente con calcular_saldo_caja_ruta)
+            # Calcular efectivo real desde movimientos_caja_ruta solo para referencia informativa
             cursor.execute("""
                 SELECT
                     COALESCE(SUM(CASE WHEN Tipo = 'APERTURA' THEN Monto ELSE 0 END), 0) AS total_apertura,
@@ -1124,26 +1110,21 @@ def finalizar_asignacion_ruta(id):
                 WHERE ID_Asignacion = %s AND ID_Empresa = %s AND Estado = 'Activa'
             """, (id, empresa_id))
 
-            # Registrar el movimiento consolidado en caja_movimientos si hay efectivo que reportar
-            if total_consolidado > 0:
-                nombre_ruta = asignacion.get('Nombre_Ruta') or f"Asignación {id}"
-                descripcion = (
-                    f"Liquidación Ruta {nombre_ruta} - "
-                    f"(Apertura: C${apertura:.2f} + Ventas: C${ventas_efectivo:.2f} + "
-                    f"Abonos: C${abonos_efectivo:.2f} - Gastos: C${gastos:.2f})"
-                )
-
-                cursor.execute("""
-                    INSERT INTO caja_movimientos
-                    (Fecha, Tipo_Movimiento, Descripcion, Monto, Referencia_Documento, ID_Usuario, Estado)
-                    VALUES (NOW(), 'ENTRADA', %s, %s, %s, %s, 'ACTIVO')
-                """, (descripcion, total_consolidado, ref_liq, current_user.id))
+            # El efectivo de ruta NO se traslada automáticamente a caja_movimientos;
+            # el ingreso a la caja del local se registra manualmente en Balance de Caja.
 
             # Liberar el vehículo solo si ninguna otra asignación activa lo utiliza
             if asignacion['ID_Vehiculo']:
                 _liberar_vehiculo_si_libre(cursor, asignacion['ID_Vehiculo'], empresa_id, excluir_asignacion_id=id)
 
-        flash('Asignación finalizada exitosamente', 'success')
+        if total_consolidado > 0:
+            flash(
+                f'Asignación finalizada exitosamente. Saldo en efectivo de la ruta: C$ {total_consolidado:,.2f} '
+                f'(el ingreso a la caja del local debe registrarse manualmente en Balance de Caja).',
+                'success'
+            )
+        else:
+            flash('Asignación finalizada exitosamente', 'success')
         if stock_restante_items > 0 and stock_restante_cantidad > 0:
             flash(
                 f'Advertencia: Quedaron {stock_restante_items} producto(s) ({stock_restante_cantidad:g} unidades) '

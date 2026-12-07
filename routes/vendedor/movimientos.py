@@ -596,8 +596,10 @@ def vendedor_movimiento_liquidar_jornada():
                     obs_cierre = request.form.get('observacion_cierre', '').strip()
                     diferencia_cierre = round(monto_cierre_real - saldo_caja, 2)
                     
-                    dep_tag = " [DEPOSITADO EN BANCO]" if fue_depositado else ""
-                    concepto = f"Cierre de caja en liquidación - Diferencia: C$ {diferencia_cierre:,.2f}.{dep_tag} {obs_cierre}" if (obs_cierre or dep_tag) else f"Cierre de caja en liquidación - Diferencia: C$ {diferencia_cierre:,.2f}"
+                    dep_tag = ""
+                    if monto_cierre_real > 0:
+                        dep_tag = " [DEPOSITADO EN BANCO]" if fue_depositado else " [ENTREGADO EN EFECTIVO]"
+                    concepto = f"Cierre de caja en liquidación - Diferencia: C$ {diferencia_cierre:,.2f}.{dep_tag} {obs_cierre}".strip() if (obs_cierre or dep_tag) else f"Cierre de caja en liquidación - Diferencia: C$ {diferencia_cierre:,.2f}"
                     concepto = concepto[:200]
                     
                     cursor.execute("""
@@ -607,13 +609,15 @@ def vendedor_movimiento_liquidar_jornada():
                     """, (id_asignacion, user_id, concepto, monto_cierre_real, monto_cierre_real))
                     caja_cerrada = True
                 else:
-                    if fue_depositado:
-                        dep_tag = " | [DEPOSITADO EN BANCO]"
-                        cursor.execute("""
-                            UPDATE movimientos_caja_ruta 
-                            SET Concepto = CONCAT(SUBSTRING(Concepto, 1, 150), %s)
-                            WHERE ID_Asignacion = %s AND Tipo = 'CIERRE' AND Estado = 'ACTIVO'
-                        """, (dep_tag, id_asignacion))
+                    if monto_cierre_real > 0:
+                        dep_tag = " | [DEPOSITADO EN BANCO]" if fue_depositado else " | [ENTREGADO EN EFECTIVO]"
+                        concepto_previo = (cierre_existente.get('Concepto') or '') if cierre_existente else ''
+                        if '[DEPOSITADO EN BANCO]' not in concepto_previo and '[ENTREGADO EN EFECTIVO]' not in concepto_previo:
+                            cursor.execute("""
+                                UPDATE movimientos_caja_ruta 
+                                SET Concepto = CONCAT(SUBSTRING(Concepto, 1, 150), %s)
+                                WHERE ID_Asignacion = %s AND Tipo = 'CIERRE' AND Estado = 'ACTIVO'
+                            """, (dep_tag, id_asignacion))
 
                 # Validar si hay productos para devolver
                 if inventario:
@@ -677,38 +681,9 @@ def vendedor_movimiento_liquidar_jornada():
                             ON DUPLICATE KEY UPDATE Existencias = Existencias + %s
                         """, (ID_BODEGA_CENTRAL, item['ID_Producto'], item['Cantidad'], item['Cantidad']))
                 
-                # 4. Consolidar efectivo en caja del local si hay saldo acumulado
-                monto_transferir = monto_cierre_real if caja_cerrada else saldo_caja
-                if monto_transferir > 0:
-                    if fue_depositado:
-                        # Si el dinero fue depositado en el banco, NO se traslada a la caja física del local
-                        pass
-                    else:
-                        cursor.execute("""
-                            SELECT ID_Movimiento 
-                            FROM caja_movimientos 
-                            WHERE Referencia_Documento IN (%s, %s) AND Estado = 'ACTIVO'
-                        """, (f"RUTA-{id_asignacion}", f"RUT-LIQ-{id_asignacion}"))
-                        ya_registrado = cursor.fetchone()
-                        
-                        if not ya_registrado:
-                            nombre_ruta = asignacion.get('Nombre_Ruta') or "Ruta"
-                            nombre_vendedor = asignacion.get('NombreUsuario') or getattr(current_user, 'NombreUsuario', None) or getattr(current_user, 'username', None) or "Vendedor"
-                            
-                            desc_dif = ""
-                            if abs(diferencia_cierre) <= 0.01:
-                                desc_dif = " (Caja Cuadrada)"
-                            elif diferencia_cierre > 0.01:
-                                desc_dif = f" (Sobrante: +C$ {diferencia_cierre:,.2f})"
-                            else:
-                                desc_dif = f" (Faltante: -C$ {abs(diferencia_cierre):,.2f})"
-                                
-                            descripcion = f"Consolidado de Ruta: {nombre_ruta} - Vendedor: {nombre_vendedor}{desc_dif}"
-                            cursor.execute("""
-                                INSERT INTO caja_movimientos 
-                                (Fecha, Tipo_Movimiento, Descripcion, Monto, Referencia_Documento, ID_Usuario, Estado)
-                                VALUES (NOW(), 'ENTRADA', %s, %s, %s, %s, 'ACTIVO')
-                            """, (descripcion, monto_transferir, f"RUT-LIQ-{id_asignacion}", user_id))
+                # 4. El efectivo de ruta NO se traslada automáticamente a caja_movimientos;
+                # el ingreso a la caja del local se registra manualmente en Balance de Caja.
+                monto_liquidado = monto_cierre_real if caja_cerrada else saldo_caja
                 
                 # 5. Finalizar asignación de ruta
                 cursor.execute("""
@@ -727,17 +702,17 @@ def vendedor_movimiento_liquidar_jornada():
                         WHERE ID_Vehiculo = %s
                     """, (asignacion['ID_Vehiculo'],))
                     
-                if monto_transferir > 0:
+                if monto_liquidado > 0:
                     if fue_depositado:
-                        flash(f'Liquidación y cierre de jornada realizados con éxito. El dinero recaudado (C$ {monto_transferir:,.2f}) fue registrado como DEPOSITADO y no se trasladó a la caja de dinero del local.', 'success')
+                        flash(f'Liquidación y cierre de jornada realizados con éxito. El dinero recaudado (C$ {monto_liquidado:,.2f}) quedó registrado como DEPOSITADO EN BANCO (sin movimiento automático en caja del local).', 'success')
                     elif abs(diferencia_cierre) <= 0.01:
-                        flash(f'Liquidación y cierre de jornada realizados con éxito. Caja cuadrada (C$ {monto_transferir:,.2f} transferidos a caja general del local).', 'success')
+                        flash(f'Liquidación y cierre de jornada realizados con éxito. Caja cuadrada (C$ {monto_liquidado:,.2f} registrados como entrega en efectivo; el ingreso a la caja del local se registra manualmente en Balance de Caja).', 'success')
                     elif diferencia_cierre > 0.01:
-                        flash(f'Liquidación y cierre de jornada realizados con éxito. Se registró un SOBRANTE de C$ {diferencia_cierre:,.2f} (Total C$ {monto_transferir:,.2f} transferidos a caja general del local).', 'success')
+                        flash(f'Liquidación y cierre de jornada realizados con éxito. Se registró un SOBRANTE de C$ {diferencia_cierre:,.2f} (Total C$ {monto_liquidado:,.2f} como entrega en efectivo; el ingreso a la caja del local se registra manualmente en Balance de Caja).', 'success')
                     else:
-                        flash(f'Liquidación y cierre de jornada realizados con éxito. Se registró un FALTANTE de C$ {abs(diferencia_cierre):,.2f} (Total C$ {monto_transferir:,.2f} transferidos a caja general del local).', 'warning')
+                        flash(f'Liquidación y cierre de jornada realizados con éxito. Se registró un FALTANTE de C$ {abs(diferencia_cierre):,.2f} (Total C$ {monto_liquidado:,.2f} como entrega en efectivo; el ingreso a la caja del local se registra manualmente en Balance de Caja).', 'warning')
                 else:
-                    flash('Liquidación y cierre de jornada realizados con éxito. No se registró traslado de efectivo (saldo en caja de ruta en C$ 0.00).', 'info')
+                    flash('Liquidación y cierre de jornada realizados con éxito. Saldo en caja de ruta en C$ 0.00.', 'info')
                 return redirect(url_for('vendedor.vendedor_dashboard', download_pdf=id_asignacion))
                 
             return render_template('vendedor/movimientos/liquidar_jornada.html',

@@ -225,7 +225,11 @@ def admin_crear_producto():
                     flash('El código de producto ya existe', 'danger')
                     return redirect(url_for('admin.admin_productos'))
             else:
-                cursor.execute("SELECT GET_LOCK('ferdel_cod_producto_lock', 5)")
+                cursor.execute("SELECT GET_LOCK('ferdel_cod_producto_lock', 5) AS lck")
+                lock_row = cursor.fetchone()
+                if not lock_row or lock_row.get('lck') != 1:
+                    flash('El sistema está generando otro código de producto. Intente nuevamente.', 'warning')
+                    return redirect(url_for('admin.admin_productos'))
                 try:
                     cursor.execute("""
                         SELECT COALESCE(MAX(CAST(COD_Producto AS UNSIGNED)), 0) + 1 as max_cod 
@@ -233,7 +237,11 @@ def admin_crear_producto():
                     """)
                     cod_producto = str((cursor.fetchone() or {}).get('max_cod') or 1)
                 finally:
-                    cursor.execute("SELECT RELEASE_LOCK('ferdel_cod_producto_lock')")
+                    try:
+                        cursor.execute("SELECT RELEASE_LOCK('ferdel_cod_producto_lock')")
+                        cursor.fetchone()
+                    except Exception:
+                        pass
 
             cursor.execute("""
                 INSERT INTO productos (
