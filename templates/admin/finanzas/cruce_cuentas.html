@@ -167,15 +167,77 @@
     }
 
     .badge-compensable {
-        background-color: #e0f2fe;
-        color: #0369a1;
-        border: 1px solid #bae6fd;
+        background-color: #fef3c7;
+        color: #92400e;
+        border: 1px solid #f59e0b;
     }
 
     .badge-ferdel {
-        background-color: #eff6ff;
-        color: #1d4ed8;
-        border: 1px solid #bfdbfe;
+        background-color: #ecfdf5;
+        color: #15803d;
+        border: 1px solid #a7f3d0;
+    }
+
+    /* Semántica contable clara: Verde = Ingresos, Rojo = Egresos, Negro = Totales */
+    .text-venta {
+        color: #15803d !important;
+    }
+
+    .bg-venta-soft {
+        background-color: #ecfdf5 !important;
+        color: #15803d !important;
+        border: 1px solid #a7f3d0 !important;
+    }
+
+    .btn-venta {
+        background-color: #15803d;
+        border-color: #15803d;
+        color: #ffffff;
+    }
+
+    .btn-venta:hover,
+    .btn-venta:focus {
+        background-color: #166534;
+        border-color: #166534;
+        color: #ffffff;
+    }
+
+    .btn-outline-venta {
+        color: #15803d;
+        border-color: #15803d;
+        background-color: transparent;
+    }
+
+    .btn-outline-venta:hover,
+    .btn-outline-venta.active,
+    .btn-outline-venta:focus {
+        background-color: #15803d;
+        border-color: #15803d;
+        color: #ffffff;
+    }
+
+    .text-total {
+        color: #0f172a !important;
+    }
+
+    .badge-cruce-amber {
+        background-color: #fef3c7;
+        color: #92400e;
+        border: 1px solid #f59e0b;
+    }
+
+    .btn-outline-pago {
+        color: #0f766e;
+        border-color: #0f766e;
+        background-color: transparent;
+    }
+
+    .btn-outline-pago:hover,
+    .btn-outline-pago.active,
+    .btn-outline-pago:focus {
+        background-color: #0f766e;
+        border-color: #0f766e;
+        color: #ffffff;
     }
 
     .badge-proveedor {
@@ -256,6 +318,124 @@
         border-bottom: 2px solid var(--primary-brand);
         background: transparent;
     }
+
+    /* Estilos Comparativo Ventas vs Compras en Modal */
+    .compare-summary-card {
+        background: #ffffff;
+        border: 1px solid var(--slate-200);
+        border-radius: 12px;
+        padding: 0.9rem 1rem;
+        height: 100%;
+    }
+
+    .compare-summary-card.card-venta {
+        border-left: 4px solid #15803d;
+        background: linear-gradient(180deg, #f6fef9 0%, #ffffff 100%);
+    }
+
+    .compare-summary-card.card-compra {
+        border-left: 4px solid #dc2626;
+        background: linear-gradient(180deg, #fff8f8 0%, #ffffff 100%);
+    }
+
+    .compare-summary-card.card-diff {
+        border-left: 4px solid #64748b;
+        background: linear-gradient(180deg, #f8fafc 0%, #ffffff 100%);
+    }
+
+    .compare-summary-card.card-neto {
+        border: 1.5px solid #0f172a;
+        border-left: 5px solid #0f172a;
+        background: linear-gradient(180deg, #f8fafc 0%, #ffffff 100%);
+        box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+    }
+
+    .saldo-cobrar-destacado {
+        font-size: 1.9rem !important;
+        font-weight: 800 !important;
+        letter-spacing: -0.025em;
+        line-height: 1.15;
+        color: #0f172a !important;
+    }
+
+    .compare-ratio-track {
+        height: 10px;
+        border-radius: 999px;
+        background-color: var(--slate-200);
+        overflow: hidden;
+        display: flex;
+    }
+
+    .compare-ratio-ventas {
+        background: linear-gradient(90deg, #15803d, #16a34a);
+        transition: width 0.35s ease;
+    }
+
+    .compare-ratio-compras {
+        background: linear-gradient(90deg, #ef4444, #dc2626);
+        transition: width 0.35s ease;
+    }
+
+    .badge-op-venta {
+        background-color: #ecfdf5;
+        color: #15803d;
+        border: 1px solid #86efac;
+    }
+
+    .badge-op-compra {
+        background-color: #fef2f2;
+        color: #b91c1c;
+        border: 1px solid #fecaca;
+    }
+
+    .badge-op-abono {
+        background-color: #dcfce7;
+        color: #166534;
+        border: 1px solid #86efac;
+    }
+
+    .badge-op-pago {
+        background-color: #fee2e2;
+        color: #991b1b;
+        border: 1px solid #fca5a5;
+    }
+
+    .badge-op-cruce {
+        background-color: #fef3c7;
+        color: #92400e;
+        border: 1px solid #f59e0b;
+    }
+
+    .row-abono-bg {
+        background-color: #f7fef9;
+    }
+
+    .row-pago-bg {
+        background-color: #fff9f9;
+    }
+
+    .row-anulada td {
+        opacity: 0.62;
+        text-decoration: line-through;
+    }
+
+    .row-anulada td:last-child,
+    .row-anulada td .badge-modern {
+        text-decoration: none;
+    }
+
+    .compare-filter-bar {
+        background-color: var(--slate-50);
+        border: 1px solid var(--slate-200);
+        border-radius: 12px;
+        padding: 0.7rem 0.95rem;
+    }
+
+    .table-compare-tfoot tr td {
+        background-color: #f8fafc !important;
+        border-top: 2px solid var(--slate-300);
+        font-weight: 700;
+    }
 </style>
 {% endblock %}
 
@@ -270,7 +450,7 @@
                 </a>
             </li>
             <li class="breadcrumb-item active fw-bold text-slate-800" aria-current="page">
-                <i class="bi bi-arrow-left-right text-primary me-1"></i>Cruce de Cuentas (Contrapartes)
+                <i class="bi bi-arrow-left-right text-venta me-1"></i>Cruce de Cuentas (Contrapartes)
             </li>
         </ol>
     </nav>
@@ -279,7 +459,7 @@
     <div class="historial-header d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
         <div>
             <h3 class="mb-1 d-flex align-items-center gap-2">
-                <i class="bi bi-arrow-left-right text-primary"></i>
+                <i class="bi bi-arrow-left-right text-venta"></i>
                 <span>Cruce de Cuentas</span>
                 <span class="badge bg-light text-dark border font-monospace ms-2" style="font-size: 0.95rem;">
                     {{ contrapartes|length }} vinculadas
@@ -313,14 +493,14 @@
                 <div class="d-flex justify-content-between align-items-start mb-2">
                     <div>
                         <div class="card-title-sub">1. Saldo Deuda CxC</div>
-                        <div class="stat-amount fs-3 mt-1 text-primary">C$ {{ "{:,.2f}".format(resumen.total_saldo_cxc) }}</div>
+                        <div class="stat-amount fs-2 mt-1 text-venta">C$ {{ "{:,.2f}".format(resumen.total_saldo_cxc) }}</div>
                     </div>
-                    <div class="stat-icon-wrapper" style="background-color: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe;">
+                    <div class="stat-icon-wrapper" style="background-color: #ecfdf5; color: #15803d; border: 1px solid #a7f3d0;">
                         <i class="bi bi-wallet2"></i>
                     </div>
                 </div>
                 <div class="stat-note mt-auto pt-2 border-top border-slate-100 small">
-                    <i class="bi bi-info-circle me-1 text-primary"></i>Lo que adeudan los clientes vinculados
+                    <i class="bi bi-info-circle me-1 text-venta"></i>Lo que adeudan los clientes vinculados
                 </div>
             </div>
         </div>
@@ -375,7 +555,7 @@
                 </div>
                 <div class="stat-note mt-auto pt-2 border-top border-slate-100 small">
                     {% if resumen.diferencia_global > 0.01 %}
-                        <i class="bi bi-arrow-up-right me-1 text-primary"></i>Neto a favor de FerDel
+                        <i class="bi bi-arrow-up-right me-1 text-venta"></i>Neto a favor de FerDel
                     {% elif resumen.diferencia_global < -0.01 %}
                         <i class="bi bi-arrow-down-left me-1 text-danger"></i>Neto a favor de Proveedores
                     {% else %}
@@ -392,7 +572,7 @@
             <div class="d-flex flex-column flex-lg-row justify-content-between align-items-start align-items-lg-center gap-3 w-100">
                 <div>
                     <h5 class="fw-bold mb-0 text-slate-800">
-                        <i class="bi bi-people-fill text-primary me-2"></i>Contrapartes Activas en Cruce de Cuentas
+                        <i class="bi bi-people-fill text-venta me-2"></i>Contrapartes Activas en Cruce de Cuentas
                     </h5>
                     <p class="text-slate-500 small mb-0 mt-1">
                         Mostrando únicamente clientes y proveedores vinculados para balance cruzado
@@ -441,7 +621,7 @@
                             <!-- Cliente -->
                             <td>
                                 <div class="d-flex align-items-center gap-2">
-                                    <div class="p-2 bg-primary bg-opacity-10 text-primary rounded-3">
+                                    <div class="p-2 bg-venta-soft rounded-3">
                                         <i class="bi bi-person-fill"></i>
                                     </div>
                                     <div>
@@ -459,7 +639,7 @@
 
                             <!-- Saldo CxC -->
                             <td class="text-end">
-                                <div class="fw-bold font-monospace text-slate-900" style="font-size: 0.95rem;">
+                                <div class="fw-bolder font-monospace text-slate-900" style="font-size: 1.08rem;">
                                     C$ {{ "{:,.2f}".format(item.cliente.saldo_cxc) }}
                                 </div>
                                 <small class="text-slate-500" style="font-size: 0.75rem;">Nos debe</small>
@@ -498,7 +678,7 @@
                                     C$ {{ "{:,.2f}".format(item.cliente.total_ventas_monto) }}
                                 </div>
                                 <div class="small fw-semibold mt-1" style="color: #475569; font-size: 0.78rem;">
-                                    <i class="bi bi-cart4 text-primary me-1"></i>{{ item.cliente.total_ventas_count }} venta(s)
+                                    <i class="bi bi-cart4 text-venta me-1"></i>{{ item.cliente.total_ventas_count }} venta(s)
                                 </div>
                             </td>
 
@@ -518,7 +698,7 @@
                                     <span class="text-success fw-bold font-monospace">C$ {{ "{:,.2f}".format(item.cliente.total_abonos_monto) }}</span> cobrado
                                 </div>
                                 <div class="small text-slate-500" style="font-size: 0.75rem;">
-                                    <span class="fw-bold text-primary font-monospace">C$ {{ "{:,.2f}".format(item.balance.total_cruzado_historico) }}</span> cruzado
+                                    <span class="fw-bold font-monospace" style="color: #b45309;">C$ {{ "{:,.2f}".format(item.balance.total_cruzado_historico) }}</span> cruzado
                                 </div>
                             </td>
 
@@ -535,7 +715,7 @@
                                 <span class="badge-modern badge-ferdel">
                                     <i class="bi bi-arrow-up-right"></i> A favor FerDel
                                 </span>
-                                <div class="small text-primary fw-bold font-monospace mt-1">
+                                <div class="small text-venta fw-bold font-monospace mt-1">
                                     C$ {{ "{:,.2f}".format(item.balance.saldo_neto) }}
                                 </div>
                                 {% elif item.balance.estado == 'FAVOR_CONTRAPARTE' %}
@@ -662,7 +842,7 @@
                                         <strong>"Cliente Vinculado (Cruce de Cuentas / Contraparte)"</strong> para vincularlo bidireccionalmente.
                                     </p>
                                     <div class="d-flex justify-content-center gap-2">
-                                        <a href="{{ url_for('admin.admin_clientes') }}" class="btn btn-outline-primary px-4 py-2 rounded-3 fw-bold">
+                                        <a href="{{ url_for('admin.admin_clientes') }}" class="btn btn-outline-venta px-4 py-2 rounded-3 fw-bold">
                                             <i class="bi bi-person me-2"></i> Ir a Clientes
                                         </a>
                                         <a href="{{ url_for('admin.admin_proveedores') }}" class="btn btn-outline-secondary px-4 py-2 rounded-3 fw-bold">
@@ -681,7 +861,7 @@
         <div class="card-footer bg-white border-top border-slate-200 py-3 px-4">
             <div class="d-flex flex-column flex-md-row justify-content-between align-items-center gap-2 text-slate-600 small">
                 <div>
-                    <i class="bi bi-info-circle text-primary me-1"></i>
+                    <i class="bi bi-info-circle text-venta me-1"></i>
                     Mostrando <strong class="text-slate-800" id="visibleCounter">{{ contrapartes|length }}</strong> contraparte(s) activa(s)
                 </div>
                 <div>
@@ -698,17 +878,15 @@
         <div class="modal-content rounded-4 border-0 shadow-lg text-start">
             <div class="modal-header bg-white border-bottom p-4">
                 <div class="d-flex align-items-center gap-3">
-                    <div class="p-3 bg-primary bg-opacity-10 text-primary rounded-3">
+                    <div class="p-3 bg-venta-soft rounded-3">
                         <i class="bi bi-arrow-left-right fs-3"></i>
                     </div>
                     <div>
-                        <h5 class="modal-title fw-bold text-slate-900 mb-1" id="dynModalTitle">
-                            Expediente de Cruce
+                        <h5 class="modal-title fw-bold text-slate-900 mb-0" id="dynModalTitle">
+                            Movimientos de Cruce
                         </h5>
                         <div class="small text-slate-500">
-                            Contraparte vinculada: <strong class="text-slate-800" id="dynModalProvNombre"></strong> &bull;
-                            Saldo CxC: <span class="font-monospace text-slate-900 fw-bold" id="dynModalSaldoCxC"></span> &bull;
-                            Saldo CxP: <span class="font-monospace text-danger fw-bold" id="dynModalSaldoCxP"></span>
+                            Contraparte: <strong class="text-slate-800" id="dynModalProvNombre"></strong>
                         </div>
                     </div>
                 </div>
@@ -718,108 +896,149 @@
             <div class="modal-body p-4">
                 <!-- Spinner de carga inicial -->
                 <div id="dynModalLoading" class="text-center py-5">
-                    <div class="spinner-border text-primary" style="width: 2.75rem; height: 2.75rem;" role="status">
+                    <div class="spinner-border text-venta" style="width: 2.75rem; height: 2.75rem;" role="status">
                         <span class="visually-hidden">Cargando...</span>
                     </div>
                     <div class="mt-3 text-slate-700 fw-semibold">Consultando movimientos en tiempo real...</div>
                     <div class="text-slate-400 small">Extrayendo facturas, compras y abonos de ambas cuentas</div>
                 </div>
 
-                <!-- Contenido con Tabs -->
+                <!-- Contenido simplificado -->
                 <div id="dynModalContent" style="display: none;">
-                    <ul class="nav nav-tabs mb-4" id="dynTabs" role="tablist">
-                        <li class="nav-item" role="presentation">
-                            <button class="nav-link active" id="dynTabVentasBtn" data-bs-toggle="tab" data-bs-target="#dynTabVentas" type="button" role="tab">
-                                <i class="bi bi-cart4 me-1"></i> Ventas al Cliente (<span id="dynVentasCount">0</span>)
+                    <!-- 3 Tarjetas Clave -->
+                    <div class="row g-3 mb-3">
+                        <div class="col-md-4">
+                            <div class="compare-summary-card card-venta">
+                                <div class="d-flex justify-content-between align-items-center mb-1">
+                                    <span class="text-uppercase fw-bold text-venta" style="font-size: 0.72rem; letter-spacing: 0.04em;">
+                                        Ventas al Cliente
+                                    </span>
+                                    <span class="badge bg-venta-soft rounded-pill" id="dynResVentasCount">0</span>
+                                </div>
+                                <div class="fs-4 fw-bold font-monospace text-venta" id="dynResVentasTotal">C$ 0.00</div>
+                                <div class="small text-slate-600 mt-1">
+                                    Abonos: <strong class="text-venta font-monospace" id="dynResAbonosTotal">C$ 0.00</strong>
+                                    &bull; Debe: <strong class="text-total font-monospace" id="dynResSaldoCxC">C$ 0.00</strong>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="col-md-4">
+                            <div class="compare-summary-card card-compra">
+                                <div class="d-flex justify-content-between align-items-center mb-1">
+                                    <span class="text-uppercase fw-bold text-danger" style="font-size: 0.72rem; letter-spacing: 0.04em;">
+                                        Compras al Proveedor
+                                    </span>
+                                    <span class="badge bg-danger bg-opacity-10 text-danger rounded-pill" id="dynResComprasCount">0</span>
+                                </div>
+                                <div class="fs-4 fw-bold font-monospace text-danger" id="dynResComprasTotal">C$ 0.00</div>
+                                <div class="small text-slate-600 mt-1">
+                                    Pagos: <strong class="text-danger font-monospace" id="dynResPagosTotal">C$ 0.00</strong>
+                                    &bull; Debemos: <strong class="text-total font-monospace" id="dynResSaldoCxP">C$ 0.00</strong>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="col-md-4">
+                            <div class="compare-summary-card card-neto">
+                                <div class="d-flex justify-content-between align-items-center mb-1">
+                                    <span class="text-uppercase fw-bold text-slate-900" id="dynResNetoTitulo" style="font-size: 0.78rem; letter-spacing: 0.04em;">
+                                        Saldo a Cobrar
+                                    </span>
+                                    <span id="dynResNetoBadge" class="badge bg-dark text-white rounded-pill px-2 py-1">—</span>
+                                </div>
+                                <div class="saldo-cobrar-destacado font-monospace text-slate-900 mt-1" id="dynResNetoTotal">C$ 0.00</div>
+                                <div class="small text-slate-600 mt-1 fw-semibold" id="dynResNetoNota">Diferencia real CxC &minus; CxP</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Barra única: Tabs + Filtro rápido de fechas -->
+                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 border-bottom mb-3 pb-2">
+                        <ul class="nav nav-tabs border-0 mb-0" id="dynTabs" role="tablist">
+                            <li class="nav-item" role="presentation">
+                                <button class="nav-link active" id="dynTabComparativoBtn" data-bs-toggle="tab" data-bs-target="#dynTabComparativo" type="button" role="tab">
+                                    <i class="bi bi-list-ul me-1"></i> Movimientos (<span id="dynCompCount">0</span>)
+                                </button>
+                            </li>
+                            <li class="nav-item" role="presentation">
+                                <button class="nav-link" id="dynTabMensualBtn" data-bs-toggle="tab" data-bs-target="#dynTabMensual" type="button" role="tab">
+                                    <i class="bi bi-calendar3 me-1"></i> Por Mes (<span id="dynMensualCount">0</span>)
+                                </button>
+                            </li>
+                        </ul>
+
+                        <div class="d-flex flex-wrap align-items-center gap-2">
+                            <input type="date" id="dynFechaInicio" class="form-control form-control-sm form-control-premium" style="width: 138px;" title="Fecha desde">
+                            <span class="small text-slate-400">a</span>
+                            <input type="date" id="dynFechaFin" class="form-control form-control-sm form-control-premium" style="width: 138px;" title="Fecha hasta">
+                            <button type="button" id="dynBtnFiltrarFechas" class="btn btn-sm btn-venta rounded-3 px-2 fw-semibold" title="Filtrar período">
+                                <i class="bi bi-funnel"></i>
                             </button>
-                        </li>
-                        <li class="nav-item" role="presentation">
-                            <button class="nav-link" id="dynTabComprasBtn" data-bs-toggle="tab" data-bs-target="#dynTabCompras" type="button" role="tab">
-                                <i class="bi bi-box-seam me-1"></i> Compras al Proveedor (<span id="dynComprasCount">0</span>)
+                            <button type="button" id="dynBtnLimpiarFechas" class="btn btn-sm btn-outline-secondary rounded-3 px-2" title="Ver todo">
+                                Todo
                             </button>
-                        </li>
-                        <li class="nav-item" role="presentation">
-                            <button class="nav-link" id="dynTabAbonosBtn" data-bs-toggle="tab" data-bs-target="#dynTabAbonos" type="button" role="tab">
-                                <i class="bi bi-wallet2 me-1"></i> Abonos y Pagos Realizados
-                            </button>
-                        </li>
-                    </ul>
+                        </div>
+                    </div>
 
                     <div class="tab-content" id="dynTabsContent">
-                        <!-- Pestaña 1: Ventas -->
-                        <div class="tab-pane fade show active" id="dynTabVentas" role="tabpanel">
+                        <!-- Pestaña 1: Movimientos Comparativos (Simple y Directa) -->
+                        <div class="tab-pane fade show active" id="dynTabComparativo" role="tabpanel">
+                            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                                <div class="btn-group btn-group-sm" role="group" aria-label="Filtrar vista">
+                                    <button type="button" class="btn btn-outline-secondary active dyn-comp-type-btn" data-op="ALL">
+                                        Todos
+                                    </button>
+                                    <button type="button" class="btn btn-outline-venta dyn-comp-type-btn" data-op="CONSUMO">
+                                        Solo Ventas y Compras
+                                    </button>
+                                    <button type="button" class="btn btn-outline-success dyn-comp-type-btn" data-op="PAGOS">
+                                        Solo Abonos y Pagos
+                                    </button>
+                                </div>
+                                <span class="small text-slate-500">
+                                    <span class="text-venta fw-semibold">Ingresos (Ventas / Abonos)</span>
+                                    &nbsp;&bull;&nbsp;
+                                    <span class="text-danger fw-semibold">Egresos (Compras / Pagos)</span>
+                                    &nbsp;&bull;&nbsp;
+                                    <span class="text-total fw-semibold">Totales</span>
+                                </span>
+                            </div>
+
                             <div class="table-responsive border rounded-3">
                                 <table class="table table-hover align-middle mb-0 small">
                                     <thead class="table-light">
                                         <tr>
-                                            <th>N° Factura</th>
-                                            <th>Fecha</th>
-                                            <th>Tipo</th>
-                                            <th class="text-end">Total</th>
-                                            <th class="text-center">Estado</th>
-                                            <th class="text-center">Acción</th>
+                                            <th style="width: 100px;">Fecha</th>
+                                            <th style="width: 120px;">Tipo</th>
+                                            <th>Documento</th>
+                                            <th class="text-end text-venta" style="width: 160px;">Cuenta Cliente</th>
+                                            <th class="text-end text-danger" style="width: 160px;">Cuenta Proveedor</th>
+                                            <th class="text-center" style="width: 115px;">Detalle</th>
                                         </tr>
                                     </thead>
-                                    <tbody id="dynTableVentasBody"></tbody>
+                                    <tbody id="dynTableComparativoBody"></tbody>
+                                    <tfoot class="table-compare-tfoot" id="dynTableComparativoFoot"></tfoot>
                                 </table>
                             </div>
                         </div>
 
-                        <!-- Pestaña 2: Compras -->
-                        <div class="tab-pane fade" id="dynTabCompras" role="tabpanel">
+                        <!-- Pestaña 2: Resumen por Mes -->
+                        <div class="tab-pane fade" id="dynTabMensual" role="tabpanel">
                             <div class="table-responsive border rounded-3">
                                 <table class="table table-hover align-middle mb-0 small">
                                     <thead class="table-light">
                                         <tr>
-                                            <th>N° Movimiento / Compra</th>
-                                            <th>Fecha</th>
-                                            <th>Tipo Compra</th>
-                                            <th class="text-end">Total</th>
-                                            <th class="text-center">Estado</th>
+                                            <th>Mes</th>
+                                            <th class="text-end text-venta">Ventas</th>
+                                            <th class="text-end text-venta">Abonos Cli.</th>
+                                            <th class="text-end text-danger">Compras</th>
+                                            <th class="text-end text-danger">Pagos Prov.</th>
                                         </tr>
                                     </thead>
-                                    <tbody id="dynTableComprasBody"></tbody>
+                                    <tbody id="dynTableMensualBody"></tbody>
+                                    <tfoot class="table-compare-tfoot" id="dynTableMensualFoot"></tfoot>
                                 </table>
-                            </div>
-                        </div>
-
-                        <!-- Pestaña 3: Abonos y Pagos -->
-                        <div class="tab-pane fade" id="dynTabAbonos" role="tabpanel">
-                            <div class="row g-3">
-                                <div class="col-md-6">
-                                    <h6 class="fw-bold text-slate-800 mb-2">
-                                        <i class="bi bi-arrow-down-left text-success me-1"></i> Cobros / Abonos del Cliente
-                                    </h6>
-                                    <div class="table-responsive border rounded-3">
-                                        <table class="table table-hover align-middle mb-0 small">
-                                            <thead class="table-light">
-                                                <tr>
-                                                    <th>Fecha</th>
-                                                    <th>Método / Detalle</th>
-                                                    <th class="text-end">Monto</th>
-                                                </tr>
-                                            </thead>
-                                            <tbody id="dynTableAbonosBody"></tbody>
-                                        </table>
-                                    </div>
-                                </div>
-                                <div class="col-md-6">
-                                    <h6 class="fw-bold text-slate-800 mb-2">
-                                        <i class="bi bi-arrow-up-right text-danger me-1"></i> Pagos / Abonos al Proveedor
-                                    </h6>
-                                    <div class="table-responsive border rounded-3">
-                                        <table class="table table-hover align-middle mb-0 small">
-                                            <thead class="table-light">
-                                                <tr>
-                                                    <th>Fecha</th>
-                                                    <th>Método / Detalle</th>
-                                                    <th class="text-end">Monto</th>
-                                                </tr>
-                                            </thead>
-                                            <tbody id="dynTablePagosBody"></tbody>
-                                        </table>
-                                    </div>
-                                </div>
                             </div>
                         </div>
                     </div>
@@ -834,7 +1053,7 @@
 
             <div class="modal-footer bg-light border-top">
                 <button type="button" class="btn btn-outline-secondary px-3 py-2 rounded-3" data-bs-dismiss="modal">Cerrar</button>
-                <a href="#" id="dynLinkCliente" class="btn btn-outline-primary px-3 py-2 rounded-3 fw-bold">
+                <a href="#" id="dynLinkCliente" class="btn btn-outline-venta px-3 py-2 rounded-3 fw-bold">
                     <i class="bi bi-box-arrow-up-right me-1"></i> Ver Expediente Cliente
                 </a>
                 <a href="#" id="dynLinkProveedor" class="btn btn-outline-secondary px-3 py-2 rounded-3 fw-bold">
@@ -883,171 +1102,318 @@
         estadoFilter?.addEventListener('change', filterTable);
 
         // ============================================================
-        // CARGA ASÍNCRONA (LAZY-LOAD) DEL MODAL DE MOVIMIENTOS
+        // CARGA ASÍNCRONA (LAZY-LOAD) DEL MODAL DE MOVIMIENTOS Y COMPARATIVO
         // ============================================================
         const modalMovEl = document.getElementById('modalMovimientosDinamico');
         let bsModalMov = null;
+        let currentUrlMovimientos = '';
+        let cachedComparativoRows = [];
+        let cachedResumen = {};
+        let currentOpFilter = 'ALL';
+
+        function escapeHtml(str) {
+            return String(str ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        function formatMoney(val) {
+            const num = Number(val || 0);
+            return 'C$ ' + num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        }
+
+        function renderComparativoTable() {
+            const tbody = document.getElementById('dynTableComparativoBody');
+            const tfoot = document.getElementById('dynTableComparativoFoot');
+
+            const filtered = cachedComparativoRows.filter(item => {
+                if ((item.estado || '').toLowerCase() !== 'activa') return false;
+                const op = item.tipo_operacion;
+                if (currentOpFilter === 'CONSUMO') return (op === 'VENTA' || op === 'COMPRA');
+                if (currentOpFilter === 'PAGOS') return (op === 'ABONO_CLIENTE' || op === 'PAGO_PROVEEDOR');
+                return true;
+            });
+
+            document.getElementById('dynCompCount').textContent = filtered.length;
+            tbody.innerHTML = '';
+
+            if (filtered.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="6" class="text-center py-4 text-slate-500">Sin movimientos en este período.</td></tr>';
+                tfoot.innerHTML = '';
+                return;
+            }
+
+            let sumVentas = 0, sumAbonos = 0, sumCompras = 0, sumPagos = 0;
+            let htmlRows = '';
+
+            filtered.forEach(item => {
+                const op = item.tipo_operacion;
+                if (op === 'VENTA') sumVentas += Number(item.monto_venta || 0);
+                else if (op === 'ABONO_CLIENTE') sumAbonos += Number(item.monto_abono_cliente || 0);
+                else if (op === 'COMPRA') sumCompras += Number(item.monto_compra || 0);
+                else if (op === 'PAGO_PROVEEDOR') sumPagos += Number(item.monto_pago_proveedor || 0);
+
+                let badgeOp = '';
+                let rowClass = '';
+                if (op === 'VENTA') {
+                    badgeOp = '<span class="badge-modern badge-op-venta" style="padding: 0.2rem 0.55rem; font-size: 0.72rem;">Venta</span>';
+                } else if (op === 'ABONO_CLIENTE') {
+                    badgeOp = item.es_cruce
+                        ? '<span class="badge-modern badge-op-cruce" style="padding: 0.2rem 0.55rem; font-size: 0.72rem;">Cruce CxC</span>'
+                        : '<span class="badge-modern badge-op-abono" style="padding: 0.2rem 0.55rem; font-size: 0.72rem;">Abono</span>';
+                    rowClass = 'row-abono-bg';
+                } else if (op === 'COMPRA') {
+                    badgeOp = '<span class="badge-modern badge-op-compra" style="padding: 0.2rem 0.55rem; font-size: 0.72rem;">Compra</span>';
+                } else {
+                    badgeOp = item.es_cruce
+                        ? '<span class="badge-modern badge-op-cruce" style="padding: 0.2rem 0.55rem; font-size: 0.72rem;">Cruce CxP</span>'
+                        : '<span class="badge-modern badge-op-pago" style="padding: 0.2rem 0.55rem; font-size: 0.72rem;">Pago</span>';
+                    rowClass = 'row-pago-bg';
+                }
+
+                let colCliente = '<span class="text-slate-400">&mdash;</span>';
+                if (op === 'VENTA') {
+                    colCliente = `<span class="fw-bold font-monospace text-venta">+ ${formatMoney(item.monto_venta)}</span>`;
+                } else if (op === 'ABONO_CLIENTE') {
+                    colCliente = `<span class="fw-bold font-monospace text-venta">- ${formatMoney(item.monto_abono_cliente)}</span>`;
+                }
+
+                let colProveedor = '<span class="text-slate-400">&mdash;</span>';
+                if (op === 'COMPRA') {
+                    colProveedor = `<span class="fw-bold font-monospace text-danger">+ ${formatMoney(item.monto_compra)}</span>`;
+                } else if (op === 'PAGO_PROVEEDOR') {
+                    colProveedor = `<span class="fw-bold font-monospace text-danger">- ${formatMoney(item.monto_pago_proveedor)}</span>`;
+                }
+
+                let colAccion = '';
+                if (item.url_detalle) {
+                    const sPend = Number(item.saldo_pendiente_doc || 0);
+                    const pendTag = sPend > 0.005
+                        ? `<span class="text-slate-500 d-block" style="font-size: 0.68rem;">Pend: ${formatMoney(sPend)}</span>`
+                        : '';
+                    colAccion = `<a href="${escapeHtml(item.url_detalle)}" class="btn btn-sm ${op === 'VENTA' ? 'btn-outline-venta' : 'btn-outline-danger'} py-0 px-2" target="_blank">Ver</a>${pendTag}`;
+                } else {
+                    colAccion = `<span class="text-slate-500" style="font-size: 0.75rem;">${escapeHtml(item.modalidad || '')}</span>`;
+                }
+
+                htmlRows += `
+                    <tr class="${rowClass}">
+                        <td class="font-monospace text-slate-700">${escapeHtml(item.fecha)}</td>
+                        <td>${badgeOp}</td>
+                        <td class="fw-semibold text-slate-800">${escapeHtml(item.documento)}</td>
+                        <td class="text-end">${colCliente}</td>
+                        <td class="text-end">${colProveedor}</td>
+                        <td class="text-center">${colAccion}</td>
+                    </tr>
+                `;
+            });
+
+            tbody.innerHTML = htmlRows;
+
+            const netoReal = Number(cachedResumen.saldo_neto_real || 0);
+            const netoLabel = netoReal > 0.01 ? 'A cobrar' : (netoReal < -0.01 ? 'A pagar' : 'Al día');
+
+            tfoot.innerHTML = `
+                <tr>
+                    <td colspan="3" class="text-end text-total">TOTALES:</td>
+                    <td class="text-end font-monospace text-total">
+                        <div>+ ${formatMoney(sumVentas)}</div>
+                        ${sumAbonos > 0 ? `<div class="small fw-semibold">- ${formatMoney(sumAbonos)}</div>` : ''}
+                    </td>
+                    <td class="text-end font-monospace text-total">
+                        <div>+ ${formatMoney(sumCompras)}</div>
+                        ${sumPagos > 0 ? `<div class="small fw-semibold">- ${formatMoney(sumPagos)}</div>` : ''}
+                    </td>
+                    <td class="text-center text-total">
+                        <div class="font-monospace fw-bold" style="font-size: 0.95rem;">${formatMoney(Math.abs(netoReal))}</div>
+                        <div class="text-slate-600" style="font-size: 0.7rem;">${netoLabel}</div>
+                    </td>
+                </tr>
+            `;
+        }
+
+        function cargarMovimientosContraparte(fechaInicio = '', fechaFin = '') {
+            if (!currentUrlMovimientos) return;
+
+            document.getElementById('dynModalLoading').style.display = 'block';
+            document.getElementById('dynModalContent').style.display = 'none';
+            document.getElementById('dynModalError').style.display = 'none';
+
+            const params = new URLSearchParams();
+            if (fechaInicio) params.set('fecha_inicio', fechaInicio);
+            if (fechaFin) params.set('fecha_fin', fechaFin);
+            const fullUrl = params.toString() ? `${currentUrlMovimientos}?${params.toString()}` : currentUrlMovimientos;
+
+            fetch(fullUrl)
+                .then(response => {
+                    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                    return response.json();
+                })
+                .then(data => {
+                    if (!data.success) {
+                        throw new Error(data.error || 'Error al obtener movimientos');
+                    }
+
+                    const res = data.resumen_comparativo || {};
+                    cachedResumen = res;
+
+                    // Tarjeta 1: Ventas al Cliente
+                    document.getElementById('dynResVentasTotal').textContent = formatMoney(res.total_ventas_monto);
+                    document.getElementById('dynResVentasCount').textContent = `${res.total_ventas_count || 0}`;
+                    document.getElementById('dynResAbonosTotal').textContent = formatMoney(res.total_abonos_cliente);
+                    document.getElementById('dynResSaldoCxC').textContent = formatMoney(res.saldo_cxc_actual);
+
+                    // Tarjeta 2: Compras al Proveedor
+                    document.getElementById('dynResComprasTotal').textContent = formatMoney(res.total_compras_monto);
+                    document.getElementById('dynResComprasCount').textContent = `${res.total_compras_count || 0}`;
+                    document.getElementById('dynResPagosTotal').textContent = formatMoney(res.total_pagos_proveedor);
+                    document.getElementById('dynResSaldoCxP').textContent = formatMoney(res.saldo_cxp_actual);
+
+                    // Tarjeta 3: Saldo a Cobrar / Pagar (Destacado)
+                    const netoReal = Number(res.saldo_neto_real || 0);
+                    const compActual = Number(res.monto_compensable_actual || 0);
+                    const netoTituloEl = document.getElementById('dynResNetoTitulo');
+                    const netoTotalEl = document.getElementById('dynResNetoTotal');
+                    const netoBadgeEl = document.getElementById('dynResNetoBadge');
+                    const netoNotaEl = document.getElementById('dynResNetoNota');
+
+                    netoTotalEl.textContent = formatMoney(Math.abs(netoReal));
+                    netoTotalEl.className = 'saldo-cobrar-destacado font-monospace text-total mt-1';
+                    if (netoReal > 0.01) {
+                        netoTituloEl.textContent = 'Saldo a Cobrar';
+                        netoBadgeEl.className = 'badge bg-success text-white rounded-pill px-2 py-1';
+                        netoBadgeEl.textContent = 'Nos debe';
+                    } else if (netoReal < -0.01) {
+                        netoTituloEl.textContent = 'Saldo a Pagar';
+                        netoBadgeEl.className = 'badge bg-danger text-white rounded-pill px-2 py-1';
+                        netoBadgeEl.textContent = 'Le debemos';
+                    } else {
+                        netoTituloEl.textContent = 'Saldo Neto Actual';
+                        netoBadgeEl.className = 'badge bg-dark text-white rounded-pill px-2 py-1';
+                        netoBadgeEl.textContent = 'Al día';
+                    }
+
+                    netoNotaEl.textContent = compActual > 0.01
+                        ? `Compensable inmediato: ${formatMoney(compActual)}`
+                        : 'Saldo real CxC menos CxP';
+
+                    // 1. Tabla principal de Movimientos
+                    cachedComparativoRows = data.comparativo_movimientos || [];
+                    renderComparativoTable();
+
+                    // 2. Tabla Por Mes
+                    const tbodyMensual = document.getElementById('dynTableMensualBody');
+                    const tfootMensual = document.getElementById('dynTableMensualFoot');
+                    const mensual = data.comparativo_mensual || [];
+                    document.getElementById('dynMensualCount').textContent = mensual.length;
+                    tbodyMensual.innerHTML = '';
+
+                    if (mensual.length === 0) {
+                        tbodyMensual.innerHTML = '<tr><td colspan="5" class="text-center py-4 text-slate-500">Sin movimientos para agrupar por mes.</td></tr>';
+                        tfootMensual.innerHTML = '';
+                    } else {
+                        let totVM = 0, totAM = 0, totCM = 0, totPM = 0;
+                        let htmlM = '';
+                        mensual.forEach(m => {
+                            totVM += Number(m.ventas_monto || 0);
+                            totAM += Number(m.abonos_monto || 0);
+                            totCM += Number(m.compras_monto || 0);
+                            totPM += Number(m.pagos_monto || 0);
+                            htmlM += `
+                                <tr>
+                                    <td class="fw-bold text-slate-800">${escapeHtml(m.mes_label)}</td>
+                                    <td class="text-end fw-bold font-monospace text-venta">${formatMoney(m.ventas_monto)}</td>
+                                    <td class="text-end fw-bold font-monospace text-venta">${formatMoney(m.abonos_monto)}</td>
+                                    <td class="text-end fw-bold font-monospace text-danger">${formatMoney(m.compras_monto)}</td>
+                                    <td class="text-end fw-bold font-monospace text-danger">${formatMoney(m.pagos_monto)}</td>
+                                </tr>
+                            `;
+                        });
+                        tbodyMensual.innerHTML = htmlM;
+                        tfootMensual.innerHTML = `
+                            <tr>
+                                <td class="text-total">TOTAL</td>
+                                <td class="text-end font-monospace text-total">${formatMoney(totVM)}</td>
+                                <td class="text-end font-monospace text-total">${formatMoney(totAM)}</td>
+                                <td class="text-end font-monospace text-total">${formatMoney(totCM)}</td>
+                                <td class="text-end font-monospace text-total">${formatMoney(totPM)}</td>
+                            </tr>
+                        `;
+                    }
+
+                    document.getElementById('dynModalLoading').style.display = 'none';
+                    document.getElementById('dynModalContent').style.display = 'block';
+                })
+                .catch(err => {
+                    console.error('Error al cargar movimientos:', err);
+                    document.getElementById('dynModalLoading').style.display = 'none';
+                    document.getElementById('dynModalError').style.display = 'block';
+                    document.getElementById('dynModalErrorMsg').textContent = `No se pudieron obtener los movimientos: ${err.message}`;
+                });
+        }
+
+        // Eventos de filtros dentro del modal
+        document.querySelectorAll('.dyn-comp-type-btn').forEach(btn => {
+            btn.addEventListener('click', function () {
+                document.querySelectorAll('.dyn-comp-type-btn').forEach(b => b.classList.remove('active'));
+                this.classList.add('active');
+                currentOpFilter = this.dataset.op || 'ALL';
+                renderComparativoTable();
+            });
+        });
+
+        document.getElementById('dynBtnFiltrarFechas')?.addEventListener('click', function () {
+            const fInicio = document.getElementById('dynFechaInicio')?.value || '';
+            const fFin = document.getElementById('dynFechaFin')?.value || '';
+            cargarMovimientosContraparte(fInicio, fFin);
+        });
+
+        document.getElementById('dynBtnLimpiarFechas')?.addEventListener('click', function () {
+            const inpInicio = document.getElementById('dynFechaInicio');
+            const inpFin = document.getElementById('dynFechaFin');
+            if (inpInicio) inpInicio.value = '';
+            if (inpFin) inpFin.value = '';
+            cargarMovimientosContraparte('', '');
+        });
 
         document.querySelectorAll('.btn-ver-movimientos').forEach(btn => {
             btn.addEventListener('click', function () {
-                const idCli = this.dataset.clienteId;
-                const idProv = this.dataset.proveedorId;
                 const nomCli = this.dataset.clienteNombre;
                 const nomProv = this.dataset.proveedorNombre;
-                const saldoCxc = this.dataset.saldoCxc;
-                const saldoCxp = this.dataset.saldoCxp;
                 const urlCli = this.dataset.urlCliente;
                 const urlProv = this.dataset.urlProveedor;
-                const urlMovimientos = this.dataset.urlMovimientos;
+                currentUrlMovimientos = this.dataset.urlMovimientos;
 
-                document.getElementById('dynModalTitle').textContent = `Expediente de Cruce: ${nomCli}`;
+                document.getElementById('dynModalTitle').textContent = nomCli;
                 document.getElementById('dynModalProvNombre').textContent = nomProv;
-                document.getElementById('dynModalSaldoCxC').textContent = `C$ ${saldoCxc}`;
-                document.getElementById('dynModalSaldoCxP').textContent = `C$ ${saldoCxp}`;
                 document.getElementById('dynLinkCliente').setAttribute('href', urlCli);
                 document.getElementById('dynLinkProveedor').setAttribute('href', urlProv);
 
-                // Activar primera pestaña por defecto
-                const firstTabBtn = document.getElementById('dynTabVentasBtn');
+                // Resetear filtros al abrir nueva contraparte
+                currentOpFilter = 'ALL';
+                document.querySelectorAll('.dyn-comp-type-btn').forEach(b => {
+                    b.classList.toggle('active', b.dataset.op === 'ALL');
+                });
+                const inpInicio = document.getElementById('dynFechaInicio');
+                const inpFin = document.getElementById('dynFechaFin');
+                if (inpInicio) inpInicio.value = '';
+                if (inpFin) inpFin.value = '';
+
+                // Activar pestaña Movimientos por defecto
+                const firstTabBtn = document.getElementById('dynTabComparativoBtn');
                 if (firstTabBtn && window.bootstrap && bootstrap.Tab) {
                     bootstrap.Tab.getOrCreateInstance(firstTabBtn).show();
                 }
-
-                // Mostrar spinner de carga
-                document.getElementById('dynModalLoading').style.display = 'block';
-                document.getElementById('dynModalContent').style.display = 'none';
-                document.getElementById('dynModalError').style.display = 'none';
 
                 if (!bsModalMov && window.bootstrap && bootstrap.Modal) {
                     bsModalMov = bootstrap.Modal.getOrCreateInstance(modalMovEl);
                 }
                 if (bsModalMov) bsModalMov.show();
 
-                // Petición AJAX rápida (únicamente para esta pareja)
-                fetch(urlMovimientos)
-                    .then(response => {
-                        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-                        return response.json();
-                    })
-                    .then(data => {
-                        if (!data.success) {
-                            throw new Error(data.error || 'Error al obtener movimientos');
-                        }
-
-                        // 1. Renderizar Ventas
-                        const tbodyVentas = document.getElementById('dynTableVentasBody');
-                        tbodyVentas.innerHTML = '';
-                        document.getElementById('dynVentasCount').textContent = data.ventas.length;
-
-                        if (data.ventas.length === 0) {
-                            tbodyVentas.innerHTML = '<tr><td colspan="6" class="text-center py-3 text-slate-500">Sin facturas recientes registradas.</td></tr>';
-                        } else {
-                            data.ventas.forEach(v => {
-                                const badgeTipo = v.tipo === 'Contado' 
-                                    ? '<span class="badge-modern badge-contado" style="padding: 0.2rem 0.55rem; font-size: 0.72rem;">Contado</span>'
-                                    : '<span class="badge-modern badge-credito" style="padding: 0.2rem 0.55rem; font-size: 0.72rem;">Crédito</span>';
-                                const badgeEst = v.estado === 'Activa'
-                                    ? '<span class="badge-modern badge-activa" style="padding: 0.2rem 0.55rem; font-size: 0.72rem;">Activa</span>'
-                                    : '<span class="badge-modern badge-anulada" style="padding: 0.2rem 0.55rem; font-size: 0.72rem;">' + v.estado + '</span>';
-                                const totalFmt = v.total.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
-
-                                tbodyVentas.innerHTML += `
-                                    <tr>
-                                        <td class="fw-bold font-monospace">#${v.id}</td>
-                                        <td>${v.fecha}</td>
-                                        <td>${badgeTipo}</td>
-                                        <td class="text-end fw-bold font-monospace text-slate-900">C$ ${totalFmt}</td>
-                                        <td class="text-center">${badgeEst}</td>
-                                        <td class="text-center">
-                                            <a href="/admin/ventas/detalles/${v.id}" class="btn btn-sm btn-outline-primary py-0 px-2" target="_blank">
-                                                Ver
-                                            </a>
-                                        </td>
-                                    </tr>
-                                `;
-                            });
-                        }
-
-                        // 2. Renderizar Compras
-                        const tbodyCompras = document.getElementById('dynTableComprasBody');
-                        tbodyCompras.innerHTML = '';
-                        document.getElementById('dynComprasCount').textContent = data.compras.length;
-
-                        if (data.compras.length === 0) {
-                            tbodyCompras.innerHTML = '<tr><td colspan="5" class="text-center py-3 text-slate-500">Sin compras recientes registradas.</td></tr>';
-                        } else {
-                            data.compras.forEach(c => {
-                                const badgeEst = c.estado === 'Activa'
-                                    ? '<span class="badge-modern badge-activa" style="padding: 0.2rem 0.55rem; font-size: 0.72rem;">Activa</span>'
-                                    : '<span class="badge-modern badge-anulada" style="padding: 0.2rem 0.55rem; font-size: 0.72rem;">' + c.estado + '</span>';
-                                const totalFmt = c.total.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
-
-                                tbodyCompras.innerHTML += `
-                                    <tr>
-                                        <td class="fw-bold font-monospace">#${c.id}</td>
-                                        <td>${c.fecha}</td>
-                                        <td><span class="badge-modern badge-credito" style="padding: 0.2rem 0.55rem; font-size: 0.72rem;">${c.tipo}</span></td>
-                                        <td class="text-end fw-bold font-monospace text-slate-900">C$ ${totalFmt}</td>
-                                        <td class="text-center">${badgeEst}</td>
-                                    </tr>
-                                `;
-                            });
-                        }
-
-                        // 3. Renderizar Abonos del Cliente
-                        const tbodyAbonos = document.getElementById('dynTableAbonosBody');
-                        tbodyAbonos.innerHTML = '';
-                        if (data.abonos.length === 0) {
-                            tbodyAbonos.innerHTML = '<tr><td colspan="3" class="text-center py-3 text-slate-500">Sin abonos registrados.</td></tr>';
-                        } else {
-                            data.abonos.forEach(a => {
-                                const badgeMetodo = a.es_cruce 
-                                    ? '<span class="badge bg-primary-subtle text-primary fw-bold">🔄 Cruce de Cuentas</span>'
-                                    : a.metodo;
-                                const montoFmt = a.monto.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
-
-                                tbodyAbonos.innerHTML += `
-                                    <tr>
-                                        <td>${a.fecha}</td>
-                                        <td>${badgeMetodo}</td>
-                                        <td class="text-end fw-bold font-monospace text-success">C$ ${montoFmt}</td>
-                                    </tr>
-                                `;
-                            });
-                        }
-
-                        // 4. Renderizar Pagos al Proveedor
-                        const tbodyPagos = document.getElementById('dynTablePagosBody');
-                        tbodyPagos.innerHTML = '';
-                        if (data.pagos.length === 0) {
-                            tbodyPagos.innerHTML = '<tr><td colspan="3" class="text-center py-3 text-slate-500">Sin pagos registrados.</td></tr>';
-                        } else {
-                            data.pagos.forEach(p => {
-                                const badgeMetodo = p.es_cruce 
-                                    ? '<span class="badge bg-primary-subtle text-primary fw-bold">🔄 Cruce de Cuentas</span>'
-                                    : p.metodo;
-                                const montoFmt = p.monto.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
-
-                                tbodyPagos.innerHTML += `
-                                    <tr>
-                                        <td>${p.fecha}</td>
-                                        <td>${badgeMetodo}</td>
-                                        <td class="text-end fw-bold font-monospace text-danger">C$ ${montoFmt}</td>
-                                    </tr>
-                                `;
-                            });
-                        }
-
-                        // Ocultar spinner y mostrar tablas
-                        document.getElementById('dynModalLoading').style.display = 'none';
-                        document.getElementById('dynModalContent').style.display = 'block';
-                    })
-                    .catch(err => {
-                        console.error('Error al cargar movimientos:', err);
-                        document.getElementById('dynModalLoading').style.display = 'none';
-                        document.getElementById('dynModalError').style.display = 'block';
-                        document.getElementById('dynModalErrorMsg').textContent = `No se pudieron obtener los movimientos: ${err.message}`;
-                    });
+                cargarMovimientosContraparte();
             });
         });
     });
