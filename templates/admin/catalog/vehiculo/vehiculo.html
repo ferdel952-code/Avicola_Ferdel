@@ -136,7 +136,7 @@
     <div class="modal-dialog modal-lg">
         <div class="modal-content border-0 shadow-lg rounded-3">
             <form method="POST" action="{{ url_for('admin.crear_vehiculo') }}" id="formCrearVehiculo" class="needs-validation" novalidate>
-                <div class="modal-header border-bottom-0 pb-0">
+                <div class="modal-header">
                     <h5 class="modal-title fw-bold text-slate-800" id="modalCrearVehiculoLabel">
                         <i class="fas fa-plus-circle text-primary me-2"></i>Nuevo Vehículo
                     </h5>
@@ -208,11 +208,11 @@
                         </div>
                     </div>
                 </div>
-                <div class="modal-footer border-top-0 pt-0">
+                <div class="modal-footer">
                     <button type="button" class="btn btn-outline-secondary px-3 py-1.5 rounded-3" data-bs-dismiss="modal">
                         <i class="fas fa-times-circle me-1"></i> Cancelar
                     </button>
-                    <button type="submit" class="btn btn-outline-primary px-3 py-1.5 rounded-3">
+                    <button type="submit" class="btn btn-primary px-3 py-1.5 rounded-3">
                         <i class="fas fa-save me-1"></i> Guardar Vehículo
                     </button>
                 </div>

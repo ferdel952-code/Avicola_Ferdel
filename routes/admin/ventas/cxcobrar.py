@@ -62,13 +62,15 @@ def admin_cuentascobrar():
                     CASE 
                         WHEN c.ID_Factura IS NOT NULL THEN CONCAT('FAC-', LPAD(f.ID_Factura, 5, '0'))
                         WHEN c.ID_FacturaRuta IS NOT NULL THEN CONCAT('RUTA-', LPAD(fr.ID_FacturaRuta, 5, '0'))
+                        WHEN c.Num_Documento IS NOT NULL AND c.Num_Documento != '' THEN c.Num_Documento
                         ELSE 'S/D'
                     END as NumeroDocumento,
                     -- Tipo de documento
                     CASE 
                         WHEN c.ID_Factura IS NOT NULL THEN 'Factura'
                         WHEN c.ID_FacturaRuta IS NOT NULL THEN 'Factura Ruta'
-                        ELSE 'Sin documento'
+                        WHEN c.Num_Documento LIKE 'SALDO-%' THEN 'Saldo Manual'
+                        ELSE 'Saldo / Ajuste'
                     END as TipoDocumento,
                     e.Nombre_Empresa,
                     c.Estado as EstadoDB,
@@ -491,6 +493,7 @@ def admin_detalle_cuentacobrar(id_movimiento):
                     COALESCE(e.Nombre_Empresa, 'N/A') as Nombre_Empresa,
                     CASE 
                         WHEN f.ID_Factura IS NOT NULL THEN CONCAT('FAC-', LPAD(f.ID_Factura, 5, '0'))
+                        WHEN c.Num_Documento IS NOT NULL AND c.Num_Documento != '' THEN c.Num_Documento
                         ELSE 'N/A'
                     END as NumeroFactura,
                     f.Fecha as Fecha_Factura,  -- Fecha sin formatear
@@ -793,7 +796,6 @@ def api_facturas_pendientes_cliente(id_cliente):
                 AND cxc.ID_Empresa = %s
                 AND cxc.Estado IN ('Pendiente', 'Vencida')
                 AND cxc.Saldo_Pendiente > 0.01
-                AND cxc.ID_Factura IS NOT NULL
                 ORDER BY cxc.Fecha_Vencimiento ASC, cxc.Fecha ASC
             """, (id_cliente, id_empresa, id_empresa))
             
@@ -1015,16 +1017,19 @@ def admin_crear_abono():
                     FOR UPDATE
                 """, (id_cliente, id_empresa))
 
-                facturas = cursor.fetchall()
-                saldo_total_cliente = sum(
+                facturas = list(cursor.fetchall())
+                saldo_cxc_real = sum(
                     (Decimal(str(f['Saldo_Pendiente'] or 0)) for f in facturas),
                     Decimal('0')
                 )
+                saldo_cliente_tabla = Decimal(str(cliente_row['Saldo_Pendiente_Total'] or 0))
+                saldo_manual = max(Decimal('0'), saldo_cliente_tabla - saldo_cxc_real)
+                saldo_total_cliente = saldo_cxc_real + saldo_manual
 
-                if not facturas or saldo_total_cliente <= Decimal('0'):
+                if saldo_total_cliente <= Decimal('0'):
                     return jsonify({
                         'success': False,
-                        'error': 'El cliente no tiene cuentas por cobrar pendientes'
+                        'error': 'El cliente no tiene saldo pendiente ni cuentas por cobrar activas'
                     }), 400
 
                 if monto_aplicado > saldo_total_cliente + Decimal('0.01'):
@@ -1036,6 +1041,39 @@ def admin_crear_abono():
                 # Ajustar si excede por <= 0.01 de redondeo
                 if monto_aplicado > saldo_total_cliente:
                     monto_aplicado = saldo_total_cliente
+
+                # Si existe saldo pendiente manual (ingresado en clientes sin documento en CxC),
+                # regularizarlo en cuentas_por_cobrar dentro de la misma transacción para mantener
+                # integridad referencial con abonos_general, trazabilidad y recibo.
+                saldo_manual_regularizado = Decimal('0')
+                if saldo_manual > Decimal('0.01'):
+                    num_doc_manual = f"SALDO-MAN-{id_cliente}-{datetime.now().strftime('%Y%m%d%H%M%S')}"
+                    cursor.execute("""
+                        INSERT INTO cuentas_por_cobrar (
+                            Fecha, ID_Cliente, Num_Documento, Observacion,
+                            Fecha_Vencimiento, Tipo_Movimiento, Monto_Movimiento,
+                            ID_Empresa, Saldo_Pendiente, ID_Factura, ID_FacturaRuta,
+                            ID_Usuario_Creacion, Estado
+                        )
+                        VALUES (CURDATE(), %s, %s, %s, CURDATE(), 1, %s, %s, %s, NULL, NULL, %s, 'Pendiente')
+                    """, (
+                        id_cliente,
+                        num_doc_manual,
+                        "Saldo pendiente ingresado manualmente (regularizado automáticamente al registrar abono)",
+                        float(saldo_manual),
+                        id_empresa,
+                        float(saldo_manual),
+                        id_usuario
+                    ))
+                    id_cxc_manual = cursor.lastrowid
+                    facturas.append({
+                        'ID_Movimiento': id_cxc_manual,
+                        'Num_Documento': num_doc_manual,
+                        'Saldo_Pendiente': saldo_manual,
+                        'Fecha_Vencimiento': date.today(),
+                        'Prioridad': 2
+                    })
+                    saldo_manual_regularizado = saldo_manual
 
                 caja_mov_ref = "SIN_CAJA"
                 if es_efectivo:
@@ -1069,7 +1107,7 @@ def admin_crear_abono():
                     id_movimiento_caja = cursor.lastrowid
                     caja_mov_ref = f"ADMIN-{id_movimiento_caja}" if id_movimiento_caja else "SIN_CAJA"
 
-                # Distribución del abono en cascada entre las facturas
+                # Distribución del abono en cascada entre las facturas y/o saldo manual regularizado
                 monto_restante = monto_aplicado
                 detalle_abono = []
                 monto_aplicado_total = Decimal('0')
@@ -1155,7 +1193,8 @@ def admin_crear_abono():
                 cursor.execute("""
                     UPDATE clientes
                     SET Saldo_Pendiente_Total = %s,
-                        Fecha_Ultimo_Pago = NOW()
+                        Fecha_Ultimo_Pago = NOW(),
+                        Fecha_Ultimo_Movimiento = NOW()
                     WHERE ID_Cliente = %s AND ID_Empresa = %s
                 """, (float(saldo_real_cliente), id_cliente, id_empresa))
 
@@ -1166,6 +1205,8 @@ def admin_crear_abono():
                 'mensaje': f'Abono de C${float(monto_aplicado_total):,.2f} registrado correctamente',
                 'id_abono': id_abono_para_recibo,
                 'monto_aplicado': float(monto_aplicado_total),
+                'nuevo_saldo_cliente': float(saldo_real_cliente),
+                'saldo_manual_regularizado': float(saldo_manual_regularizado),
                 'detalle': detalle_abono,
                 'facturas_canceladas': facturas_canceladas
             }
@@ -1183,13 +1224,26 @@ def admin_crear_abono():
     try:
         with get_db_cursor(commit=False) as cursor:
             cursor.execute("""
-                SELECT ID_Cliente, Nombre, Saldo_Pendiente_Total as Saldo_Pendiente
-                FROM clientes
-                WHERE Estado = 'ACTIVO'
-                  AND ID_Empresa = %s
-                  AND Saldo_Pendiente_Total > 0
-                ORDER BY Nombre
-            """, (id_empresa,))
+                SELECT
+                    c.ID_Cliente,
+                    c.Nombre,
+                    COALESCE(cxc.Saldo_CxC, 0) AS Saldo_CxC,
+                    GREATEST(COALESCE(c.Saldo_Pendiente_Total, 0), COALESCE(cxc.Saldo_CxC, 0)) AS Saldo_Pendiente,
+                    GREATEST(0, COALESCE(c.Saldo_Pendiente_Total, 0) - COALESCE(cxc.Saldo_CxC, 0)) AS Saldo_Manual
+                FROM clientes c
+                LEFT JOIN (
+                    SELECT ID_Cliente, SUM(Saldo_Pendiente) AS Saldo_CxC
+                    FROM cuentas_por_cobrar
+                    WHERE ID_Empresa = %s
+                      AND Estado IN ('Pendiente', 'Vencida')
+                      AND Saldo_Pendiente > 0
+                    GROUP BY ID_Cliente
+                ) cxc ON c.ID_Cliente = cxc.ID_Cliente
+                WHERE c.Estado = 'ACTIVO'
+                  AND c.ID_Empresa = %s
+                  AND GREATEST(COALESCE(c.Saldo_Pendiente_Total, 0), COALESCE(cxc.Saldo_CxC, 0)) > 0
+                ORDER BY c.Nombre
+            """, (id_empresa, id_empresa))
             clientes = cursor.fetchall()
             
             cursor.execute("SELECT ID_MetodoPago, Nombre FROM metodos_pago ORDER BY Nombre")

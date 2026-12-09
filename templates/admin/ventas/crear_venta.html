@@ -587,12 +587,13 @@
 
     /* Tarjeta de Saldo Consolidado */
     .saldo-consolidado-card {
-        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
         color: white;
         border-radius: 12px;
         padding: 1.25rem;
         margin-bottom: 1.5rem;
-        box-shadow: 0 4px 15px rgba(0, 0, 0, 0.1);
+        border-left: 4px solid #059669;
+        box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
     }
 
     .saldo-consolidado-card h2 {
@@ -948,13 +949,19 @@
                     <span id="confirm-label-total">TOTAL VENTA:</span> <strong id="confirm-total-venta"></strong>
                 </div>
                 <div class="confirm-summary-item" id="confirm-total-pagado-container" style="display: none;">
-                    <span>ABONO INICIAL:</span> <strong id="confirm-total-pagado" style="color: #28a745;"></strong>
+                    <span id="confirm-label-pagado">TOTAL PAGADO HOY:</span> <strong id="confirm-total-pagado" style="color: #28a745;"></strong>
+                </div>
+                <div class="confirm-summary-item" id="confirm-abono-deuda-container" style="display: none;">
+                    <span>ABONO A DEUDA ANTERIOR:</span> <strong id="confirm-abono-deuda" style="color: #0d6efd;"></strong>
                 </div>
                 <div class="confirm-summary-item" id="confirm-saldo-container" style="display: none;">
-                    <span>SALDO A CRÉDITO:</span> <strong id="confirm-saldo" style="color: #dc3545;"></strong>
+                    <span>SALDO A CRÉDITO (ESTA VENTA):</span> <strong id="confirm-saldo" style="color: #dc3545;"></strong>
                 </div>
                 <div class="confirm-summary-item" id="confirm-saldo-favor-container" style="display: none;">
                     <span>SALDO A FAVOR:</span> <strong id="confirm-saldo-favor" style="color: #28a745;"></strong>
+                </div>
+                <div class="confirm-summary-item" id="confirm-nuevo-saldo-cliente-container" style="display: none;">
+                    <span>NUEVO SALDO PENDIENTE CLIENTE:</span> <strong id="confirm-nuevo-saldo-cliente" style="color: #1e293b;"></strong>
                 </div>
             </div>
 
@@ -1011,22 +1018,51 @@
                     </div>
                 </div>
 
-                <div class="mb-3">
-                    <label class="form-label fw-bold small text-dark mb-1">
-                        <i class="bi bi-cash-coin me-1 text-success"></i>Monto del Abono / Pago:
-                    </label>
+                <div class="mb-2">
+                    <div class="d-flex justify-content-between align-items-center mb-1">
+                        <label class="form-label fw-bold small text-dark mb-0" id="modalAdminLabelMonto">
+                            <i class="bi bi-cash-coin me-1 text-success"></i>Monto del Abono / Pago:
+                        </label>
+                        <button type="button" class="btn btn-outline-success btn-sm py-0 px-2" id="btnAdminSaldarTodo" style="font-size: 0.74rem;">
+                            <i class="bi bi-check2-all me-1"></i>Saldar Todo
+                        </button>
+                    </div>
                     <div class="input-group">
                         <span class="input-group-text fw-bold">C$</span>
                         <input type="number" class="form-control form-control-lg fw-bold text-end text-success" id="modalAdminMontoAbono" min="0" step="0.01" value="0.00" placeholder="0.00" style="font-size: 1.25rem;">
                     </div>
-                    <small class="text-muted d-block mt-1" style="font-size: 0.72rem;">Ingrese 0.00 si la venta a crédito no tiene abono hoy.</small>
+                    <small class="text-muted d-block mt-1" id="modalAdminAyudaMonto" style="font-size: 0.72rem;">Ingrese 0.00 si la venta a crédito no tiene abono hoy.</small>
+                    <div class="alert alert-warning py-1.5 px-2 small mt-2 mb-0" id="modalAdminAlertaExceso" style="display: none; font-size: 0.75rem;"></div>
+                </div>
+
+                <!-- Método de pago del abono / pago -->
+                <div class="mb-3" id="modalAdminMetodoPagoContainer">
+                    <label class="form-label fw-bold small text-dark mb-1" for="modalAdminMetodoPago">
+                        <i class="bi bi-credit-card me-1 text-primary"></i>Método de Pago:
+                    </label>
+                    <select class="form-select form-select-sm" id="modalAdminMetodoPago">
+                        {% for metodo in metodos_pago %}
+                        <option value="{{ metodo.ID_MetodoPago }}" {% if metodo.ID_MetodoPago == 1 or 'EFECTIVO' in metodo.Nombre|upper %}selected{% endif %}>{{ metodo.Nombre }}</option>
+                        {% endfor %}
+                    </select>
+                    <input type="text" class="form-control form-control-sm mt-1" id="modalAdminReferenciaPago"
+                        placeholder="N° referencia / transferencia (opcional)" style="display: none;">
+                    <small class="text-muted d-block mt-1" style="font-size: 0.71rem;">Solo los pagos en <strong>Efectivo</strong> se registran como entrada en Caja Diaria.</small>
                 </div>
 
                 <!-- Simulación de saldos resultantes -->
                 <div class="p-2.5 rounded-2 border bg-white small">
+                    <div class="d-flex justify-content-between mb-1" id="filaAdminSimVenta" style="display: none;">
+                        <span class="text-muted">Pago nueva venta:</span>
+                        <strong class="text-primary" id="modalAdminPagoVentaSimulado">C$ 0.00</strong>
+                    </div>
                     <div class="d-flex justify-content-between mb-1">
-                        <span class="text-muted">Abono a aplicar:</span>
+                        <span class="text-muted" id="modalAdminLabelAbonoSimulado">Abono a aplicar:</span>
                         <strong class="text-success" id="modalAdminAbonoSimulado">C$ 0.00</strong>
+                    </div>
+                    <div class="d-flex justify-content-between mb-1 pt-1 border-top" id="filaAdminSimTotalCobrar" style="display: none;">
+                        <span class="fw-bold text-dark">Total a cobrar hoy:</span>
+                        <strong class="text-success" id="modalAdminTotalCobrarSimulado">C$ 0.00</strong>
                     </div>
                     <div class="d-flex justify-content-between pt-1 border-top">
                         <span class="fw-bold">Nuevo Saldo Pendiente:</span>
@@ -1082,7 +1118,7 @@
         </div>
     </div>
 
-    <form id="formVenta" method="POST" novalidate>
+    <form id="formVenta" method="POST" novalidate data-no-prevent-double="true">
         <input type="hidden" id="id_bodega" name="id_bodega"
             value="{{ bodega_principal.ID_Bodega if bodega_principal else 1 }}">
 
@@ -1559,6 +1595,10 @@
     let clienteSeleccionado = null;
     let selectedIndex = -1;
     let clientesData = [];
+    let abonoDeudaContado = 0;
+    let metodoPagoModalId = '1';
+    let metodoPagoModalNombre = 'Efectivo';
+    let metodoPagoModalRef = '';
 
     // ============================================
     // FUNCIONES UTILITARIAS
@@ -1600,7 +1640,8 @@
     function actualizarTotalPagado() {
         const tipoVenta = document.getElementById('tipo_venta').value;
         const totalVenta = parseFloat(extraerNumeroDeMoneda(document.getElementById('total-venta').textContent));
-        const abonoInicial = parseFloat(document.getElementById('abono_inicial')?.value) || 0;
+        const abonoInput = document.getElementById('abono_inicial');
+        let abonoInicial = parseFloat(abonoInput?.value) || 0;
         const usarAvanzados = document.getElementById('usar_pagos_avanzados').value === '1';
         let totalPagado = 0;
 
@@ -1610,17 +1651,22 @@
                 let valor = parseFloat(monto.value);
                 if (!isNaN(valor) && valor > 0) totalPagado += valor;
             });
+            // En crédito con pagos avanzados, mantener sincronizado #abono_inicial con la suma de métodos
+            if (tipoVenta === 'credito' && abonoInput) {
+                abonoInput.value = totalPagado.toFixed(2);
+                abonoInicial = totalPagado;
+            }
         } else {
-            totalPagado = (tipoVenta === 'credito') ? abonoInicial : totalVenta;
+            totalPagado = (tipoVenta === 'credito') ? abonoInicial : (totalVenta + (abonoDeudaContado || 0));
         }
 
         document.getElementById('total-pagado-label').innerHTML = formatearMoneda(totalPagado);
 
         if (tipoVenta === 'credito') {
-            const pendiente = totalVenta - totalPagado;
+            const pendiente = Math.max(0, totalVenta - totalPagado);
             const pendienteDiv = document.getElementById('pendiente-por-pagar');
             if (pendienteDiv) {
-                if (pendiente >= 0) {
+                if (pendiente > 0.005) {
                     pendienteDiv.style.display = 'flex';
                     document.getElementById('pendiente-monto').innerHTML = formatearMoneda(pendiente);
                 } else {
@@ -1629,17 +1675,37 @@
             }
 
             const validacionDiv = document.getElementById('validacion-pago');
-            if (usarAvanzados && abonoInicial > 0 && Math.abs(totalPagado - abonoInicial) > 0.01) {
+            if (usarAvanzados && totalPagado > totalVenta + 0.005) {
+                const exceso = totalPagado - totalVenta;
+                const abonoDeuda = Math.min(exceso, saldoConsolidadoActual || 0);
+                const saldoFavor = Math.max(0, exceso - abonoDeuda);
+                let msg = `<i class="bi bi-info-circle me-1"></i> La venta queda pagada al 100%.`;
+                if (abonoDeuda > 0.005) {
+                    msg += ` Se abonarán <strong>${formatearMoneda(abonoDeuda)}</strong> a la deuda pendiente anterior.`;
+                }
+                if (saldoFavor > 0.005) {
+                    msg += ` Excedente a Saldo a Favor: <strong>${formatearMoneda(saldoFavor)}</strong>.`;
+                }
+                validacionDiv.innerHTML = msg;
+                validacionDiv.className = "text-success d-block mt-1";
                 validacionDiv.style.display = 'block';
-                validacionDiv.innerHTML = `<i class="fas fa-exclamation-triangle me-1"></i> La suma (${formatearMoneda(totalPagado)}) no coincide con el abono inicial (${formatearMoneda(abonoInicial)})`;
             } else {
                 validacionDiv.style.display = 'none';
             }
         } else {
             const validacionDiv = document.getElementById('validacion-pago');
-            if (usarAvanzados && totalPagado > totalVenta) {
+            if (usarAvanzados && totalPagado > totalVenta + 0.005) {
                 const exceso = totalPagado - totalVenta;
-                validacionDiv.innerHTML = `<i class="bi bi-info-circle me-1"></i> El total pagado excede la venta. Se guardará un Saldo a Favor de <strong>${formatearMoneda(exceso)}</strong> para el cliente.`;
+                const abonoDeuda = Math.min(exceso, saldoConsolidadoActual || 0);
+                const saldoFavor = Math.max(0, exceso - abonoDeuda);
+                let msg = `<i class="bi bi-info-circle me-1"></i> El pago excede la venta en <strong>${formatearMoneda(exceso)}</strong>.`;
+                if (abonoDeuda > 0.005) {
+                    msg += ` Se aplicarán <strong>${formatearMoneda(abonoDeuda)}</strong> a la deuda anterior del cliente.`;
+                }
+                if (saldoFavor > 0.005) {
+                    msg += ` Quedará un Saldo a Favor de <strong>${formatearMoneda(saldoFavor)}</strong>.`;
+                }
+                validacionDiv.innerHTML = msg;
                 validacionDiv.className = "text-success d-block mt-1";
                 validacionDiv.style.display = 'block';
             } else {
@@ -1993,9 +2059,6 @@
         document.getElementById('cliente_selected_info').classList.add('show');
 
         manejarCambioCliente({ id, nombre, ruc, perfil, tipo, saldo, anticipos, ruta });
-        cargarFacturasPendientes(id);
-        cargarProductosPorCliente(id);
-        actualizarPreciosProductosPorPerfil();
 
         if (filtroCategoriaActual !== '0') aplicarFiltroCategoria();
     }
@@ -2033,6 +2096,7 @@
         perfilClienteActual = '';
         saldoConsolidadoActual = 0;
         saldoAnticiposActual = 0;
+        abonoDeudaContado = 0;
         actualizarTotalesConSaldo();
 
         // Limpiar indicadores de último precio en las filas
@@ -2144,6 +2208,7 @@
         perfilClienteActual = cliente.perfil || 'Mercado';
         tipoClienteActual = cliente.tipo || 'Comun';
         saldoConsolidadoActual = parseFloat(cliente.saldo) || 0;
+        abonoDeudaContado = 0;
 
         document.getElementById('saldo-consolidado').textContent = formatearMoneda(saldoConsolidadoActual);
 
@@ -2467,6 +2532,9 @@
             const response = await fetch('/admin/ventas/todos-productos');
             const data = await response.json();
             productosBase = Array.isArray(data) ? data : (data.productos || []);
+            if (productosFiltradosPorCliente.length === 0) {
+                actualizarTodosLosSelectsProductosConPerfil();
+            }
         } catch (e) {
             console.error('Error cargando productos base:', e);
         }
@@ -2551,25 +2619,36 @@
         if (!cantidadCol) return;
 
         const esBonif = tarjeta.querySelector('.es-bonificacion-flag')?.value === '1';
+        const modoDeseado = (idCategoria === 1 && esBonif) ? 'huevos_bonif' : 'normal';
+        const modoActual = cantidadCol.dataset.layoutModo || 'normal';
 
-        if (idCategoria === 1 && esBonif) { // 1 es Huevos y es bonificación/regalía
+        // Si el modo no cambió y ya existe el input, no reconstruir el DOM (preserva valor y foco del usuario)
+        if (modoActual === modoDeseado && cantidadCol.querySelector('.cantidad')) {
+            return;
+        }
+
+        const valorActualCantidad = cantidadCol.querySelector('.cantidad')?.value || '1';
+        const valorActualSueltos = cantidadCol.querySelector('.sueltos')?.value || '0';
+        cantidadCol.dataset.layoutModo = modoDeseado;
+
+        if (modoDeseado === 'huevos_bonif') { // 1 es Huevos y es bonificación/regalía
             cantidadCol.innerHTML = `
                 <label class="form-label required-field">Cantidad (Cajillas y Huevos Sueltos)</label>
                 <div class="row g-2">
                     <div class="col-6">
                         <div class="input-group">
-                            <input type="number" class="form-control cantidad" name="cantidad[]" min="0" step="1" value="1" placeholder="Cajillas" required onchange="calcularSubtotal(${id})" oninput="validarStockEnTiempoReal(${id})">
+                            <input type="number" class="form-control cantidad" name="cantidad[]" min="0" step="1" value="${valorActualCantidad}" placeholder="Cajillas" required onchange="calcularSubtotal(${id})" oninput="validarStockEnTiempoReal(${id}); calcularSubtotal(${id});">
                             <span class="input-group-text">caj</span>
                         </div>
                     </div>
                     <div class="col-6">
                         <div class="input-group">
-                            <input type="number" class="form-control sueltos" min="0" max="29" step="1" value="0" placeholder="Sueltos" required onchange="calcularSubtotal(${id})" oninput="validarStockEnTiempoReal(${id})">
+                            <input type="number" class="form-control sueltos" min="0" max="29" step="1" value="${valorActualSueltos}" placeholder="Sueltos" required onchange="calcularSubtotal(${id})" oninput="validarStockEnTiempoReal(${id}); calcularSubtotal(${id});">
                             <span class="input-group-text">und</span>
                         </div>
                     </div>
                 </div>
-                <input type="hidden" name="cantidad_sueltos[]" class="cantidad-sueltos-flag" value="0">
+                <input type="hidden" name="cantidad_sueltos[]" class="cantidad-sueltos-flag" value="${valorActualSueltos}">
                 <div class="invalid-feedback">Ingrese cantidad válida</div>
             `;
 
@@ -2585,7 +2664,7 @@
             cantidadCol.innerHTML = `
                 <label class="form-label required-field">Cantidad</label>
                 <div class="input-group">
-                    <input type="number" class="form-control cantidad" name="cantidad[]" min="0.01" step="0.01" value="1" required onchange="calcularSubtotal(${id})" oninput="validarStockEnTiempoReal(${id})">
+                    <input type="number" class="form-control cantidad" name="cantidad[]" min="0.01" step="0.01" value="${valorActualCantidad}" required onchange="calcularSubtotal(${id})" oninput="validarStockEnTiempoReal(${id}); calcularSubtotal(${id});">
                     <span class="input-group-text">und</span>
                 </div>
                 <input type="hidden" name="cantidad_sueltos[]" class="cantidad-sueltos-flag" value="0">
@@ -2872,8 +2951,9 @@
                     });
             }
 
-            const cantidadActual = parseFloat(cantidadInput?.value) || 0;
-            validarCantidadVsStock(cantidadInput, cantidadActual, stockTotal, stockInfo);
+            const cantidadInputActual = tarjeta.querySelector('.cantidad');
+            const cantidadActual = parseFloat(cantidadInputActual?.value) || 0;
+            validarCantidadVsStock(cantidadInputActual, cantidadActual, stockTotal, stockInfo);
             calcularSubtotal(id);
         } else {
             stockInfo.style.display = 'none';
@@ -3092,6 +3172,10 @@
     // MANEJO DE CAMBIO DE TIPO DE VENTA
     // ============================================
     function manejarCambioTipoVenta(tipoVenta) {
+        abonoDeudaContado = 0;
+        metodoPagoModalId = '1';
+        metodoPagoModalNombre = 'Efectivo';
+        metodoPagoModalRef = '';
         const fechaGroup = document.getElementById('fecha_vencimiento_group');
         const abonoGroup = document.getElementById('abono_inicial_group');
         const defaultPagoInfo = document.getElementById('defaultPagoInfo');
@@ -3143,16 +3227,18 @@
             const cantidadInput = tarjeta.querySelector(".cantidad");
             const sueltosInput = tarjeta.querySelector(".sueltos");
             if (select && select.value) {
-                const stockActual = await obtenerStockActual(select.value);
+                const stockData = await obtenerStockActual(select.value);
+                const stockDisponible = parseFloat(stockData.total ?? stockData.local ?? 0) || 0;
                 const isHuevos = select.selectedOptions[0]?.dataset.categoria == '1';
                 const cajillas = parseFloat(cantidadInput?.value) || 0;
                 const sueltos = parseFloat(sueltosInput?.value) || 0;
                 const cantidadRequerida = isHuevos ? (cajillas + sueltos / 30.0) : cajillas;
 
-                if (stockActual < cantidadRequerida) {
+                if (stockDisponible + 0.001 < cantidadRequerida) {
                     productosConProblemas.push({
                         descripcion: select.options[select.selectedIndex]?.text.split(' - ')[0] || 'Producto desconocido',
-                        stockActual, cantidadRequerida
+                        stockActual: stockDisponible,
+                        cantidadRequerida
                     });
                 }
             }
@@ -3315,6 +3401,100 @@
         return valido;
     }
 
+    function construirListaPagosParaEnvio() {
+        const tipoVentaVal = document.getElementById('tipo_venta').value;
+        const usarAvanzados = document.getElementById('usar_pagos_avanzados').value === '1';
+        const totalVentaNum = parseFloat(extraerNumeroDeMoneda(document.getElementById('total-venta').textContent)) || 0;
+        const abonoInicial = parseFloat(document.getElementById('abono_inicial')?.value) || 0;
+        const pagos = [];
+
+        if (tipoVentaVal === 'reparto') {
+            return pagos;
+        }
+
+        if (tipoVentaVal === 'credito') {
+            if (usarAvanzados) {
+                const metodosCards = document.querySelectorAll('.metodo-pago-card');
+                metodosCards.forEach(card => {
+                    const select = card.querySelector('.metodo-pago-select');
+                    const hiddenNombre = card.querySelector('.metodo-pago-nombre');
+                    const montoInput = card.querySelector('.monto-pago');
+                    const refInput = card.querySelector('input[name="referencia_pago[]"]');
+                    const monto = parseFloat(montoInput?.value) || 0;
+                    if (select && select.value && monto > 0) {
+                        pagos.push({
+                            id: String(select.value),
+                            nombre: hiddenNombre?.value || select.options[select.selectedIndex]?.text || 'Efectivo',
+                            monto: monto,
+                            referencia: (refInput?.value || '').trim()
+                        });
+                    }
+                });
+                if (pagos.length === 0 && abonoInicial > 0) {
+                    pagos.push({
+                        id: String(metodoPagoModalId || '1'),
+                        nombre: metodoPagoModalNombre || 'Efectivo',
+                        monto: abonoInicial,
+                        referencia: (metodoPagoModalRef || '').trim()
+                    });
+                }
+            } else if (abonoInicial > 0) {
+                pagos.push({
+                    id: String(metodoPagoModalId || '1'),
+                    nombre: metodoPagoModalNombre || 'Efectivo',
+                    monto: abonoInicial,
+                    referencia: (metodoPagoModalRef || '').trim()
+                });
+            }
+            return pagos;
+        }
+
+        // CONTADO
+        if (usarAvanzados) {
+            const metodosCards = document.querySelectorAll('.metodo-pago-card');
+            metodosCards.forEach(card => {
+                const select = card.querySelector('.metodo-pago-select');
+                const hiddenNombre = card.querySelector('.metodo-pago-nombre');
+                const montoInput = card.querySelector('.monto-pago');
+                const refInput = card.querySelector('input[name="referencia_pago[]"]');
+                const monto = parseFloat(montoInput?.value) || 0;
+                if (select && select.value && monto > 0) {
+                    pagos.push({
+                        id: String(select.value),
+                        nombre: hiddenNombre?.value || select.options[select.selectedIndex]?.text || 'Efectivo',
+                        monto: monto,
+                        referencia: (refInput?.value || '').trim()
+                    });
+                }
+            });
+        } else if (totalVentaNum > 0) {
+            pagos.push({
+                id: '1',
+                nombre: 'Efectivo',
+                monto: totalVentaNum,
+                referencia: ''
+            });
+        }
+
+        if (abonoDeudaContado > 0.005) {
+            const mpId = String(metodoPagoModalId || '1');
+            const mpNombre = metodoPagoModalNombre || 'Efectivo';
+            const mpRef = (metodoPagoModalRef || '').trim();
+            if (!usarAvanzados && mpId === '1' && !mpRef && pagos.length === 1 && pagos[0].id === '1') {
+                pagos[0].monto = parseFloat((pagos[0].monto + abonoDeudaContado).toFixed(2));
+            } else {
+                pagos.push({
+                    id: mpId,
+                    nombre: mpNombre,
+                    monto: parseFloat(abonoDeudaContado.toFixed(2)),
+                    referencia: mpRef
+                });
+            }
+        }
+
+        return pagos;
+    }
+
     function mostrarModalConfirmacion() {
         const cliente = clienteSeleccionado ? clienteSeleccionado.nombre : 'Cliente no seleccionado';
         const tipoVentaVal = document.getElementById('tipo_venta').value;
@@ -3322,41 +3502,23 @@
         const totalProductos = document.getElementById('total-productos').textContent;
         const totalVenta = document.getElementById('total-venta').textContent;
         const fechaVencimiento = document.getElementById('fecha_vencimiento')?.value;
-        const abonoInicial = parseFloat(document.getElementById('abono_inicial')?.value) || 0;
-        const usarAvanzados = document.getElementById('usar_pagos_avanzados').value === '1';
         const totalVentaNum = extraerNumeroDeMoneda(totalVenta);
+        const saldoAnterior = saldoConsolidadoActual || 0;
 
-        let totalPagadoNum = 0;
+        const listaPagos = construirListaPagosParaEnvio();
+        const totalPagadoNum = listaPagos.reduce((acc, p) => acc + (parseFloat(p.monto) || 0), 0);
 
-        if (tipoVenta === 'CRÉDITO') {
-            if (usarAvanzados && abonoInicial > 0) {
-                const montos = document.querySelectorAll('.monto-pago');
-                montos.forEach(monto => {
-                    let valor = parseFloat(monto.value);
-                    if (!isNaN(valor) && valor > 0) totalPagadoNum += valor;
-                });
-            } else {
-                totalPagadoNum = abonoInicial;
-            }
-        } else if (tipoVenta === 'REPARTO') {
-            totalPagadoNum = 0;
-        } else {
-            if (usarAvanzados) {
-                const montos = document.querySelectorAll('.monto-pago');
-                montos.forEach(monto => {
-                    let valor = parseFloat(monto.value);
-                    if (!isNaN(valor) && valor > 0) totalPagadoNum += valor;
-                });
-            } else {
-                totalPagadoNum = totalVentaNum;
-            }
-        }
-
-        const saldoPendiente = totalVentaNum - totalPagadoNum;
+        const saldoPendienteFactura = Math.max(0, totalVentaNum - totalPagadoNum);
+        const excesoSobreVenta = Math.max(0, totalPagadoNum - totalVentaNum);
+        const abonoDeudaAnterior = Math.min(excesoSobreVenta, saldoAnterior);
+        const saldoFavorNuevo = Math.max(0, excesoSobreVenta - abonoDeudaAnterior);
+        const nuevoSaldoCliente = Math.max(0, saldoAnterior + totalVentaNum - totalPagadoNum);
 
         document.getElementById('confirm-cliente').textContent = cliente;
         document.getElementById('confirm-perfil-cliente').textContent = perfilClienteActual || 'No definido';
-        document.getElementById('confirm-tipo-venta').textContent = tipoVenta;
+        document.getElementById('confirm-tipo-venta').textContent = (tipoVentaVal === 'credito' && saldoPendienteFactura <= 0.005)
+            ? 'CONTADO (Cancelada al 100%)'
+            : tipoVenta;
         document.getElementById('confirm-total-productos').textContent = totalProductos;
         document.getElementById('confirm-total-venta').textContent = totalVenta;
 
@@ -3383,53 +3545,66 @@
         }
 
         const totalPagadoContainer = document.getElementById('confirm-total-pagado-container');
+        const labelPagado = document.getElementById('confirm-label-pagado');
+        const abonoDeudaContainer = document.getElementById('confirm-abono-deuda-container');
         const saldoContainer = document.getElementById('confirm-saldo-container');
         const saldoFavorContainer = document.getElementById('confirm-saldo-favor-container');
+        const nuevoSaldoClienteContainer = document.getElementById('confirm-nuevo-saldo-cliente-container');
 
-        if (tipoVenta === 'REPARTO') {
+        if (tipoVentaVal === 'reparto') {
             totalPagadoContainer.style.display = 'none';
+            if (abonoDeudaContainer) abonoDeudaContainer.style.display = 'none';
             saldoContainer.style.display = 'none';
             saldoFavorContainer.style.display = 'none';
-        } else if (tipoVenta === 'CRÉDITO') {
-            if (totalPagadoNum > 0) {
-                totalPagadoContainer.style.display = 'block';
+            if (nuevoSaldoClienteContainer) nuevoSaldoClienteContainer.style.display = 'none';
+        } else {
+            if (totalPagadoNum > 0.005) {
+                totalPagadoContainer.style.display = 'flex';
+                if (labelPagado) labelPagado.textContent = (saldoPendienteFactura > 0.005) ? 'ABONO INICIAL:' : 'TOTAL PAGADO HOY:';
                 document.getElementById('confirm-total-pagado').textContent = formatearMoneda(totalPagadoNum);
             } else {
                 totalPagadoContainer.style.display = 'none';
             }
-            if (saldoPendiente > 0) {
-                document.getElementById('confirm-saldo').textContent = formatearMoneda(saldoPendiente);
-                saldoContainer.style.display = 'block';
-                saldoFavorContainer.style.display = 'none';
-            } else if (saldoPendiente < 0) {
-                document.getElementById('confirm-saldo-favor').textContent = formatearMoneda(Math.abs(saldoPendiente));
-                saldoContainer.style.display = 'none';
-                saldoFavorContainer.style.display = 'block';
+
+            if (abonoDeudaContainer) {
+                if (abonoDeudaAnterior > 0.005) {
+                    abonoDeudaContainer.style.display = 'flex';
+                    document.getElementById('confirm-abono-deuda').textContent = formatearMoneda(abonoDeudaAnterior);
+                } else {
+                    abonoDeudaContainer.style.display = 'none';
+                }
+            }
+
+            if (saldoPendienteFactura > 0.005) {
+                document.getElementById('confirm-saldo').textContent = formatearMoneda(saldoPendienteFactura);
+                saldoContainer.style.display = 'flex';
             } else {
                 saldoContainer.style.display = 'none';
+            }
+
+            if (saldoFavorNuevo > 0.005) {
+                document.getElementById('confirm-saldo-favor').textContent = formatearMoneda(saldoFavorNuevo);
+                saldoFavorContainer.style.display = 'flex';
+            } else {
                 saldoFavorContainer.style.display = 'none';
             }
-        } else {
-            totalPagadoContainer.style.display = 'block';
-            document.getElementById('confirm-total-pagado').textContent = formatearMoneda(totalPagadoNum);
-            if (saldoPendiente > 0) {
-                document.getElementById('confirm-saldo').textContent = formatearMoneda(saldoPendiente);
-                saldoContainer.style.display = 'block';
-                saldoFavorContainer.style.display = 'none';
-            } else if (saldoPendiente < 0) {
-                document.getElementById('confirm-saldo-favor').textContent = formatearMoneda(Math.abs(saldoPendiente));
-                saldoContainer.style.display = 'none';
-                saldoFavorContainer.style.display = 'block';
-            } else {
-                saldoContainer.style.display = 'none';
-                saldoFavorContainer.style.display = 'none';
+
+            if (nuevoSaldoClienteContainer) {
+                if (saldoAnterior > 0.005 || saldoPendienteFactura > 0.005) {
+                    nuevoSaldoClienteContainer.style.display = 'flex';
+                    const nuevoSaldoEl = document.getElementById('confirm-nuevo-saldo-cliente');
+                    nuevoSaldoEl.textContent = formatearMoneda(nuevoSaldoCliente);
+                    nuevoSaldoEl.style.color = nuevoSaldoCliente > 0.005 ? '#dc3545' : '#15803d';
+                } else {
+                    nuevoSaldoClienteContainer.style.display = 'none';
+                }
             }
         }
 
         const fechaContainer = document.getElementById('confirm-fecha-vencimiento-container');
-        if (tipoVenta === 'CRÉDITO' && fechaVencimiento) {
+        if (tipoVentaVal === 'credito' && saldoPendienteFactura > 0.005 && fechaVencimiento) {
             fechaContainer.style.display = 'flex';
-            document.getElementById('confirm-fecha-vencimiento').textContent = new Date(fechaVencimiento).toLocaleDateString('es-ES');
+            document.getElementById('confirm-fecha-vencimiento').textContent = new Date(fechaVencimiento + 'T00:00:00').toLocaleDateString('es-ES');
         } else {
             fechaContainer.style.display = 'none';
         }
@@ -3459,7 +3634,7 @@
         const metodosPagoList = document.getElementById('confirm-metodos-pago-list');
         metodosPagoList.innerHTML = '';
 
-        if (tipoVenta === 'REPARTO') {
+        if (tipoVentaVal === 'reparto') {
             const repartoDiv = document.createElement('div');
             repartoDiv.className = 'alert alert-info text-center mb-0';
             repartoDiv.innerHTML = `
@@ -3468,102 +3643,43 @@
                 <small>El pago se registrará cuando se confirme la entrega en ruta.</small>
             `;
             metodosPagoList.appendChild(repartoDiv);
-        } else if (tipoVenta === 'CRÉDITO') {
-            if (abonoInicial > 0) {
-                const abonoDiv = document.createElement('div');
-                abonoDiv.className = 'alert alert-success';
-                abonoDiv.innerHTML = `
-                    <i class="bi bi-cash-stack me-2"></i>
-                    <strong>Abono Inicial:</strong> ${formatearMoneda(abonoInicial)}<br>
-                    <small>El cliente paga este monto hoy. El saldo restante quedará registrado como crédito.</small>
-                `;
-                metodosPagoList.appendChild(abonoDiv);
-
-                if (usarAvanzados && abonoInicial > 0) {
-                    const metodosCards = document.querySelectorAll('.metodo-pago-card');
-                    metodosCards.forEach(card => {
-                        const select = card.querySelector('.metodo-pago-select');
-                        const monto = card.querySelector('.monto-pago');
-                        const referencia = card.querySelector('input[name="referencia_pago[]"]');
-                        if (select && select.value && monto && parseFloat(monto.value) > 0) {
-                            const metodoDiv = document.createElement('div');
-                            metodoDiv.className = 'confirm-product-item';
-                            metodoDiv.style.backgroundColor = '#f0f8ff';
-                            metodoDiv.style.borderLeft = '3px solid #28a745';
-                            metodoDiv.innerHTML = `
-                                <div class="confirm-product-name">
-                                    <i class="bi ${getIconoMetodoPago(select.options[select.selectedIndex]?.text)} me-2"></i>
-                                    <strong>${select.options[select.selectedIndex]?.text}</strong>
-                                </div>
-                                <div class="confirm-product-details">
-                                    <span class="text-success fw-bold">${formatearMoneda(monto.value)}</span>
-                                    ${referencia && referencia.value ? `<span class="text-muted">Ref: ${referencia.value}</span>` : ''}
-                                </div>`;
-                            metodosPagoList.appendChild(metodoDiv);
-                        }
-                    });
-                }
-            } else {
-                const creditoInfoDiv = document.createElement('div');
-                creditoInfoDiv.className = 'alert alert-info text-center';
-                creditoInfoDiv.innerHTML = `
-                    <i class="bi bi-info-circle me-2"></i>
-                    <strong>Venta a Crédito sin abono</strong><br>
-                    <small>El cliente no paga nada hoy. El total quedará registrado como crédito.<br>
-                    Fecha de vencimiento: ${fechaVencimiento ? new Date(fechaVencimiento).toLocaleDateString('es-ES') : 'No especificada'}</small>
-                `;
-                metodosPagoList.appendChild(creditoInfoDiv);
-            }
+        } else if (listaPagos.length === 0) {
+            const creditoInfoDiv = document.createElement('div');
+            creditoInfoDiv.className = 'alert alert-info text-center mb-0';
+            creditoInfoDiv.innerHTML = `
+                <i class="bi bi-info-circle me-2"></i>
+                <strong>Venta a Crédito sin abono</strong><br>
+                <small>El cliente no paga nada hoy. El total quedará registrado como crédito.<br>
+                Fecha de vencimiento: ${fechaVencimiento ? new Date(fechaVencimiento + 'T00:00:00').toLocaleDateString('es-ES') : 'No especificada'}</small>
+            `;
+            metodosPagoList.appendChild(creditoInfoDiv);
         } else {
-            if (usarAvanzados) {
-                const metodosCards = document.querySelectorAll('.metodo-pago-card');
-                let tieneMetodosValidos = false;
-
-                metodosCards.forEach(card => {
-                    const select = card.querySelector('.metodo-pago-select');
-                    const monto = card.querySelector('.monto-pago');
-                    const referencia = card.querySelector('input[name="referencia_pago[]"]');
-                    if (select && select.value && monto && parseFloat(monto.value) > 0) {
-                        tieneMetodosValidos = true;
-                        const metodoDiv = document.createElement('div');
-                        metodoDiv.className = 'confirm-product-item';
-                        metodoDiv.style.backgroundColor = '#f0f8ff';
-                        metodoDiv.style.borderLeft = '3px solid #28a745';
-                        metodoDiv.innerHTML = `
-                            <div class="confirm-product-name">
-                                <i class="bi ${getIconoMetodoPago(select.options[select.selectedIndex]?.text)} me-2"></i>
-                                <strong>${select.options[select.selectedIndex]?.text}</strong>
-                            </div>
-                            <div class="confirm-product-details">
-                                <span class="text-success fw-bold">${formatearMoneda(monto.value)}</span>
-                                ${referencia && referencia.value ? `<span class="text-muted">Ref: ${referencia.value}</span>` : ''}
-                            </div>`;
-                        metodosPagoList.appendChild(metodoDiv);
-                    }
-                });
-
-                if (!tieneMetodosValidos) {
-                    const noMetodosDiv = document.createElement('div');
-                    noMetodosDiv.className = 'alert alert-warning text-center mb-0';
-                    noMetodosDiv.innerHTML = '<small><i class="bi bi-exclamation-triangle"></i> No hay métodos de pago válidos configurados</small>';
-                    metodosPagoList.appendChild(noMetodosDiv);
-                }
-            } else {
+            if (abonoDeudaAnterior > 0.005) {
+                const infoDeuda = document.createElement('div');
+                infoDeuda.className = 'alert alert-success py-2 px-3 small mb-2';
+                infoDeuda.innerHTML = `
+                    <i class="bi bi-check-circle me-1"></i>
+                    <strong>Factura pagada + Abono a deuda anterior:</strong>
+                    ${formatearMoneda(totalVentaNum)} de esta factura + ${formatearMoneda(abonoDeudaAnterior)} aplicados a Cuentas por Cobrar.
+                `;
+                metodosPagoList.appendChild(infoDeuda);
+            }
+            listaPagos.forEach(p => {
                 const metodoDiv = document.createElement('div');
                 metodoDiv.className = 'confirm-product-item';
-                metodoDiv.style.backgroundColor = '#e8f5e9';
+                metodoDiv.style.backgroundColor = '#f0f8ff';
                 metodoDiv.style.borderLeft = '3px solid #28a745';
                 metodoDiv.innerHTML = `
                     <div class="confirm-product-name">
-                        <i class="bi bi-cash text-success me-2"></i>
-                        <strong>Efectivo</strong>
+                        <i class="bi ${getIconoMetodoPago(p.nombre)} me-2"></i>
+                        <strong>${p.nombre}</strong>
                     </div>
                     <div class="confirm-product-details">
-                        <span class="text-success fw-bold">${formatearMoneda(totalVentaNum)}</span>
-                        <span class="text-muted">100% del total</span>
+                        <span class="text-success fw-bold">${formatearMoneda(p.monto)}</span>
+                        ${p.referencia ? `<span class="text-muted">Ref: ${p.referencia}</span>` : ''}
                     </div>`;
                 metodosPagoList.appendChild(metodoDiv);
-            }
+            });
         }
 
         document.getElementById('confirmModal').classList.add('show');
@@ -3573,6 +3689,16 @@
     function cerrarModalConfirmacion() {
         document.getElementById('confirmModal').classList.remove('show');
         document.body.style.overflow = 'auto';
+    }
+
+    function actualizarVisibilidadReferenciaModal() {
+        const selectMetodo = document.getElementById('modalAdminMetodoPago');
+        const refInput = document.getElementById('modalAdminReferenciaPago');
+        if (!selectMetodo || !refInput) return;
+        const nombre = (selectMetodo.options[selectMetodo.selectedIndex]?.text || '').toUpperCase();
+        const esEfectivo = selectMetodo.value === '1' || nombre.includes('EFECTIVO') || nombre.includes('CASH');
+        refInput.style.display = esEfectivo ? 'none' : 'block';
+        if (esEfectivo) refInput.value = '';
     }
 
     function abrirModalAbonoAdmin() {
@@ -3587,32 +3713,59 @@
         const nuevaVentaSpan = document.getElementById('modalAdminNuevaVenta');
         const totalDeberSpan = document.getElementById('modalAdminTotalDeber');
         const montoInput = document.getElementById('modalAdminMontoAbono');
+        const labelMonto = document.getElementById('modalAdminLabelMonto');
+        const ayudaMonto = document.getElementById('modalAdminAyudaMonto');
+        const btnSaldarTodo = document.getElementById('btnAdminSaldarTodo');
+        const totalDeberGlobal = saldoAnterior + totalVentaNeto;
 
-        let totalDeber = 0;
         if (esCredito) {
-            totalDeber = saldoAnterior + totalVentaNeto;
-            if (modalTitulo) modalTitulo.innerHTML = '<i class="bi bi-calendar-check me-2"></i>Abono para Venta a Crédito';
-            if (modalMsg) modalMsg.innerHTML = '<i class="bi bi-info-circle me-1"></i>Cliente en venta a crédito con saldo. Ingrese el monto a abonar hoy si el cliente realiza un pago.';
+            if (modalTitulo) modalTitulo.innerHTML = '<i class="bi bi-calendar-check me-2"></i>Pago / Abono en Venta a Crédito';
+            if (modalMsg) modalMsg.innerHTML = '<i class="bi bi-info-circle me-1"></i>Ingrese el monto total recibido hoy. Si supera el total de la nueva venta, el excedente se aplicará automáticamente a la deuda anterior en Cuentas por Cobrar.';
+            if (labelMonto) labelMonto.innerHTML = '<i class="bi bi-cash-coin me-1 text-success"></i>Monto Total Recibido Hoy:';
+            if (ayudaMonto) ayudaMonto.textContent = 'Ingrese 0.00 si la venta a crédito no tiene abono hoy, o presione "Saldar Todo" para cancelar factura + deuda anterior.';
+            if (btnSaldarTodo) {
+                btnSaldarTodo.style.display = totalDeberGlobal > 0 ? 'inline-block' : 'none';
+                btnSaldarTodo.innerHTML = `<i class="bi bi-check2-all me-1"></i>Saldar Todo (${formatearMoneda(totalDeberGlobal)})`;
+            }
         } else {
-            totalDeber = saldoAnterior;
             if (modalTitulo) modalTitulo.innerHTML = '<i class="bi bi-exclamation-triangle-fill me-2"></i>Cliente con Saldo Pendiente';
-            if (modalMsg) modalMsg.innerHTML = '<i class="bi bi-info-circle me-1"></i>El cliente tiene saldo pendiente anterior. Puede registrar un abono a su deuda además de esta venta de contado.';
+            if (modalMsg) modalMsg.innerHTML = `<i class="bi bi-info-circle me-1"></i>Esta venta de contado (${formatearMoneda(totalVentaNeto)}) se cobrará hoy. Puede agregar un abono adicional para amortizar o saldar la deuda anterior (${formatearMoneda(saldoAnterior)}).`;
+            if (labelMonto) labelMonto.innerHTML = '<i class="bi bi-cash-coin me-1 text-success"></i>Abono Adicional a Deuda Anterior:';
+            if (ayudaMonto) ayudaMonto.textContent = `Ingrese 0.00 para cobrar solo la factura (${formatearMoneda(totalVentaNeto)}), o presione "Saldar Deuda" para cobrar ${formatearMoneda(totalDeberGlobal)} en total.`;
+            if (btnSaldarTodo) {
+                btnSaldarTodo.style.display = saldoAnterior > 0 ? 'inline-block' : 'none';
+                btnSaldarTodo.innerHTML = `<i class="bi bi-check2-all me-1"></i>Saldar Deuda (+${formatearMoneda(saldoAnterior)})`;
+            }
         }
 
         if (saldoAnteriorSpan) saldoAnteriorSpan.textContent = formatearMoneda(saldoAnterior);
         if (nuevaVentaSpan) nuevaVentaSpan.textContent = formatearMoneda(totalVentaNeto);
-        if (totalDeberSpan) totalDeberSpan.textContent = formatearMoneda(totalDeber);
+        if (totalDeberSpan) totalDeberSpan.textContent = formatearMoneda(totalDeberGlobal);
 
-        const abonoActual = parseFloat(document.getElementById('abono_inicial')?.value) || 0;
         if (montoInput) {
-            montoInput.value = abonoActual > 0 ? abonoActual.toFixed(2) : '0.00';
-            montoInput.max = totalDeber.toFixed(2);
+            if (esCredito) {
+                const abonoActual = parseFloat(document.getElementById('abono_inicial')?.value) || 0;
+                montoInput.value = abonoActual > 0 ? abonoActual.toFixed(2) : '0.00';
+                montoInput.max = totalDeberGlobal.toFixed(2);
+            } else {
+                montoInput.value = abonoDeudaContado > 0 ? abonoDeudaContado.toFixed(2) : '0.00';
+                montoInput.removeAttribute('max');
+            }
         }
+
+        const selectMetodo = document.getElementById('modalAdminMetodoPago');
+        if (selectMetodo) {
+            selectMetodo.value = metodoPagoModalId || '1';
+            actualizarVisibilidadReferenciaModal();
+        }
+        const refInput = document.getElementById('modalAdminReferenciaPago');
+        if (refInput) refInput.value = metodoPagoModalRef || '';
+
         actualizarSimulacionModalAbono();
 
         const modalEl = document.getElementById('modalAbonoCreditoAdmin');
         if (modalEl) {
-            const modal = new bootstrap.Modal(modalEl, { backdrop: 'static' });
+            const modal = bootstrap.Modal.getOrCreateInstance(modalEl, { backdrop: 'static' });
             modal.show();
             setTimeout(() => { if (montoInput) { montoInput.focus(); montoInput.select(); } }, 300);
         }
@@ -3623,31 +3776,110 @@
         const totalVentaNeto = calcularTotalVenta();
         const tipoVenta = document.getElementById('tipo_venta').value;
         const esCredito = tipoVenta === 'credito';
-        const totalDeber = esCredito ? (saldoAnterior + totalVentaNeto) : saldoAnterior;
+        const totalDeberGlobal = saldoAnterior + totalVentaNeto;
 
         const montoInput = document.getElementById('modalAdminMontoAbono');
-        const abono = Math.max(0, parseFloat(montoInput?.value) || 0);
+        const montoIngresado = Math.max(0, parseFloat(montoInput?.value) || 0);
 
+        const filaSimVenta = document.getElementById('filaAdminSimVenta');
+        const pagoVentaSimEl = document.getElementById('modalAdminPagoVentaSimulado');
+        const labelAbonoSimEl = document.getElementById('modalAdminLabelAbonoSimulado');
         const abonoSimulado = document.getElementById('modalAdminAbonoSimulado');
+        const filaTotalCobrar = document.getElementById('filaAdminSimTotalCobrar');
+        const totalCobrarEl = document.getElementById('modalAdminTotalCobrarSimulado');
         const nuevoSaldoSimulado = document.getElementById('modalAdminNuevoSaldoSimulado');
+        const alertaExceso = document.getElementById('modalAdminAlertaExceso');
 
-        if (abonoSimulado) abonoSimulado.textContent = formatearMoneda(abono);
-        const nuevoSaldo = Math.max(0, totalDeber - abono);
-        if (nuevoSaldoSimulado) nuevoSaldoSimulado.textContent = formatearMoneda(nuevoSaldo);
+        if (esCredito) {
+            const pagoVenta = Math.min(montoIngresado, totalVentaNeto);
+            const abonoDeudaAnt = Math.min(Math.max(0, montoIngresado - totalVentaNeto), saldoAnterior);
+            const nuevoSaldo = Math.max(0, totalDeberGlobal - montoIngresado);
+
+            if (filaSimVenta) filaSimVenta.style.display = 'flex';
+            if (pagoVentaSimEl) pagoVentaSimEl.textContent = formatearMoneda(pagoVenta);
+            if (labelAbonoSimEl) labelAbonoSimEl.textContent = 'Abono a deuda anterior:';
+            if (abonoSimulado) abonoSimulado.textContent = formatearMoneda(abonoDeudaAnt);
+            if (filaTotalCobrar) filaTotalCobrar.style.display = 'flex';
+            if (totalCobrarEl) totalCobrarEl.textContent = formatearMoneda(montoIngresado);
+            if (nuevoSaldoSimulado) {
+                nuevoSaldoSimulado.textContent = formatearMoneda(nuevoSaldo);
+                nuevoSaldoSimulado.className = nuevoSaldo <= 0.005 ? 'text-success' : 'text-danger';
+            }
+            if (alertaExceso) {
+                if (montoIngresado > totalDeberGlobal + 0.01) {
+                    const sobrante = montoIngresado - totalDeberGlobal;
+                    alertaExceso.innerHTML = `<i class="bi bi-info-circle me-1"></i>El monto excede el total a deber (${formatearMoneda(totalDeberGlobal)}). El sobrante de <strong>${formatearMoneda(sobrante)}</strong> quedaría como Saldo a Favor.`;
+                    alertaExceso.style.display = 'block';
+                } else {
+                    alertaExceso.style.display = 'none';
+                }
+            }
+        } else {
+            const totalCobrarHoy = totalVentaNeto + montoIngresado;
+            const nuevoSaldo = Math.max(0, saldoAnterior - montoIngresado);
+
+            if (filaSimVenta) filaSimVenta.style.display = 'flex';
+            if (pagoVentaSimEl) pagoVentaSimEl.textContent = formatearMoneda(totalVentaNeto);
+            if (labelAbonoSimEl) labelAbonoSimEl.textContent = 'Abono adicional a deuda anterior:';
+            if (abonoSimulado) abonoSimulado.textContent = formatearMoneda(montoIngresado);
+            if (filaTotalCobrar) filaTotalCobrar.style.display = 'flex';
+            if (totalCobrarEl) totalCobrarEl.textContent = formatearMoneda(totalCobrarHoy);
+            if (nuevoSaldoSimulado) {
+                nuevoSaldoSimulado.textContent = formatearMoneda(nuevoSaldo);
+                nuevoSaldoSimulado.className = nuevoSaldo <= 0.005 ? 'text-success' : 'text-danger';
+            }
+            if (alertaExceso) {
+                if (montoIngresado > saldoAnterior + 0.01) {
+                    alertaExceso.innerHTML = `<i class="bi bi-exclamation-triangle me-1"></i>La venta de contado (${formatearMoneda(totalVentaNeto)}) ya está incluida. Para cobrar exactamente ${formatearMoneda(totalDeberGlobal)} y dejar el saldo en C$ 0.00, ingrese <strong>${formatearMoneda(saldoAnterior)}</strong> o presione "Saldar Deuda".`;
+                    alertaExceso.style.display = 'block';
+                } else {
+                    alertaExceso.style.display = 'none';
+                }
+            }
+        }
     }
 
     function aplicarAbonoDesdeModal(montoAbono) {
-        const abonoInput = document.getElementById('abono_inicial');
-        if (abonoInput) {
-            abonoInput.value = montoAbono.toFixed(2);
-        }
-
         const tipoVenta = document.getElementById('tipo_venta').value;
         const usarAvanzados = document.getElementById('usar_pagos_avanzados').value === '1';
 
-        if (tipoVenta === 'credito' && !usarAvanzados) {
-            const primerMonto = document.querySelector('.monto-pago');
-            if (primerMonto) primerMonto.value = montoAbono > 0 ? montoAbono.toFixed(2) : '0.00';
+        const selectMetodo = document.getElementById('modalAdminMetodoPago');
+        const refInput = document.getElementById('modalAdminReferenciaPago');
+        if (selectMetodo && selectMetodo.value) {
+            metodoPagoModalId = String(selectMetodo.value);
+            metodoPagoModalNombre = selectMetodo.options[selectMetodo.selectedIndex]?.text || 'Efectivo';
+        } else {
+            metodoPagoModalId = '1';
+            metodoPagoModalNombre = 'Efectivo';
+        }
+        metodoPagoModalRef = (refInput?.value || '').trim();
+
+        if (tipoVenta === 'credito') {
+            const abonoInput = document.getElementById('abono_inicial');
+            if (abonoInput) {
+                abonoInput.value = montoAbono.toFixed(2);
+            }
+            if (usarAvanzados) {
+                const container = document.getElementById('metodos-pago-container');
+                if (container) {
+                    container.innerHTML = '';
+                    agregarMetodoPago();
+                    const firstSelect = container.querySelector('.metodo-pago-select');
+                    const firstMonto = container.querySelector('.monto-pago');
+                    const firstRef = container.querySelector('input[name="referencia_pago[]"]');
+                    if (firstSelect) {
+                        firstSelect.value = metodoPagoModalId;
+                        actualizarNombresMetodosPago();
+                    }
+                    if (firstMonto) firstMonto.value = montoAbono > 0 ? montoAbono.toFixed(2) : '';
+                    if (firstRef) firstRef.value = metodoPagoModalRef;
+                }
+            } else {
+                const primerMonto = document.querySelector('.monto-pago');
+                if (primerMonto) primerMonto.value = montoAbono > 0 ? montoAbono.toFixed(2) : '0.00';
+            }
+        } else if (tipoVenta === 'contado') {
+            abonoDeudaContado = montoAbono;
         }
 
         actualizarTotalPagado();
@@ -3675,64 +3907,25 @@
         formData.append('observacion', document.getElementById('observacion').value);
         formData.append('descuento', calcularDescuento().toFixed(2));
 
+        const listaPagos = construirListaPagosParaEnvio();
+
         if (tipoVenta === 'credito') {
             const fechaVencimiento = document.getElementById('fecha_vencimiento')?.value;
             if (fechaVencimiento) formData.append('fecha_vencimiento', fechaVencimiento);
 
-            const abonoInicial = document.getElementById('abono_inicial')?.value || '0';
-            formData.append('abono_inicial', abonoInicial);
+            const totalAbonoEnviado = listaPagos.reduce((acc, p) => acc + (parseFloat(p.monto) || 0), 0);
+            formData.append('abono_inicial', totalAbonoEnviado.toFixed(2));
+        }
 
-            const abonoNum = parseFloat(abonoInicial);
-            if (abonoNum > 0) {
-                const usarAvanzados = document.getElementById('usar_pagos_avanzados').value === '1';
-
-                if (usarAvanzados) {
-                    const metodosIds = document.querySelectorAll('select[name="metodo_pago_id[]"]');
-                    const metodosNombres = document.querySelectorAll('.metodo-pago-nombre');
-                    const montos = document.querySelectorAll('input[name="monto_pago[]"]');
-                    const referencias = document.querySelectorAll('input[name="referencia_pago[]"]');
-
-                    for (let i = 0; i < metodosIds.length; i++) {
-                        if (metodosIds[i].value && montos[i] && parseFloat(montos[i].value) > 0) {
-                            formData.append('metodo_pago_id[]', metodosIds[i].value);
-                            formData.append('metodo_pago_nombre[]', metodosNombres[i]?.value || metodosIds[i].options[metodosIds[i].selectedIndex]?.text || '');
-                            formData.append('monto_pago[]', parseFloat(montos[i].value).toFixed(2));
-                            formData.append('referencia_pago[]', referencias[i]?.value || '');
-                        }
-                    }
-                } else {
-                    formData.append('metodo_pago_id[]', '1');
-                    formData.append('metodo_pago_nombre[]', 'Efectivo');
-                    formData.append('monto_pago[]', abonoNum.toFixed(2));
-                    formData.append('referencia_pago[]', '');
+        if (tipoVenta !== 'reparto') {
+            listaPagos.forEach(p => {
+                if (p.id && p.monto > 0) {
+                    formData.append('metodo_pago_id[]', p.id);
+                    formData.append('metodo_pago_nombre[]', p.nombre || '');
+                    formData.append('monto_pago[]', parseFloat(p.monto).toFixed(2));
+                    formData.append('referencia_pago[]', p.referencia || '');
                 }
-            }
-        } else if (tipoVenta === 'reparto') {
-            // Reparto no envía ningún detalle de abono o métodos de pago al backend
-        } else {
-            const usarAvanzados = document.getElementById('usar_pagos_avanzados').value === '1';
-
-            if (usarAvanzados) {
-                const metodosIds = document.querySelectorAll('select[name="metodo_pago_id[]"]');
-                const metodosNombres = document.querySelectorAll('.metodo-pago-nombre');
-                const montos = document.querySelectorAll('input[name="monto_pago[]"]');
-                const referencias = document.querySelectorAll('input[name="referencia_pago[]"]');
-
-                for (let i = 0; i < metodosIds.length; i++) {
-                    if (metodosIds[i].value && montos[i] && parseFloat(montos[i].value) > 0) {
-                        formData.append('metodo_pago_id[]', metodosIds[i].value);
-                        formData.append('metodo_pago_nombre[]', metodosNombres[i]?.value || metodosIds[i].options[metodosIds[i].selectedIndex]?.text || '');
-                        formData.append('monto_pago[]', parseFloat(montos[i].value).toFixed(2));
-                        formData.append('referencia_pago[]', referencias[i]?.value || '');
-                    }
-                }
-            } else {
-                const totalVenta = parseFloat(extraerNumeroDeMoneda(document.getElementById('total-venta').textContent));
-                formData.append('metodo_pago_id[]', '1');
-                formData.append('metodo_pago_nombre[]', 'Efectivo');
-                formData.append('monto_pago[]', totalVenta.toFixed(2));
-                formData.append('referencia_pago[]', '');
-            }
+            });
         }
 
         document.querySelectorAll('.product-card').forEach(item => {
@@ -3817,11 +4010,38 @@
 
         const tipoVenta = document.getElementById('tipo_venta').value;
         const saldoAnterior = saldoConsolidadoActual || 0;
+        const usarAvanzados = document.getElementById('usar_pagos_avanzados').value === '1';
+        const totalVentaActual = calcularTotalVenta();
 
-        // Abrir modal de abono si es crédito o si el cliente tiene saldo anterior pendiente
-        if (tipoVenta === 'credito' || saldoAnterior > 0) {
-            abrirModalAbonoAdmin();
+        let sumaPagosAvanzados = 0;
+        if (usarAvanzados) {
+            document.querySelectorAll('.monto-pago').forEach(inp => {
+                const v = parseFloat(inp.value);
+                if (!isNaN(v) && v > 0) sumaPagosAvanzados += v;
+            });
+        }
+
+        // Reparto nunca abre modal de abono.
+        // Crédito: si ya desglosó pagos en Otro/Mixto (> 0), ir directo a confirmar; si no, abrir modal.
+        // Contado con deuda anterior: si ya incluyó el excedente en Otro/Mixto (> totalVenta), ir directo a confirmar; si no, abrir modal.
+        if (tipoVenta === 'reparto') {
+            abonoDeudaContado = 0;
+            mostrarModalConfirmacion();
+        } else if (tipoVenta === 'credito') {
+            if (usarAvanzados && sumaPagosAvanzados > 0.005) {
+                mostrarModalConfirmacion();
+            } else {
+                abrirModalAbonoAdmin();
+            }
+        } else if (tipoVenta === 'contado' && saldoAnterior > 0) {
+            if (usarAvanzados && sumaPagosAvanzados > totalVentaActual + 0.005) {
+                abonoDeudaContado = 0;
+                mostrarModalConfirmacion();
+            } else {
+                abrirModalAbonoAdmin();
+            }
         } else {
+            abonoDeudaContado = 0;
             mostrarModalConfirmacion();
         }
     });
@@ -4018,6 +4238,33 @@
         posProdIndex = 0;
     }
 
+    function asegurarOpcionEnSelect(select, optionValue) {
+        if (!select || !optionValue) return false;
+        const existe = () => Array.from(select.options).some(opt => opt.value === optionValue);
+        if (!existe()) {
+            llenarSelectProductos(select);
+        }
+        if (!existe()) {
+            const lista = obtenerListaProductosDisponiblesPOS();
+            const prod = lista.find(p => `${p.ID_Producto || p.id}_${p.ID_Bodega || '1'}` === optionValue);
+            if (prod) {
+                const opt = document.createElement('option');
+                const prodId = prod.ID_Producto || prod.id;
+                const bodegaId = prod.ID_Bodega || '1';
+                opt.value = optionValue;
+                opt.textContent = `${prod.Descripcion || 'Sin descripción'} (${prod.COD_Producto || 'S/C'}) - Stock: ${prod.Existencias || 0}`;
+                opt.dataset.precio = obtenerPrecioPorPerfil(prod, perfilClienteActual || 'Mercado');
+                opt.dataset.existencia = prod.Existencias || 0;
+                opt.dataset.categoria = prod.ID_Categoria || '';
+                opt.dataset.productoId = prodId;
+                opt.dataset.bodegaId = bodegaId;
+                select.appendChild(opt);
+            }
+        }
+        select.value = optionValue;
+        return select.value === optionValue;
+    }
+
     function seleccionarProductoDesdeBuscadorPOS(optionValue) {
         if (!optionValue) return;
         // 1. Verificar si ya está en alguna fila normal (no regalía, no extra) para incrementar cantidad
@@ -4045,14 +4292,16 @@
                 const idFila = parseInt(filaExistente.id.split('-')[2]);
                 calcularSubtotal(idFila);
                 validarStockEnTiempoReal(idFila);
+                filaExistente.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
                 qtyInput.focus();
                 qtyInput.select();
             }
         } else if (filaVacia) {
             const select = filaVacia.querySelector('.producto-select');
             const idFila = parseInt(filaVacia.id.split('-')[2]);
-            select.value = optionValue;
+            asegurarOpcionEnSelect(select, optionValue);
             actualizarInfoProducto(idFila);
+            filaVacia.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
             const qtyInput = filaVacia.querySelector('.cantidad');
             if (qtyInput) {
                 qtyInput.focus();
@@ -4064,9 +4313,10 @@
             if (nuevaTarjeta) {
                 const select = nuevaTarjeta.querySelector('.producto-select');
                 if (select) {
-                    select.value = optionValue;
+                    asegurarOpcionEnSelect(select, optionValue);
                     actualizarInfoProducto(nuevoId);
                 }
+                nuevaTarjeta.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
                 const qtyInput = nuevaTarjeta.querySelector('.cantidad');
                 if (qtyInput) {
                     qtyInput.focus();
@@ -4160,6 +4410,26 @@
     const modalAdminMontoAbono = document.getElementById('modalAdminMontoAbono');
     if (modalAdminMontoAbono) {
         modalAdminMontoAbono.addEventListener('input', actualizarSimulacionModalAbono);
+    }
+
+    const modalAdminMetodoPago = document.getElementById('modalAdminMetodoPago');
+    if (modalAdminMetodoPago) {
+        modalAdminMetodoPago.addEventListener('change', actualizarVisibilidadReferenciaModal);
+    }
+
+    const btnAdminSaldarTodo = document.getElementById('btnAdminSaldarTodo');
+    if (btnAdminSaldarTodo) {
+        btnAdminSaldarTodo.addEventListener('click', function () {
+            const tipoVenta = document.getElementById('tipo_venta').value;
+            const saldoAnterior = saldoConsolidadoActual || 0;
+            const totalVentaNeto = calcularTotalVenta();
+            const montoObjetivo = (tipoVenta === 'credito') ? (saldoAnterior + totalVentaNeto) : saldoAnterior;
+            const montoInput = document.getElementById('modalAdminMontoAbono');
+            if (montoInput) {
+                montoInput.value = montoObjetivo.toFixed(2);
+                actualizarSimulacionModalAbono();
+            }
+        });
     }
 
     const btnAdminConfirmarConAbono = document.getElementById('btnAdminConfirmarConAbono');

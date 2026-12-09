@@ -52,7 +52,7 @@
             </div>
             <div class="col-md-3">
                 <div class="d-flex gap-2">
-                    <button type="submit" class="btn btn-outline-primary px-3 py-2 rounded-3 w-50">
+                    <button type="submit" class="btn btn-primary px-3 py-2 rounded-3 w-50">
                         <i class="fas fa-filter me-1"></i> Filtrar
                     </button>
                     <a href="{{ url_for('admin.admin_bitacora') }}" class="btn btn-outline-secondary px-3 py-2 rounded-3 w-50 text-center">
@@ -132,7 +132,7 @@
 <div class="modal fade" id="modalLimpiar" tabindex="-1" aria-labelledby="modalLimpiarLabel" aria-hidden="true">
     <div class="modal-dialog">
         <div class="modal-content border-0 shadow-lg rounded-3">
-            <div class="modal-header border-bottom-0 pb-0">
+            <div class="modal-header">
                 <h5 class="modal-title fw-bold text-slate-800" id="modalLimpiarLabel">
                     <i class="fas fa-trash-alt text-warning me-2"></i>Limpiar Bitácora
                 </h5>
@@ -144,7 +144,7 @@
                     <strong>⚠️ Advertencia importante:</strong> Esta acción mantendrá solo los últimos 1000 registros y eliminará de forma permanente los más antiguos. Esta operación no se puede deshacer.
                 </div>
             </div>
-            <div class="modal-footer border-top-0 pt-0">
+            <div class="modal-footer">
                 <button type="button" class="btn btn-outline-secondary px-3 py-1.5 rounded-3" data-bs-dismiss="modal">
                     <i class="fas fa-times-circle me-1"></i> Cancelar
                 </button>

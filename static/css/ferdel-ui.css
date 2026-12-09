@@ -1,0 +1,825 @@
+/* ==========================================================================
+   FERDEL UI — SISTEMA DE DISEÑO UNIFICADO (ESMERALDA + SLATE DESCANSADO)
+   Aplica consistencia visual a formularios, modales, tarjetas, tablas y botones
+   en todos los roles sin romper la lógica ni los estilos de impresión.
+   ========================================================================== */
+
+:root {
+    /* Tokens de marca FerDel */
+    --fd-primary: #059669;
+    --fd-primary-hover: #047857;
+    --fd-primary-active: #065f46;
+    --fd-primary-soft: #ecfdf5;
+    --fd-primary-border: #a7f3d0;
+    --fd-primary-text: #065f46;
+    --fd-ring: rgba(5, 150, 105, 0.18);
+
+    /* Superficies neutras descansadas */
+    --fd-bg: #f8fafc;
+    --fd-surface: #ffffff;
+    --fd-surface-alt: #f8fafc;
+    --fd-border: #e2e8f0;
+    --fd-border-input: #cbd5e1;
+    --fd-border-input-hover: #94a3b8;
+
+    /* Tipografía */
+    --fd-ink: #0f172a;
+    --fd-ink-2: #334155;
+    --fd-ink-muted: #64748b;
+
+    /* Estados semánticos */
+    --fd-danger: #e11d48;
+    --fd-danger-hover: #be123c;
+    --fd-danger-soft: #fff1f2;
+    --fd-danger-border: #fecdd3;
+    --fd-danger-text: #be123c;
+
+    --fd-warning: #d97706;
+    --fd-warning-hover: #b45309;
+    --fd-warning-soft: #fffbeb;
+    --fd-warning-border: #fde68a;
+    --fd-warning-text: #b45309;
+
+    --fd-info: #0284c7;
+    --fd-info-hover: #0369a1;
+    --fd-info-soft: #f0f9ff;
+    --fd-info-border: #bae6fd;
+    --fd-info-text: #0369a1;
+
+    /* Sincronizar tokens de Bootstrap 5 con FerDel Esmeralda */
+    --bs-primary: #059669;
+    --bs-primary-rgb: 5, 150, 105;
+    --bs-success: #059669;
+    --bs-success-rgb: 5, 150, 105;
+    --bs-danger: #e11d48;
+    --bs-danger-rgb: 225, 29, 72;
+    --bs-warning: #d97706;
+    --bs-warning-rgb: 217, 119, 6;
+    --bs-info: #0284c7;
+    --bs-info-rgb: 2, 132, 199;
+    --bs-link-color: #059669;
+    --bs-link-hover-color: #047857;
+
+    /* Variables heredadas de layout/styles.css */
+    --primary-color: #059669;
+    --secondary-color: #10b981;
+    --body-bg: #f8fafc;
+    --text-main: #0f172a;
+}
+
+/* ==========================================================================
+   1. SUPERFICIES, ENCABEZADOS Y TARJETAS (SOLO EN CONTENIDO Y MODALES)
+   ========================================================================== */
+
+body {
+    background-color: var(--fd-bg);
+    color: var(--fd-ink);
+}
+
+.text-slate-900 { color: #0f172a !important; }
+.text-slate-800 { color: #1e293b !important; }
+.text-slate-700 { color: #334155 !important; }
+.text-slate-600 { color: #475569 !important; }
+.text-slate-500 { color: #64748b !important; }
+
+/* Encabezado estándar de página */
+.main-content .historial-header,
+.main-content .movimiento-header,
+.main-content .fd-page-header {
+    background: var(--fd-surface) !important;
+    border: 1px solid var(--fd-border) !important;
+    border-radius: 14px !important;
+    padding: 1.25rem 1.5rem !important;
+    margin-bottom: 1.35rem !important;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04) !important;
+}
+
+.main-content .historial-header h1,
+.main-content .historial-header h2,
+.main-content .historial-header h3,
+.main-content .historial-header h4,
+.main-content .movimiento-header h1,
+.main-content .movimiento-header h2,
+.main-content .movimiento-header h3,
+.main-content .movimiento-header h4,
+.main-content .fd-page-header h2,
+.main-content .fd-page-header h3 {
+    color: var(--fd-ink) !important;
+    font-weight: 700 !important;
+    letter-spacing: -0.015em;
+}
+
+.fd-header-icon {
+    width: 42px;
+    height: 42px;
+    border-radius: 11px;
+    background-color: var(--fd-primary-soft);
+    color: var(--fd-primary);
+    border: 1px solid var(--fd-primary-border);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.15rem;
+    flex-shrink: 0;
+}
+
+/* Tarjetas y contenedores de formulario */
+.main-content .form-container,
+.main-content .card-form,
+.main-content .card-premium-section,
+.main-content .card-premium-form,
+.main-content .table-container {
+    background: var(--fd-surface) !important;
+    border: 1px solid var(--fd-border) !important;
+    border-radius: 14px !important;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04) !important;
+    transition: border-color 0.16s ease, box-shadow 0.16s ease !important;
+}
+
+.main-content .form-container,
+.main-content .card-form {
+    padding: 1.5rem !important;
+    margin-bottom: 1.5rem !important;
+}
+
+.main-content .form-container:hover,
+.main-content .card-form:hover {
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.05) !important;
+    border-color: var(--fd-border) !important;
+}
+
+.main-content .card:not(.summary-box-premium):not(.bg-dark):not(.text-bg-dark) {
+    border: 1px solid var(--fd-border);
+    border-radius: 14px;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+}
+
+.main-content .card-premium-header,
+.main-content .card > .card-header:not(.bg-dark):not(.summary-box-premium) {
+    background: var(--fd-surface-alt) !important;
+    border-bottom: 1px solid var(--fd-border) !important;
+    padding: 0.95rem 1.35rem !important;
+    color: var(--fd-ink) !important;
+    font-weight: 700 !important;
+    font-size: 0.95rem !important;
+}
+
+.main-content .card > .card-header:not(.bg-dark):not(.summary-box-premium) h4,
+.main-content .card > .card-header:not(.bg-dark):not(.summary-box-premium) h5,
+.main-content .card > .card-header:not(.bg-dark):not(.summary-box-premium) h6,
+.main-content .card > .card-header:not(.bg-dark):not(.summary-box-premium) .card-title {
+    color: var(--fd-ink) !important;
+    font-weight: 700 !important;
+    margin-bottom: 0;
+}
+
+.main-content .card > .card-header:not(.bg-dark):not(.summary-box-premium) i {
+    color: var(--fd-primary);
+}
+
+.main-content .card > .card-header.bg-danger {
+    border-top: 3px solid var(--fd-danger) !important;
+}
+.main-content .card > .card-header.bg-danger i {
+    color: var(--fd-danger) !important;
+}
+.main-content .card > .card-header.bg-warning {
+    border-top: 3px solid var(--fd-warning) !important;
+}
+.main-content .card > .card-header.bg-warning i {
+    color: var(--fd-warning) !important;
+}
+
+.main-content .form-header,
+.main-content .section-header {
+    border-bottom: 1px solid var(--fd-border) !important;
+    padding-bottom: 1rem !important;
+    margin-bottom: 1.35rem !important;
+}
+
+.main-content .section-title {
+    font-size: 0.95rem !important;
+    font-weight: 700 !important;
+    color: var(--fd-ink) !important;
+    border-bottom: 1px solid var(--fd-border) !important;
+    padding-bottom: 0.5rem !important;
+    margin-bottom: 1rem !important;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.main-content .section-title::before {
+    content: "";
+    width: 4px;
+    height: 1rem;
+    border-radius: 4px;
+    background: var(--fd-primary);
+    display: inline-block;
+}
+
+.fd-section-kicker {
+    font-size: 0.72rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--fd-ink-muted);
+    margin-bottom: 0.75rem;
+}
+
+.fd-form-footer {
+    border-top: 1px solid var(--fd-border);
+    padding-top: 1.15rem;
+    margin-top: 1.5rem;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.6rem;
+}
+
+/* ==========================================================================
+   2. ETIQUETAS, INPUTS, SELECTS Y VALIDACIÓN
+   ========================================================================== */
+
+.main-content .form-label,
+.main-content .form-label-small,
+.main-content .form-label-premium,
+.main-content .filter-label-premium,
+.modal .form-label,
+.modal .form-label-small,
+.modal .form-label-premium,
+.modal .filter-label-premium,
+.main-content label:not(.form-check-label):not(.btn),
+.modal label:not(.form-check-label):not(.btn) {
+    font-size: 0.8125rem !important;
+    font-weight: 600 !important;
+    color: var(--fd-ink-2) !important;
+    text-transform: none !important;
+    letter-spacing: 0 !important;
+    margin-bottom: 0.375rem !important;
+}
+
+/* Corregir el bug heredado donde .row:focus-within teñía todos los labels de la fila */
+.row:focus-within label,
+.col-12:focus-within label,
+.col-6:focus-within label,
+.col-4:focus-within label,
+.col-md-3:focus-within label,
+.col-md-6:focus-within label {
+    color: var(--fd-ink-2) !important;
+}
+
+.mb-3:focus-within > label:not(.form-check-label):not(.btn),
+.form-group:focus-within > label:not(.form-check-label):not(.btn) {
+    color: var(--fd-primary-text) !important;
+}
+
+.main-content .form-control,
+.main-content .form-select,
+.main-content .form-control-premium,
+.main-content .form-select-premium,
+.main-content textarea,
+.modal .form-control,
+.modal .form-select,
+.modal .form-control-premium,
+.modal .form-select-premium,
+.modal textarea {
+    border-radius: 9px !important;
+    border: 1px solid var(--fd-border-input) !important;
+    background-color: var(--fd-surface) !important;
+    color: var(--fd-ink) !important;
+    padding: 0.55rem 0.85rem !important;
+    font-size: 0.89rem !important;
+    line-height: 1.45 !important;
+    box-shadow: none !important;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease !important;
+}
+
+.main-content .form-control-sm,
+.main-content .form-select-sm,
+.modal .form-control-sm,
+.modal .form-select-sm {
+    padding: 0.38rem 0.7rem !important;
+    font-size: 0.825rem !important;
+    border-radius: 8px !important;
+}
+
+.main-content .form-control-lg,
+.main-content .form-select-lg,
+.modal .form-control-lg,
+.modal .form-select-lg {
+    padding: 0.7rem 1rem !important;
+    font-size: 1rem !important;
+    border-radius: 10px !important;
+}
+
+.main-content .form-control:hover:not(:focus):not(:disabled):not([readonly]),
+.main-content .form-select:hover:not(:focus):not(:disabled),
+.modal .form-control:hover:not(:focus):not(:disabled):not([readonly]),
+.modal .form-select:hover:not(:focus):not(:disabled) {
+    border-color: var(--fd-border-input-hover) !important;
+}
+
+.main-content .form-control:focus,
+.main-content .form-select:focus,
+.main-content textarea:focus,
+.modal .form-control:focus,
+.modal .form-select:focus,
+.modal textarea:focus {
+    outline: none !important;
+    border-color: var(--fd-primary) !important;
+    box-shadow: 0 0 0 3px var(--fd-ring) !important;
+    background-color: var(--fd-surface) !important;
+}
+
+.main-content .form-control:disabled,
+.main-content .form-control[readonly],
+.main-content .form-select:disabled,
+.modal .form-control:disabled,
+.modal .form-control[readonly],
+.modal .form-select:disabled {
+    background-color: var(--fd-surface-alt) !important;
+    border-color: var(--fd-border) !important;
+    color: var(--fd-ink-muted) !important;
+    opacity: 1 !important;
+}
+
+.main-content .form-text,
+.modal .form-text {
+    font-size: 0.775rem;
+    color: var(--fd-ink-muted);
+    margin-top: 0.3rem;
+}
+
+.main-content .input-group-text,
+.modal .input-group-text {
+    background-color: var(--fd-surface-alt) !important;
+    border: 1px solid var(--fd-border-input) !important;
+    color: var(--fd-ink-muted) !important;
+    border-radius: 9px !important;
+    padding: 0.55rem 0.85rem !important;
+    font-size: 0.875rem !important;
+    font-weight: 600;
+}
+
+.main-content .input-group-sm > .input-group-text,
+.modal .input-group-sm > .input-group-text {
+    padding: 0.38rem 0.7rem !important;
+    font-size: 0.825rem !important;
+}
+
+.main-content .input-group:focus-within .input-group-text,
+.modal .input-group:focus-within .input-group-text {
+    border-color: var(--fd-primary) !important;
+    color: var(--fd-primary) !important;
+}
+
+.form-check-input:checked {
+    background-color: var(--fd-primary) !important;
+    border-color: var(--fd-primary) !important;
+}
+
+.form-check-input:focus {
+    box-shadow: 0 0 0 3px var(--fd-ring) !important;
+    border-color: var(--fd-primary) !important;
+}
+
+/* ==========================================================================
+   3. JERARQUÍA UNIFICADA DE BOTONES (SIN GRADIENTES ESTRIDENTES)
+   ========================================================================== */
+
+.main-content .btn,
+.modal .btn {
+    border-radius: 9px !important;
+    font-weight: 600 !important;
+    font-size: 0.84rem !important;
+    padding: 0.5rem 1rem !important;
+    line-height: 1.35 !important;
+    letter-spacing: -0.005em;
+    transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease, transform 0.14s ease !important;
+}
+
+.main-content .btn-sm,
+.modal .btn-sm {
+    padding: 0.35rem 0.72rem !important;
+    font-size: 0.78rem !important;
+    border-radius: 8px !important;
+}
+
+.main-content .btn-lg,
+.modal .btn-lg {
+    padding: 0.65rem 1.3rem !important;
+    font-size: 0.94rem !important;
+    border-radius: 10px !important;
+}
+
+/* Acción Principal: Esmeralda sólido */
+.main-content .btn-primary,
+.modal .btn-primary,
+.main-content .btn-brand-primary,
+.modal .btn-brand-primary {
+    background: var(--fd-primary) !important;
+    border: 1px solid var(--fd-primary) !important;
+    color: #ffffff !important;
+    box-shadow: 0 1px 2px rgba(5, 150, 105, 0.14) !important;
+}
+
+.main-content .btn-primary:hover,
+.modal .btn-primary:hover,
+.main-content .btn-brand-primary:hover,
+.modal .btn-brand-primary:hover {
+    background: var(--fd-primary-hover) !important;
+    border-color: var(--fd-primary-hover) !important;
+    color: #ffffff !important;
+    box-shadow: 0 4px 12px var(--fd-ring) !important;
+    transform: translateY(-1px) !important;
+    filter: none !important;
+}
+
+.main-content .btn-primary:active,
+.modal .btn-primary:active {
+    background: var(--fd-primary-active) !important;
+    transform: translateY(0) !important;
+}
+
+/* Confirmación / Éxito: Armonizado con Esmeralda */
+.main-content .btn-success,
+.modal .btn-success {
+    background: var(--fd-primary) !important;
+    border: 1px solid var(--fd-primary) !important;
+    color: #ffffff !important;
+    box-shadow: 0 1px 2px rgba(5, 150, 105, 0.14) !important;
+}
+
+.main-content .btn-success:hover,
+.modal .btn-success:hover {
+    background: var(--fd-primary-hover) !important;
+    border-color: var(--fd-primary-hover) !important;
+    color: #ffffff !important;
+    box-shadow: 0 4px 12px var(--fd-ring) !important;
+    transform: translateY(-1px) !important;
+    filter: none !important;
+}
+
+/* Acción Secundaria / Cancelar / Volver: Blanco con borde gris suave */
+.main-content .btn-secondary,
+.modal .btn-secondary,
+.main-content .btn-outline-secondary,
+.modal .btn-outline-secondary,
+.main-content .btn-light,
+.modal .btn-light {
+    background: #ffffff !important;
+    border: 1px solid var(--fd-border-input) !important;
+    color: var(--fd-ink-2) !important;
+    box-shadow: none !important;
+}
+
+.main-content .btn-secondary:hover,
+.modal .btn-secondary:hover,
+.main-content .btn-outline-secondary:hover,
+.modal .btn-outline-secondary:hover,
+.main-content .btn-light:hover,
+.modal .btn-light:hover {
+    background: var(--fd-bg) !important;
+    border-color: var(--fd-border-input-hover) !important;
+    color: var(--fd-ink) !important;
+    transform: none !important;
+}
+
+/* Tinte suave primario (ideal para botones Editar/Ver en tablas) */
+.main-content .btn-outline-primary,
+.modal .btn-outline-primary,
+.main-content .btn-outline-success,
+.modal .btn-outline-success {
+    background: var(--fd-primary-soft) !important;
+    border: 1px solid var(--fd-primary-border) !important;
+    color: var(--fd-primary-text) !important;
+    box-shadow: none !important;
+}
+
+.main-content .btn-outline-primary:hover,
+.modal .btn-outline-primary:hover,
+.main-content .btn-outline-success:hover,
+.modal .btn-outline-success:hover {
+    background: var(--fd-primary) !important;
+    border-color: var(--fd-primary) !important;
+    color: #ffffff !important;
+}
+
+/* Destructivo / Peligro */
+.main-content .btn-danger,
+.modal .btn-danger {
+    background: var(--fd-danger) !important;
+    border: 1px solid var(--fd-danger) !important;
+    color: #ffffff !important;
+    box-shadow: 0 1px 2px rgba(225, 29, 72, 0.14) !important;
+}
+
+.main-content .btn-danger:hover,
+.modal .btn-danger:hover {
+    background: var(--fd-danger-hover) !important;
+    border-color: var(--fd-danger-hover) !important;
+    color: #ffffff !important;
+    box-shadow: 0 4px 12px rgba(225, 29, 72, 0.22) !important;
+    transform: translateY(-1px) !important;
+    filter: none !important;
+}
+
+.main-content .btn-outline-danger,
+.modal .btn-outline-danger {
+    background: var(--fd-danger-soft) !important;
+    border: 1px solid var(--fd-danger-border) !important;
+    color: var(--fd-danger-text) !important;
+    box-shadow: none !important;
+}
+
+.main-content .btn-outline-danger:hover,
+.modal .btn-outline-danger:hover {
+    background: var(--fd-danger) !important;
+    border-color: var(--fd-danger) !important;
+    color: #ffffff !important;
+}
+
+/* Advertencia */
+.main-content .btn-warning,
+.modal .btn-warning {
+    background: var(--fd-warning) !important;
+    border: 1px solid var(--fd-warning) !important;
+    color: #ffffff !important;
+    box-shadow: 0 1px 2px rgba(217, 119, 6, 0.14) !important;
+}
+
+.main-content .btn-warning:hover,
+.modal .btn-warning:hover {
+    background: var(--fd-warning-hover) !important;
+    border-color: var(--fd-warning-hover) !important;
+    color: #ffffff !important;
+    transform: translateY(-1px) !important;
+    filter: none !important;
+}
+
+.main-content .btn-outline-warning,
+.modal .btn-outline-warning {
+    background: var(--fd-warning-soft) !important;
+    border: 1px solid var(--fd-warning-border) !important;
+    color: var(--fd-warning-text) !important;
+    box-shadow: none !important;
+}
+
+.main-content .btn-outline-warning:hover,
+.modal .btn-outline-warning:hover {
+    background: var(--fd-warning) !important;
+    border-color: var(--fd-warning) !important;
+    color: #ffffff !important;
+}
+
+/* Informativo */
+.main-content .btn-info,
+.modal .btn-info {
+    background: var(--fd-info) !important;
+    border: 1px solid var(--fd-info) !important;
+    color: #ffffff !important;
+    box-shadow: 0 1px 2px rgba(2, 132, 199, 0.14) !important;
+}
+
+.main-content .btn-info:hover,
+.modal .btn-info:hover {
+    background: var(--fd-info-hover) !important;
+    border-color: var(--fd-info-hover) !important;
+    color: #ffffff !important;
+    transform: translateY(-1px) !important;
+}
+
+.main-content .btn-outline-info,
+.modal .btn-outline-info {
+    background: var(--fd-info-soft) !important;
+    border: 1px solid var(--fd-info-border) !important;
+    color: var(--fd-info-text) !important;
+    box-shadow: none !important;
+}
+
+.main-content .btn-outline-info:hover,
+.modal .btn-outline-info:hover {
+    background: var(--fd-info) !important;
+    border-color: var(--fd-info) !important;
+    color: #ffffff !important;
+}
+
+/* Mantener activos los radio-buttons estilo toggle (ej. Entrada/Salida en Caja) */
+.btn-check:checked + .btn-outline-success {
+    background: var(--fd-primary) !important;
+    border-color: var(--fd-primary) !important;
+    color: #ffffff !important;
+}
+.btn-check:checked + .btn-outline-danger {
+    background: var(--fd-danger) !important;
+    border-color: var(--fd-danger) !important;
+    color: #ffffff !important;
+}
+.btn-check:checked + .btn-outline-primary {
+    background: var(--fd-primary) !important;
+    border-color: var(--fd-primary) !important;
+    color: #ffffff !important;
+}
+
+/* ==========================================================================
+   4. MODALES UNIFICADOS (INCLUYE CORRECCIÓN DE CABECERAS DE COLOR Y GRADIENTES)
+   ========================================================================== */
+
+.modal-backdrop.show {
+    background-color: rgba(15, 23, 42, 0.52);
+}
+
+.modal-content {
+    background-color: var(--fd-surface) !important;
+    border: 1px solid var(--fd-border) !important;
+    border-radius: 16px !important;
+    box-shadow: 0 24px 48px -12px rgba(15, 23, 42, 0.22) !important;
+    overflow: hidden !important;
+}
+
+/* Todas las cabeceras de modal: superficie limpia + acento superior semántico */
+.modal-header {
+    background: var(--fd-surface-alt) !important;
+    background-image: none !important;
+    border-bottom: 1px solid var(--fd-border) !important;
+    border-top: 3px solid var(--fd-primary) !important;
+    padding: 1.05rem 1.35rem !important;
+    color: var(--fd-ink) !important;
+}
+
+.modal-header.bg-danger {
+    border-top-color: var(--fd-danger) !important;
+}
+
+.modal-header.bg-warning {
+    border-top-color: var(--fd-warning) !important;
+}
+
+.modal-header.bg-info {
+    border-top-color: var(--fd-info) !important;
+}
+
+.modal-header .modal-title,
+.modal-header h4,
+.modal-header h5,
+.modal-header h6 {
+    color: var(--fd-ink) !important;
+    font-weight: 700 !important;
+    font-size: 1rem !important;
+    letter-spacing: -0.01em;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin: 0;
+}
+
+.modal-header small,
+.modal-header p,
+.modal-header .text-white-50 {
+    color: var(--fd-ink-muted) !important;
+}
+
+.modal-header .modal-title i,
+.modal-header h5 i {
+    color: var(--fd-primary) !important;
+}
+
+.modal-header.bg-danger .modal-title i,
+.modal-header.bg-danger h5 i {
+    color: var(--fd-danger) !important;
+}
+
+.modal-header.bg-warning .modal-title i,
+.modal-header.bg-warning h5 i {
+    color: var(--fd-warning) !important;
+}
+
+.modal-header.bg-info .modal-title i,
+.modal-header.bg-info h5 i {
+    color: var(--fd-info) !important;
+}
+
+/* Asegurar que el botón cerrar (X) siempre sea oscuro y legible sobre #f8fafc */
+.modal-header .btn-close,
+.modal-header .btn-close-white {
+    filter: none !important;
+    opacity: 0.65 !important;
+    transition: opacity 0.15s ease, transform 0.2s ease !important;
+}
+
+.modal-header .btn-close:hover,
+.modal-header .btn-close-white:hover {
+    opacity: 1 !important;
+}
+
+.modal-body {
+    background-color: var(--fd-surface) !important;
+    padding: 1.35rem 1.5rem !important;
+    color: var(--fd-ink);
+}
+
+.modal-footer {
+    background-color: var(--fd-surface-alt) !important;
+    border-top: 1px solid var(--fd-border) !important;
+    padding: 0.9rem 1.35rem !important;
+    display: flex !important;
+    justify-content: flex-end !important;
+    align-items: center !important;
+    gap: 0.55rem !important;
+}
+
+/* ==========================================================================
+   5. TABLAS Y ALERTAS LIMPIAS
+   ========================================================================== */
+
+.main-content .table {
+    color: var(--fd-ink-2);
+    border-color: #f1f5f9;
+}
+
+.main-content .table thead th {
+    background-color: var(--fd-surface-alt) !important;
+    color: #475569 !important;
+    font-size: 0.73rem !important;
+    font-weight: 700 !important;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    border-bottom: 1px solid var(--fd-border) !important;
+    padding: 0.8rem 1rem !important;
+    white-space: nowrap;
+}
+
+.main-content .table tbody td {
+    padding: 0.8rem 1rem;
+    vertical-align: middle;
+    border-bottom: 1px solid #f1f5f9;
+    color: var(--fd-ink-2);
+}
+
+.main-content .table-hover > tbody > tr:hover > * {
+    background-color: #f8fafc;
+}
+
+.main-content .alert,
+.modal .alert {
+    border-radius: 11px;
+    border-width: 1px;
+    font-size: 0.86rem;
+}
+
+/* ==========================================================================
+   6. SWEETALERT2 ARMONIZADO CON FERDEL
+   ========================================================================== */
+
+.swal2-popup {
+    border-radius: 16px !important;
+    border: 1px solid var(--fd-border) !important;
+    font-family: var(--font-family) !important;
+}
+
+.swal2-confirm {
+    border-radius: 9px !important;
+    font-weight: 600 !important;
+}
+
+.swal2-cancel {
+    border-radius: 9px !important;
+    font-weight: 600 !important;
+}
+
+/* ==========================================================================
+   7. RESPONSIVO MÓVIL
+   ========================================================================== */
+
+@media (max-width: 576px) {
+    .main-content .historial-header,
+    .main-content .movimiento-header,
+    .main-content .fd-page-header {
+        padding: 1rem !important;
+    }
+
+    .main-content .form-container,
+    .main-content .card-form {
+        padding: 1.1rem !important;
+    }
+
+    .fd-form-footer {
+        flex-direction: column-reverse;
+        align-items: stretch;
+    }
+
+    .fd-form-footer .btn {
+        width: 100%;
+    }
+
+    .modal-footer {
+        flex-direction: column-reverse !important;
+        align-items: stretch !important;
+    }
+
+    .modal-footer .btn {
+        width: 100% !important;
+    }
+}

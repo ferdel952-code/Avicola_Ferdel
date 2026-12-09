@@ -234,7 +234,7 @@
 <div class="modal fade" id="modalAnular" tabindex="-1">
     <div class="modal-dialog">
         <div class="modal-content border-0 shadow-lg rounded-4">
-            <div class="modal-header border-bottom-0 pb-0">
+            <div class="modal-header">
                 <h5 class="modal-title fw-bold text-slate-800">
                     <i class="bi bi-exclamation-triangle-fill text-danger me-2"></i>Confirmar Anulación
                 </h5>
@@ -248,7 +248,7 @@
                     <div><strong>Fecha:</strong> {{ gasto.Fecha.strftime('%d/%m/%Y') if gasto.Fecha else gasto.Fecha }}</div>
                 </div>
             </div>
-            <div class="modal-footer border-top-0 pt-0 p-4">
+            <div class="modal-footer">
                 <form method="POST" action="{{ url_for('admin.anular_gasto', id_gasto=gasto.ID_Gasto) }}">
                     <button type="button" class="btn btn-outline-secondary px-3 py-2 rounded-3 me-2" data-bs-dismiss="modal">Cancelar</button>
                     <button type="submit" class="btn btn-danger px-4 py-2 rounded-3 fw-bold">

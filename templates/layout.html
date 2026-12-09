@@ -1122,9 +1122,11 @@
         }
     </style>
     <!-- Hojas de estilo unificadas para formularios -->
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css') }}?v=2.1">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css') }}?v=2.2">
     {% block extra_css %}{% endblock %}
     {% block head %}{% endblock %}
+    <!-- Sistema de Diseño Unificado FerDel (Esmeralda + Slate) -->
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/ferdel-ui.css') }}?v=1.0">
 </head>
 
 <body>

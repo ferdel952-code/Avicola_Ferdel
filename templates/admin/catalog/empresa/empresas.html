@@ -4,26 +4,25 @@
 
 {% block content %}
 <div class="container-fluid py-4 fade-in-up">
-    <!-- Encabezado con botón de volver -->
+    <!-- Encabezado estándar -->
     <div class="historial-header d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
-        <div>
-            <h3 class="fw-bold text-slate-800 mb-1">
-                <i class="fas fa-building text-primary me-2"></i>Gestión de Empresas
-            </h3>
-            <p class="text-muted small mb-0">Administración de entidades jurídicas y sucursales en el sistema</p>
+        <div class="d-flex align-items-center gap-3">
+            <div class="fd-header-icon">
+                <i class="fas fa-building"></i>
+            </div>
+            <div>
+                <h3 class="fw-bold text-slate-900 mb-1">Gestión de Empresas</h3>
+                <p class="text-muted small mb-0">Administración de entidades jurídicas y sucursales en el sistema</p>
+            </div>
         </div>
-        <div>
-            <a href="{{ url_for('admin.admin_dashboard') }}" class="btn btn-outline-secondary btn-sm px-3 py-2 rounded-3">
-                <i class="fas fa-arrow-left me-1"></i> Volver al Dashboard
+        <div class="d-flex flex-wrap align-items-center gap-2">
+            <a href="{{ url_for('admin.admin_dashboard') }}" class="btn btn-outline-secondary">
+                <i class="fas fa-arrow-left me-1"></i> Volver
             </a>
+            <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#crearEmpresaModal">
+                <i class="fas fa-plus-circle me-1"></i> Nueva Empresa
+            </button>
         </div>
-    </div>
-
-    <!-- Botón crear empresa -->
-    <div class="mb-3">
-        <button class="btn btn-outline-primary rounded-3 px-3 py-2" data-bs-toggle="modal" data-bs-target="#crearEmpresaModal">
-            <i class="fas fa-plus-circle me-1"></i> Agregar Nueva Empresa
-        </button>
     </div>
 
     <!-- Tabla de empresas -->
@@ -93,11 +92,11 @@
 
 <!-- Modal para crear empresa -->
 <div class="modal fade" id="crearEmpresaModal" tabindex="-1" aria-labelledby="crearEmpresaModalLabel" aria-hidden="true">
-    <div class="modal-dialog">
-        <div class="modal-content border-0 shadow-lg rounded-3">
-            <div class="modal-header border-bottom-0 pb-0">
-                <h5 class="modal-title fw-bold text-slate-800" id="crearEmpresaModalLabel">
-                    <i class="fas fa-plus-circle text-primary me-2"></i>Agregar Nueva Empresa
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="crearEmpresaModalLabel">
+                    <i class="fas fa-plus-circle"></i> Nueva Empresa
                 </h5>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
@@ -105,57 +104,63 @@
                 <div class="modal-body">
                     <!-- Nombre de Empresa -->
                     <div class="mb-3">
-                        <label for="nombre_empresa" class="form-label-premium fw-bold mb-1">Nombre de la Empresa *</label>
-                        <input type="text" class="form-control form-control-premium" id="nombre_empresa" name="nombre_empresa" 
+                        <label for="nombre_empresa" class="form-label">Nombre de la Empresa <span class="text-danger">*</span></label>
+                        <input type="text" class="form-control" id="nombre_empresa" name="nombre_empresa" 
                                required minlength="2" maxlength="100"
                                placeholder="Ingrese el nombre de la empresa">
-                        <div class="form-text small text-muted">Mínimo 2 caracteres</div>
+                        <div class="form-text">Mínimo 2 caracteres</div>
                     </div>
                     
-                    <!-- RUC -->
-                    <div class="mb-3">
-                        <label for="ruc" class="form-label-premium fw-bold mb-1">RUC</label>
-                        <input type="text" class="form-control form-control-premium" id="ruc" name="ruc" 
-                               maxlength="20"
-                               placeholder="Ej: J0310000012345 o 203-140785-000U">
-                        <div class="form-text small text-muted">Debe contener al menos una letra</div>
-                    </div>
+                    <div class="row g-3">
+                        <!-- RUC -->
+                        <div class="col-md-6">
+                            <div class="mb-3">
+                                <label for="ruc" class="form-label">RUC</label>
+                                <input type="text" class="form-control font-mono" id="ruc" name="ruc" 
+                                       maxlength="20"
+                                       placeholder="Ej: J0310000012345">
+                                <div class="form-text">Debe contener al menos una letra</div>
+                            </div>
+                        </div>
 
-                    <!-- Teléfono -->
-                    <div class="mb-3">
-                        <label for="telefono" class="form-label-premium fw-bold mb-1">Teléfono</label>
-                        <input type="tel" class="form-control form-control-premium" id="telefono" name="telefono" 
-                               maxlength="20"
-                               placeholder="Ej: 0991234567">
-                        <div class="form-text small text-muted">Número de contacto principal</div>
+                        <!-- Teléfono -->
+                        <div class="col-md-6">
+                            <div class="mb-3">
+                                <label for="telefono" class="form-label">Teléfono</label>
+                                <input type="tel" class="form-control" id="telefono" name="telefono" 
+                                       maxlength="20"
+                                       placeholder="Ej: +505 8888-0000">
+                                <div class="form-text">Número de contacto principal</div>
+                            </div>
+                        </div>
                     </div>
                     
                     <!-- Dirección -->
                     <div class="mb-3">
-                        <label for="direccion" class="form-label-premium fw-bold mb-1">Dirección</label>
-                        <textarea class="form-control form-control-premium" id="direccion" name="direccion" rows="3" 
+                        <label for="direccion" class="form-label">Dirección</label>
+                        <textarea class="form-control" id="direccion" name="direccion" rows="3" 
                                   maxlength="200"
                                   placeholder="Ingrese la dirección completa de la empresa"></textarea>
-                        <div class="form-text small text-muted">Máximo 200 caracteres</div>
+                        <div class="form-text">Máximo 200 caracteres</div>
                     </div>
                     
                     <!-- Estado -->
-                    <div class="mb-3">
-                        <label for="estado" class="form-label-premium fw-bold mb-1">Estado *</label>
-                        <select class="form-select form-select-premium" id="estado" name="estado" required>
+                    <div class="mb-1">
+                        <label for="estado" class="form-label">Estado <span class="text-danger">*</span></label>
+                        <select class="form-select" id="estado" name="estado" required>
                             <option value="" selected disabled>Seleccione un estado...</option>
                             <option value="Activo">Activo</option>
                             <option value="Inactivo">Inactivo</option>
                         </select>
-                        <div class="form-text small text-muted">Estado inicial de la empresa en el sistema</div>
+                        <div class="form-text">Estado inicial de la empresa en el sistema</div>
                     </div>
                 </div>
-                <div class="modal-footer border-top-0 pt-0">
-                    <button type="button" class="btn btn-outline-secondary px-3 py-1.5 rounded-3" data-bs-dismiss="modal">
-                        <i class="fas fa-times-circle me-1"></i> Cancelar
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">
+                        <i class="fas fa-times me-1"></i> Cancelar
                     </button>
-                    <button type="submit" class="btn btn-outline-primary px-3 py-1.5 rounded-3" id="submitBtn">
-                        <i class="fas fa-check-circle me-1"></i> Guardar Empresa
+                    <button type="submit" class="btn btn-primary" id="submitBtn">
+                        <i class="fas fa-check me-1"></i> Guardar Empresa
                     </button>
                 </div>
             </form>

@@ -516,10 +516,11 @@
         <div class="double-divider"></div>
 
         <!-- ==========================================================
-        SECCIÓN DE SALDOS - ÚNICAMENTE SI LA VENTA ES A CRÉDITO
+        SECCIÓN DE SALDOS - CRÉDITO O CONTADO CON ABONO A SALDO ANTERIOR
         ========================================================== -->
         {% set tipo_venta_upper = (ticket.tipo_venta|default('')|string)|trim|upper %}
-        {% set mostrar_seccion_saldos = tipo_venta_upper in ['CREDITO', 'CRÉDITO'] %}
+        {% set pago_incluye_deuda_anterior = (tipo_venta_upper == 'CONTADO') and ((saldo_anterior|default(0)|float) > 0) and ((abono_cliente|default(0)|float) > (ticket.total|default(0)|float) + 0.01) %}
+        {% set mostrar_seccion_saldos = (tipo_venta_upper in ['CREDITO', 'CRÉDITO']) or pago_incluye_deuda_anterior %}
 
         {% if mostrar_seccion_saldos %}
         <div class="saldos-container">

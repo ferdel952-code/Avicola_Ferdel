@@ -11,7 +11,7 @@
             <p class="text-muted small mb-0">Administración de perfiles y niveles de acceso de usuarios en el sistema</p>
         </div>
         <div>
-            <button type="button" class="btn btn-outline-primary rounded-3 px-3 py-2" data-bs-toggle="modal" data-bs-target="#modalCrearRol">
+            <button type="button" class="btn btn-primary rounded-3 px-3 py-2" data-bs-toggle="modal" data-bs-target="#modalCrearRol">
                 <i class="fas fa-plus me-1"></i> Nuevo Rol
             </button>
         </div>
@@ -36,7 +36,7 @@
                     </select>
                 </div>
                 <div class="col-md-4 d-flex align-items-end">
-                    <button type="submit" class="btn btn-outline-primary me-2 py-2 rounded-3">
+                    <button type="submit" class="btn btn-primary me-2 py-2 rounded-3">
                         <i class="fas fa-search me-1"></i> Buscar
                     </button>
                     <a href="{{ url_for('admin.admin_roles') }}" class="btn btn-outline-secondary py-2 rounded-3">
@@ -131,7 +131,7 @@
                 </div>
                 <h4 class="text-muted">No se encontraron roles</h4>
                 <p class="text-muted">No hay roles registrados en el sistema</p>
-                <button type="button" class="btn btn-outline-primary mt-3 rounded-3" data-bs-toggle="modal" data-bs-target="#modalCrearRol">
+                <button type="button" class="btn btn-primary mt-3 rounded-3" data-bs-toggle="modal" data-bs-target="#modalCrearRol">
                     <i class="fas fa-plus me-1"></i> Crear Primer Rol
                 </button>
             </div>
@@ -169,7 +169,7 @@
     <div class="modal-dialog">
         <div class="modal-content border-0 shadow-lg rounded-3">
             <form method="POST" action="{{ url_for('admin.crear_rol') }}">
-                <div class="modal-header border-bottom-0 pb-0">
+                <div class="modal-header">
                     <h5 class="modal-title fw-bold text-slate-800" id="modalCrearRolLabel">
                         <i class="fas fa-plus-circle me-2 text-primary"></i>Nuevo Rol
                     </h5>
@@ -183,11 +183,11 @@
                         <div class="form-text small text-muted">El nombre debe ser único y descriptivo</div>
                     </div>
                 </div>
-                <div class="modal-footer border-top-0 pt-0">
+                <div class="modal-footer">
                     <button type="button" class="btn btn-outline-secondary px-3 py-1.5 rounded-3" data-bs-dismiss="modal">
                         <i class="fas fa-times me-1"></i> Cancelar
                     </button>
-                    <button type="submit" class="btn btn-outline-primary px-3 py-1.5 rounded-3">
+                    <button type="submit" class="btn btn-primary px-3 py-1.5 rounded-3">
                         <i class="fas fa-save me-1"></i> Guardar Rol
                     </button>
                 </div>
@@ -203,7 +203,7 @@
     <div class="modal-dialog">
         <div class="modal-content border-0 shadow-lg rounded-3">
             <form method="POST" action="{{ url_for('admin.editar_rol', id_rol=rol.ID_Rol) }}">
-                <div class="modal-header border-bottom-0 pb-0">
+                <div class="modal-header">
                     <h5 class="modal-title fw-bold text-slate-800">
                         <i class="fas fa-edit me-2 text-warning"></i>Editar Rol #{{ rol.ID_Rol }}
                     </h5>
@@ -224,7 +224,7 @@
                         <div class="form-text small text-muted">Los roles inactivos no estarán disponibles para asignar</div>
                     </div>
                 </div>
-                <div class="modal-footer border-top-0 pt-0">
+                <div class="modal-footer">
                     <button type="button" class="btn btn-outline-secondary px-3 py-1.5 rounded-3" data-bs-dismiss="modal">
                         <i class="fas fa-times me-1"></i> Cancelar
                     </button>
@@ -242,7 +242,7 @@
     <div class="modal-dialog">
         <div class="modal-content border-0 shadow-lg rounded-3">
             <form method="POST" action="{{ url_for('admin.cambiar_estado_rol', id_rol=rol.ID_Rol) }}">
-                <div class="modal-header border-bottom-0 pb-0">
+                <div class="modal-header">
                     <h5 class="modal-title fw-bold text-slate-800">
                         {% if rol.Estado == 'Activo' %}
                             <i class="fas fa-pause-circle me-2 text-warning"></i>Inactivar Rol
@@ -287,7 +287,7 @@
                         </div>
                     </div>
                 </div>
-                <div class="modal-footer border-top-0 pt-0">
+                <div class="modal-footer">
                     <button type="button" class="btn btn-outline-secondary px-3 py-1.5 rounded-3" data-bs-dismiss="modal">
                         <i class="fas fa-times me-1"></i> Cancelar
                     </button>
@@ -309,7 +309,7 @@
     <div class="modal-dialog">
         <div class="modal-content border-0 shadow-lg rounded-3">
             <form method="POST" action="{{ url_for('admin.eliminar_rol', id_rol=rol.ID_Rol) }}">
-                <div class="modal-header border-bottom-0 pb-0">
+                <div class="modal-header">
                     <h5 class="modal-title fw-bold text-slate-800">
                         <i class="fas fa-exclamation-triangle me-2 text-danger"></i>Eliminar Rol
                     </h5>
@@ -345,7 +345,7 @@
                     </div>
                     {% endif %}
                 </div>
-                <div class="modal-footer border-top-0 pt-0">
+                <div class="modal-footer">
                     <button type="button" class="btn btn-outline-secondary px-3 py-1.5 rounded-3" data-bs-dismiss="modal">
                         <i class="fas fa-times me-1"></i> Cancelar
                     </button>

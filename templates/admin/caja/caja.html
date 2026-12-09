@@ -49,19 +49,19 @@
 
     .nav-tabs .nav-link:hover {
         background-color: #f8fafc;
-        color: #4f46e5;
+        color: #059669;
     }
 
     .nav-tabs .nav-link.active {
-        background: linear-gradient(135deg, #6a11cb 0%, #2575fc 100%);
+        background: #059669;
         color: white;
         border: none;
-        box-shadow: 0 4px 12px rgba(106, 17, 203, 0.2);
+        box-shadow: 0 4px 12px rgba(5, 150, 105, 0.2);
     }
 
     .nav-tabs .nav-link.active .badge {
         background-color: white !important;
-        color: #6a11cb !important;
+        color: #059669 !important;
     }
 
     /* Recibo de cierre */
@@ -396,20 +396,19 @@
 <div class="modal fade" id="modalContadorDinero" tabindex="-1" data-bs-backdrop="static" data-bs-keyboard="false">
     <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
         <div class="modal-content">
-            <div class="modal-header" style="background: linear-gradient(135deg, #6a11cb 0%, #2575fc 100%);">
+            <div class="modal-header">
                 <div class="d-flex align-items-center">
-                    <div class="rounded-circle bg-white bg-opacity-25 p-2 me-3 d-none d-md-flex"
-                        style="width: 48px; height: 48px;">
-                        <i class="bi bi-calculator-fill fs-3 text-white"></i>
+                    <div class="fd-header-icon me-3 d-none d-md-flex">
+                        <i class="bi bi-calculator-fill fs-5"></i>
                     </div>
                     <div>
-                        <h5 class="modal-title text-white fw-bold">Contador de Dinero Físico</h5>
-                        <p class="mb-0 small text-white-50">
+                        <h5 class="modal-title fw-bold">Contador de Dinero Físico</h5>
+                        <p class="mb-0 small text-muted">
                             <i class="bi bi-cash-stack me-1"></i>Conteo detallado para verificar el saldo en caja
                         </p>
                     </div>
                 </div>
-                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
             </div>
 
             <div class="modal-body bg-light">

@@ -132,14 +132,14 @@
                                       rows="3" placeholder="Observaciones adicionales sobre el pago..."></textarea>
                         </div>
 
-                        <div class="mt-4 d-flex gap-2">
-                            <button type="submit" class="btn btn-outline-success px-4 py-2 rounded-3" id="btnRegistrar">
-                                <i class="fas fa-check-circle me-1"></i> Registrar Pago
-                            </button>
+                        <div class="fd-form-footer">
                             <a href="{{ url_for('admin.admin_cuentas_por_pagar') }}" 
-                               class="btn btn-outline-secondary px-4 py-2 rounded-3">
+                               class="btn btn-outline-secondary">
                                 <i class="fas fa-times me-1"></i> Cancelar
                             </a>
+                            <button type="submit" class="btn btn-primary" id="btnRegistrar">
+                                <i class="fas fa-check-circle me-1"></i> Registrar Pago
+                            </button>
                         </div>
                     </form>
                 </div>

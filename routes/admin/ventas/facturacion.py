@@ -648,7 +648,7 @@ def admin_crear_venta():
             saldo_actual_cliente = float(cliente_data['Saldo_Pendiente_Total'] or 0)
             saldo_anticipos_cliente = float(cliente_data['Saldo_Anticipos'] or 0)
 
-            # Verificar facturas pendientes del cliente (solo para información)
+            # Verificar facturas pendientes del cliente (local y ruta)
             cursor.execute("""
                 SELECT 
                     COUNT(*) as facturas_pendientes,
@@ -658,11 +658,11 @@ def admin_crear_venta():
                   AND ID_Empresa = %s
                   AND Estado IN ('Pendiente', 'Vencida')
                   AND Saldo_Pendiente > 0
-                  AND ID_Factura IS NOT NULL
             """, (id_cliente, id_empresa))
             estado_cuenta = cursor.fetchone() or {}
             facturas_pendientes = estado_cuenta.get('facturas_pendientes') or 0
             total_pendiente = float(estado_cuenta.get('total_pendiente') or 0)
+            saldo_anterior_registrado = max(saldo_actual_cliente, total_pendiente)
 
             if facturas_pendientes > 0:
                 observacion = f"{observacion} | Cliente tiene {facturas_pendientes} factura(s) pendiente(s) por C${total_pendiente:,.2f}"
@@ -897,8 +897,8 @@ def admin_crear_venta():
             total_venta = max(0.0, subtotal_productos - descuento)
 
             exceso_pago = 0.0
-            if total_pagado > total_venta:
-                exceso_pago = total_pagado - total_venta
+            if total_pagado > total_venta + 0.005:
+                exceso_pago = round(total_pagado - total_venta, 2)
 
             if tipo_venta == 'reparto':
                 saldo_pendiente = 0.0
@@ -911,7 +911,9 @@ def admin_crear_venta():
                 monto_usado_saldo_favor = 0.0
             else:
                 total_pago_imputable = min(total_pagado, total_venta)
-                saldo_pendiente = total_venta - total_pago_imputable
+                saldo_pendiente = round(max(0.0, total_venta - total_pago_imputable), 2)
+                if saldo_pendiente <= 0.005:
+                    saldo_pendiente = 0.0
 
                 if saldo_pendiente > 0:
                     if not fecha_vencimiento:
@@ -919,7 +921,7 @@ def admin_crear_venta():
                     observacion = f"{observacion} | PAGO PARCIAL: Pagó C${total_pagado:,.2f}, Saldo pendiente C${saldo_pendiente:,.2f} (Vence: {fecha_vencimiento})"
                 else:
                     if exceso_pago > 0:
-                        observacion = f"{observacion} | PAGO EN EXCESO: Pagó C${total_pagado:,.2f}, Total Venta C${total_venta:,.2f} (Exceso C${exceso_pago:,.2f} aplicado a saldo/favor)"
+                        observacion = f"{observacion} | PAGO CON ABONO A SALDO: Pagó C${total_pagado:,.2f}, Total Venta C${total_venta:,.2f} (Excedente C${exceso_pago:,.2f} aplicado a saldo/favor)"
                     else:
                         observacion = f"{observacion} | PAGO COMPLETO: Canceló el 100% de la factura"
 
@@ -945,7 +947,7 @@ def admin_crear_venta():
                     metodos_pago_json,
                     id_empresa,
                     id_usuario,
-                    saldo_actual_cliente,
+                    saldo_anterior_registrado,
                     descuento
                 ))
             else:
@@ -962,7 +964,7 @@ def admin_crear_venta():
                     metodos_pago_json,
                     id_empresa,
                     id_usuario,
-                    saldo_actual_cliente
+                    saldo_anterior_registrado
                 ))
 
             id_factura = cursor.lastrowid
@@ -1042,8 +1044,177 @@ def admin_crear_venta():
                         id_usuario
                     ))
 
-            # 6. Registrar pago en caja (si hay efectivo)
-            if monto_efectivo > 0:
+            # 6. Separar métodos de pago entre la factura actual y el excedente para CxC / anticipos
+            pagos_para_venta = []
+            pagos_excedente = []
+            restante_venta = total_venta
+
+            for mp in metodos_pago_list:
+                monto_mp = float(mp['monto'])
+                if restante_venta > 0.005:
+                    para_venta = min(monto_mp, restante_venta)
+                    pagos_para_venta.append({
+                        'id_metodo': mp['id_metodo'],
+                        'nombre': mp['nombre'],
+                        'monto': round(para_venta, 2),
+                        'referencia': mp.get('referencia', '')
+                    })
+                    restante_venta = max(0.0, restante_venta - para_venta)
+                    sobrante_mp = round(monto_mp - para_venta, 2)
+                    if sobrante_mp > 0.005:
+                        pagos_excedente.append({
+                            'id_metodo': mp['id_metodo'],
+                            'nombre': mp['nombre'],
+                            'monto': sobrante_mp,
+                            'referencia': mp.get('referencia', '')
+                        })
+                else:
+                    if monto_mp > 0.005:
+                        pagos_excedente.append({
+                            'id_metodo': mp['id_metodo'],
+                            'nombre': mp['nombre'],
+                            'monto': round(monto_mp, 2),
+                            'referencia': mp.get('referencia', '')
+                        })
+
+            monto_efectivo_venta = round(
+                sum(p['monto'] for p in pagos_para_venta if _es_metodo_efectivo(p['nombre'])), 2
+            )
+            monto_efectivo_cxc = 0.0
+            monto_efectivo_anticipo = 0.0
+            monto_aplicado_deuda_anterior = 0.0
+            docs_abonados = []
+            exceso_anticipo = 0.0
+
+            # 7. Si hubo exceso de pago, amortizar CxC pendientes anteriores del cliente (local y ruta)
+            hoy = date.today()
+            if exceso_pago > 0.005:
+                cursor.execute("""
+                    SELECT ID_Movimiento, Num_Documento, Saldo_Pendiente, Fecha_Vencimiento
+                    FROM cuentas_por_cobrar
+                    WHERE ID_Cliente = %s
+                      AND ID_Empresa = %s
+                      AND Estado IN ('Pendiente', 'Vencida')
+                      AND Saldo_Pendiente > 0
+                    ORDER BY
+                        CASE WHEN Fecha_Vencimiento < CURDATE() THEN 1 ELSE 2 END,
+                        Fecha_Vencimiento ASC,
+                        ID_Movimiento ASC
+                    FOR UPDATE
+                """, (id_cliente, id_empresa))
+                cxc_pendientes_anteriores = cursor.fetchall()
+
+                saldo_cxc_inicial = sum(float(c['Saldo_Pendiente'] or 0) for c in cxc_pendientes_anteriores)
+                saldo_sin_cxc_inicial = max(0.0, round(saldo_actual_cliente - saldo_cxc_inicial, 2))
+
+                slices_exc = [dict(s) for s in pagos_excedente]
+                slice_idx = 0
+
+                for cxc in cxc_pendientes_anteriores:
+                    while slice_idx < len(slices_exc) and slices_exc[slice_idx]['monto'] <= 0.005:
+                        slice_idx += 1
+                    if slice_idx >= len(slices_exc):
+                        break
+
+                    saldo_doc = float(cxc['Saldo_Pendiente'] or 0)
+                    saldo_doc_restante = saldo_doc
+                    monto_aplicado_doc = 0.0
+
+                    while saldo_doc_restante > 0.005 and slice_idx < len(slices_exc):
+                        cur_slice = slices_exc[slice_idx]
+                        if cur_slice['monto'] <= 0.005:
+                            slice_idx += 1
+                            continue
+
+                        monto_aplicar_slice = round(min(saldo_doc_restante, cur_slice['monto']), 2)
+                        if monto_aplicar_slice <= 0:
+                            slice_idx += 1
+                            continue
+
+                        cursor.execute("""
+                            INSERT INTO pagos_cuentascobrar 
+                            (ID_Movimiento, Monto, ID_MetodoPago, Comentarios, Detalles_Metodo, ID_Usuario_Creacion)
+                            VALUES (%s, %s, %s, %s, %s, %s)
+                        """, (
+                            cxc['ID_Movimiento'],
+                            monto_aplicar_slice,
+                            cur_slice['id_metodo'],
+                            f"Abono excedente desde Factura #{id_factura}",
+                            cur_slice.get('referencia') or None,
+                            id_usuario
+                        ))
+
+                        if _es_metodo_efectivo(cur_slice['nombre']):
+                            monto_efectivo_cxc = round(monto_efectivo_cxc + monto_aplicar_slice, 2)
+
+                        saldo_doc_restante = round(max(0.0, saldo_doc_restante - monto_aplicar_slice), 2)
+                        cur_slice['monto'] = round(max(0.0, cur_slice['monto'] - monto_aplicar_slice), 2)
+                        monto_aplicado_doc = round(monto_aplicado_doc + monto_aplicar_slice, 2)
+                        monto_aplicado_deuda_anterior = round(monto_aplicado_deuda_anterior + monto_aplicar_slice, 2)
+
+                        if cur_slice['monto'] <= 0.005:
+                            slice_idx += 1
+
+                    if monto_aplicado_doc > 0:
+                        nuevo_saldo_doc = saldo_doc_restante
+                        fecha_v = cxc.get('Fecha_Vencimiento')
+                        if isinstance(fecha_v, datetime):
+                            fecha_v = fecha_v.date()
+                        if nuevo_saldo_doc <= 0.01:
+                            nuevo_saldo_doc = 0.0
+                            nuevo_estado_doc = 'Pagada'
+                        elif fecha_v and fecha_v < hoy:
+                            nuevo_estado_doc = 'Vencida'
+                        else:
+                            nuevo_estado_doc = 'Pendiente'
+
+                        cursor.execute("""
+                            UPDATE cuentas_por_cobrar
+                            SET Saldo_Pendiente = %s,
+                                Estado = %s
+                            WHERE ID_Movimiento = %s AND ID_Empresa = %s
+                        """, (nuevo_saldo_doc, nuevo_estado_doc, cxc['ID_Movimiento'], id_empresa))
+
+                        if cxc.get('Num_Documento'):
+                            docs_abonados.append(str(cxc['Num_Documento']))
+
+                # Si quedaba deuda heredada sin documento en CxC, amortizarla antes de generar saldo a favor
+                saldo_sin_cxc_restante = saldo_sin_cxc_inicial
+                while saldo_sin_cxc_restante > 0.005 and slice_idx < len(slices_exc):
+                    cur_slice = slices_exc[slice_idx]
+                    if cur_slice['monto'] <= 0.005:
+                        slice_idx += 1
+                        continue
+                    aplicar_sin_cxc = round(min(saldo_sin_cxc_restante, cur_slice['monto']), 2)
+                    if _es_metodo_efectivo(cur_slice['nombre']):
+                        monto_efectivo_cxc = round(monto_efectivo_cxc + aplicar_sin_cxc, 2)
+                    saldo_sin_cxc_restante = round(max(0.0, saldo_sin_cxc_restante - aplicar_sin_cxc), 2)
+                    cur_slice['monto'] = round(max(0.0, cur_slice['monto'] - aplicar_sin_cxc), 2)
+                    monto_aplicado_deuda_anterior = round(monto_aplicado_deuda_anterior + aplicar_sin_cxc, 2)
+                    if cur_slice['monto'] <= 0.005:
+                        slice_idx += 1
+
+                # Cualquier remanente adicional queda como saldo a favor (anticipo)
+                for rem_slice in slices_exc[slice_idx:]:
+                    if rem_slice['monto'] > 0.005:
+                        exceso_anticipo = round(exceso_anticipo + rem_slice['monto'], 2)
+                        if _es_metodo_efectivo(rem_slice['nombre']):
+                            monto_efectivo_anticipo = round(monto_efectivo_anticipo + rem_slice['monto'], 2)
+
+                # Recalcular saldo real del cliente directamente desde cuentas_por_cobrar
+                cursor.execute("""
+                    SELECT COALESCE(SUM(Saldo_Pendiente), 0) AS saldo_real
+                    FROM cuentas_por_cobrar
+                    WHERE ID_Cliente = %s
+                      AND ID_Empresa = %s
+                      AND Estado IN ('Pendiente', 'Vencida')
+                """, (id_cliente, id_empresa))
+                saldo_real_row = cursor.fetchone()
+                saldo_cxc_restante = float(saldo_real_row['saldo_real'] if saldo_real_row else 0)
+                saldo_actual_cliente = round(saldo_cxc_restante + saldo_sin_cxc_restante, 2)
+
+            # 8. Registrar entradas en caja (ÚNICAMENTE si hubo pago en efectivo)
+            if monto_efectivo_venta > 0.005:
                 descripcion_pago = f"Venta {perfil_cliente} - Factura #{id_factura} - Cliente: {nombre_cliente}"
                 if saldo_pendiente > 0:
                     descripcion_pago = f"Abono inicial - {descripcion_pago}"
@@ -1065,83 +1236,73 @@ def admin_crear_venta():
                     VALUES (NOW(), 'ENTRADA', %s, %s, %s, %s, 'ACTIVO', %s)
                 """, (
                     descripcion_pago,
-                    monto_efectivo,
+                    monto_efectivo_venta,
                     id_factura,
                     id_usuario,
                     f'FAC-{id_factura:05d}'
                 ))
 
-            # 7. Si hubo exceso de pago, amortizar CxC pendientes anteriores del cliente
-            hoy = date.today()
-            if exceso_pago > 0 and saldo_actual_cliente > 0:
+            if monto_efectivo_cxc > 0.005:
+                docs_str = f" (Docs: {', '.join(docs_abonados)})" if docs_abonados else ""
+                descripcion_abono_caja = (
+                    f"Abono a saldo anterior desde Factura #{id_factura} - Cliente: {nombre_cliente}{docs_str}"
+                )
                 cursor.execute("""
-                    SELECT ID_Movimiento, Num_Documento, Saldo_Pendiente, Fecha_Vencimiento
-                    FROM cuentas_por_cobrar
-                    WHERE ID_Cliente = %s
-                      AND ID_Empresa = %s
-                      AND Estado IN ('Pendiente', 'Vencida')
-                      AND Saldo_Pendiente > 0
-                    ORDER BY Fecha_Vencimiento ASC, ID_Movimiento ASC
-                    FOR UPDATE
-                """, (id_cliente, id_empresa))
-                cxc_pendientes_anteriores = cursor.fetchall()
+                    INSERT INTO caja_movimientos (
+                        Fecha, Tipo_Movimiento, Descripcion, Monto, 
+                        ID_Factura, ID_Usuario, Estado, Referencia_Documento
+                    )
+                    VALUES (NOW(), 'ENTRADA', %s, %s, %s, %s, 'ACTIVO', %s)
+                """, (
+                    descripcion_abono_caja,
+                    monto_efectivo_cxc,
+                    id_factura,
+                    id_usuario,
+                    f'FAC-{id_factura:05d}'
+                ))
 
-                monto_a_distribuir = exceso_pago
-                for cxc in cxc_pendientes_anteriores:
-                    if monto_a_distribuir <= 0:
-                        break
-                    saldo_doc = float(cxc['Saldo_Pendiente'])
-                    monto_aplicar_cxc = min(monto_a_distribuir, saldo_doc)
-                    nuevo_saldo_doc = saldo_doc - monto_aplicar_cxc
-                    fecha_v = cxc.get('Fecha_Vencimiento')
-                    if isinstance(fecha_v, datetime):
-                        fecha_v = fecha_v.date()
-                    if nuevo_saldo_doc <= 0.01:
-                        nuevo_saldo_doc = 0.0
-                        nuevo_estado_doc = 'Pagada'
-                    elif fecha_v and fecha_v < hoy:
-                        nuevo_estado_doc = 'Vencida'
-                    else:
-                        nuevo_estado_doc = 'Pendiente'
+            if monto_efectivo_anticipo > 0.005:
+                descripcion_anticipo_caja = (
+                    f"Excedente a Saldo a Favor - Factura #{id_factura} - Cliente: {nombre_cliente}"
+                )
+                cursor.execute("""
+                    INSERT INTO caja_movimientos (
+                        Fecha, Tipo_Movimiento, Descripcion, Monto, 
+                        ID_Factura, ID_Usuario, Estado, Referencia_Documento
+                    )
+                    VALUES (NOW(), 'ENTRADA', %s, %s, %s, %s, 'ACTIVO', %s)
+                """, (
+                    descripcion_anticipo_caja,
+                    monto_efectivo_anticipo,
+                    id_factura,
+                    id_usuario,
+                    f'FAC-{id_factura:05d}'
+                ))
 
-                    cursor.execute("""
-                        UPDATE cuentas_por_cobrar
-                        SET Saldo_Pendiente = %s,
-                            Estado = %s
-                        WHERE ID_Movimiento = %s AND ID_Empresa = %s
-                    """, (nuevo_saldo_doc, nuevo_estado_doc, cxc['ID_Movimiento'], id_empresa))
-
-                    id_mp_principal = metodos_pago_list[0]['id_metodo'] if metodos_pago_list else 1
-                    cursor.execute("""
-                        INSERT INTO pagos_cuentascobrar 
-                        (ID_Movimiento, Monto, ID_MetodoPago, Comentarios, ID_Usuario_Creacion)
-                        VALUES (%s, %s, %s, %s, %s)
-                    """, (
-                        cxc['ID_Movimiento'],
-                        monto_aplicar_cxc,
-                        id_mp_principal,
-                        f"Abono excedente desde Factura #{id_factura}",
-                        id_usuario
-                    ))
-
-                    monto_a_distribuir -= monto_aplicar_cxc
-                    saldo_actual_cliente = max(0.0, saldo_actual_cliente - monto_aplicar_cxc)
-
-                exceso_pago = monto_a_distribuir
-
-            nuevo_saldo_anticipos = max(0.0, saldo_anticipos_cliente - monto_usado_saldo_favor + exceso_pago)
+            nuevo_saldo_anticipos = round(max(0.0, saldo_anticipos_cliente - monto_usado_saldo_favor + exceso_anticipo), 2)
 
             if saldo_pendiente > 0:
-                nuevo_saldo = saldo_actual_cliente + saldo_pendiente
+                nuevo_saldo = round(saldo_actual_cliente + saldo_pendiente, 2)
 
-                cursor.execute("""
-                    UPDATE clientes 
-                    SET Saldo_Pendiente_Total = %s,
-                        Saldo_Anticipos = %s,
-                        Fecha_Ultimo_Movimiento = NOW(),
-                        ID_Ultima_Factura = %s
-                    WHERE ID_Cliente = %s AND ID_Empresa = %s
-                """, (nuevo_saldo, nuevo_saldo_anticipos, id_factura, id_cliente, id_empresa))
+                if total_pagado > 0:
+                    cursor.execute("""
+                        UPDATE clientes 
+                        SET Saldo_Pendiente_Total = %s,
+                            Saldo_Anticipos = %s,
+                            Fecha_Ultimo_Movimiento = NOW(),
+                            Fecha_Ultimo_Pago = NOW(),
+                            ID_Ultima_Factura = %s
+                        WHERE ID_Cliente = %s AND ID_Empresa = %s
+                    """, (nuevo_saldo, nuevo_saldo_anticipos, id_factura, id_cliente, id_empresa))
+                else:
+                    cursor.execute("""
+                        UPDATE clientes 
+                        SET Saldo_Pendiente_Total = %s,
+                            Saldo_Anticipos = %s,
+                            Fecha_Ultimo_Movimiento = NOW(),
+                            ID_Ultima_Factura = %s
+                        WHERE ID_Cliente = %s AND ID_Empresa = %s
+                    """, (nuevo_saldo, nuevo_saldo_anticipos, id_factura, id_cliente, id_empresa))
 
                 cursor.execute("""
                     INSERT INTO cuentas_por_cobrar (
@@ -1177,20 +1338,36 @@ def admin_crear_venta():
                 except Exception:
                     logger.exception("Error en auto-compensación cruce para factura #%s", id_factura)
             else:
-                # Persistir también Saldo_Pendiente_Total (clave cuando exceso_pago amortizó CxC previas)
-                cursor.execute("""
-                    UPDATE clientes 
-                    SET Saldo_Pendiente_Total = %s,
-                        Saldo_Anticipos = %s,
-                        Fecha_Ultimo_Movimiento = NOW(),
-                        ID_Ultima_Factura = %s
-                    WHERE ID_Cliente = %s AND ID_Empresa = %s
-                """, (saldo_actual_cliente, nuevo_saldo_anticipos, id_factura, id_cliente, id_empresa))
+                # Persistir Saldo_Pendiente_Total actualizado (clave cuando el exceso amortizó CxC previas)
+                if monto_aplicado_deuda_anterior > 0 or total_pagado > 0:
+                    cursor.execute("""
+                        UPDATE clientes 
+                        SET Saldo_Pendiente_Total = %s,
+                            Saldo_Anticipos = %s,
+                            Fecha_Ultimo_Movimiento = NOW(),
+                            Fecha_Ultimo_Pago = NOW(),
+                            ID_Ultima_Factura = %s
+                        WHERE ID_Cliente = %s AND ID_Empresa = %s
+                    """, (saldo_actual_cliente, nuevo_saldo_anticipos, id_factura, id_cliente, id_empresa))
+                else:
+                    cursor.execute("""
+                        UPDATE clientes 
+                        SET Saldo_Pendiente_Total = %s,
+                            Saldo_Anticipos = %s,
+                            Fecha_Ultimo_Movimiento = NOW(),
+                            ID_Ultima_Factura = %s
+                        WHERE ID_Cliente = %s AND ID_Empresa = %s
+                    """, (saldo_actual_cliente, nuevo_saldo_anticipos, id_factura, id_cliente, id_empresa))
 
             if es_credito == 2:
                 success_msg = f'✅ Venta {perfil_cliente} creada para reparto! Factura #{id_factura} - Total: C${total_venta:,.2f}'
             elif saldo_pendiente > 0:
                 success_msg = f'✅ Venta {perfil_cliente} creada! Factura #{id_factura} - Total: C${total_venta:,.2f} - Pagado: C${total_pagado:,.2f} - Saldo pendiente (crédito): C${saldo_pendiente:,.2f} - Vence: {fecha_vencimiento}'
+            elif monto_aplicado_deuda_anterior > 0:
+                success_msg = (
+                    f'✅ Venta {perfil_cliente} completada! Factura #{id_factura} - Total: C${total_venta:,.2f} '
+                    f'- Pagado: C${total_pagado:,.2f} (Abono a deuda anterior: C${monto_aplicado_deuda_anterior:,.2f})'
+                )
             else:
                 success_msg = f'✅ Venta {perfil_cliente} completada! Factura #{id_factura} - Total: C${total_venta:,.2f} - Pagado: C${total_pagado:,.2f}'
 
@@ -1203,6 +1380,7 @@ def admin_crear_venta():
                 'total_venta': total_venta,
                 'total_pagado': total_pagado,
                 'monto_efectivo': monto_efectivo,
+                'abono_deuda_anterior': monto_aplicado_deuda_anterior,
                 'saldo_pendiente': saldo_pendiente,
                 'nuevo_saldo_cliente': nuevo_saldo if saldo_pendiente > 0 else saldo_actual_cliente,
                 'nuevo_saldo_anticipos': nuevo_saldo_anticipos,
@@ -1338,22 +1516,35 @@ def admin_generar_ticket(id_factura):
                 concepto_abono = "En reparto - pendiente de confirmación de entrega"
                 fecha_abono = ''
             else:  # CRÉDITO
-                cursor.execute("""
-                    SELECT COALESCE(SUM(Monto), 0) as Total_Abonado
-                    FROM caja_movimientos
-                    WHERE ID_Factura = %s 
-                    AND Tipo_Movimiento = 'ENTRADA'
-                    AND Estado = 'ACTIVO'
-                """, (id_factura,))
-                abono_result = cursor.fetchone()
-                abono_cliente = float(abono_result['Total_Abonado'] if abono_result else 0)
-                
-                if abono_cliente > 0:
-                    concepto_abono = "Abono registrado en caja"
-                    fecha_abono = datetime.now().strftime('%d/%m/%Y %H:%M')
-                else:
-                    concepto_abono = "Venta a crédito - pendiente de pago"
-                    fecha_abono = ''
+                if factura['metodos_pago']:
+                    try:
+                        metodos_pago_tmp = json.loads(factura['metodos_pago'])
+                        abono_cliente = sum(float(p.get('monto', 0)) for p in metodos_pago_tmp)
+                        if abono_cliente > 0:
+                            nombres_mp = ', '.join(
+                                sorted({str(p.get('nombre') or 'Pago') for p in metodos_pago_tmp if float(p.get('monto', 0)) > 0})
+                            )
+                            concepto_abono = f"Abono registrado ({nombres_mp})"
+                            fecha_abono = datetime.now().strftime('%d/%m/%Y %H:%M')
+                    except Exception:
+                        abono_cliente = 0.0
+
+                if abono_cliente <= 0:
+                    cursor.execute("""
+                        SELECT COALESCE(SUM(Monto), 0) as Total_Abonado
+                        FROM caja_movimientos
+                        WHERE ID_Factura = %s 
+                        AND Tipo_Movimiento = 'ENTRADA'
+                        AND Estado = 'ACTIVO'
+                    """, (id_factura,))
+                    abono_result = cursor.fetchone()
+                    abono_cliente = float(abono_result['Total_Abonado'] if abono_result else 0)
+                    if abono_cliente > 0:
+                        concepto_abono = "Abono registrado en caja"
+                        fecha_abono = datetime.now().strftime('%d/%m/%Y %H:%M')
+                    else:
+                        concepto_abono = "Venta a crédito - pendiente de pago"
+                        fecha_abono = ''
             
             saldo_anterior = float(factura['Saldo_Anterior_Cliente'] or 0)
             if factura['Credito_Contado'] == 2:
@@ -1361,7 +1552,7 @@ def admin_generar_ticket(id_factura):
                 nuevo_saldo_cliente = saldo_anterior
                 saldo_total = saldo_anterior + total_venta_actual
             else:
-                nuevo_saldo_cliente = saldo_anterior + total_venta_actual - abono_cliente
+                nuevo_saldo_cliente = max(0.0, round(saldo_anterior + total_venta_actual - abono_cliente, 2))
                 saldo_total = saldo_anterior + total_venta_actual
             
             cursor.execute("""
