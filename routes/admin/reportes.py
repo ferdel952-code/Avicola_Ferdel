@@ -809,11 +809,11 @@ def reporte_kardex():
                 p.COD_Producto AS Codigo,
                 p.Descripcion AS Producto,
                 CASE 
-                    WHEN cm.Letra IN ('E', 'C', 'TE') THEN ABS(dmi.Cantidad) 
+                    WHEN UPPER(COALESCE(cm.Adicion, '')) IN ('ENTRADA', 'SUMA') OR cm.Letra IN ('E', 'C', 'TE', 'AP', 'EC') THEN ABS(dmi.Cantidad) 
                     ELSE 0.00 
                 END AS Cantidad_Entrada,
                 CASE 
-                    WHEN cm.Letra IN ('S', 'V', 'TS', 'T') THEN ABS(dmi.Cantidad) 
+                    WHEN UPPER(COALESCE(cm.Adicion, '')) IN ('SALIDA', 'RESTA') OR cm.Letra IN ('S', 'V', 'TS', 'T', 'AN', 'SA', 'ME') THEN ABS(dmi.Cantidad) 
                     ELSE 0.00 
                 END AS Cantidad_Salida,
                 dmi.Costo_Unitario,
@@ -1538,7 +1538,7 @@ def reporte_consolidado_carga_ventas():
                 JOIN asignacion_vendedores av ON mrc.ID_Asignacion = av.ID_Asignacion
                 WHERE mrc.Estado = 'ACTIVO'
                   AND mrc.ID_Empresa = %s
-                  AND mrc.ID_TipoMovimiento = 7 -- Merma Ruta
+                  AND mrc.ID_TipoMovimiento IN (19, 7) -- Merma Ruta
                   AND mrc.Fecha_Movimiento >= %s
                   AND mrc.Fecha_Movimiento < DATE_ADD(%s, INTERVAL 1 DAY)
                   AND av.ID_Usuario = %s
@@ -1855,7 +1855,7 @@ def reporte_consolidado_carga_ventas_detalle():
                 WHERE mrd.ID_Producto = %s
                   AND mrc.Estado = 'ACTIVO'
                   AND mrc.ID_Empresa = %s
-                  AND mrc.ID_TipoMovimiento = 7 -- Merma
+                  AND mrc.ID_TipoMovimiento IN (19, 7) -- Merma
                   AND mrc.Fecha_Movimiento >= %s
                   AND mrc.Fecha_Movimiento < DATE_ADD(%s, INTERVAL 1 DAY)
                   AND av.Estado IN ('Activa', 'Finalizada')
@@ -3980,8 +3980,8 @@ def reporte_auditoria():
             SELECT 
                 p.COD_Producto AS Codigo,
                 p.Descripcion AS Producto,
-                ROUND(SUM(CASE WHEN cm.Letra IN ('E', 'C', 'TE') THEN ABS(dmi.Cantidad) ELSE 0 END), 2) AS Entradas_Periodo,
-                ROUND(SUM(CASE WHEN cm.Letra IN ('S', 'V', 'TS', 'T') THEN ABS(dmi.Cantidad) ELSE 0 END), 2) AS Salidas_Periodo,
+                ROUND(SUM(CASE WHEN UPPER(COALESCE(cm.Adicion, '')) IN ('ENTRADA', 'SUMA') OR cm.Letra IN ('E', 'C', 'TE', 'AP', 'EC') THEN ABS(dmi.Cantidad) ELSE 0 END), 2) AS Entradas_Periodo,
+                ROUND(SUM(CASE WHEN UPPER(COALESCE(cm.Adicion, '')) IN ('SALIDA', 'RESTA') OR cm.Letra IN ('S', 'V', 'TS', 'T', 'AN', 'SA', 'ME') THEN ABS(dmi.Cantidad) ELSE 0 END), 2) AS Salidas_Periodo,
                 ROUND(COALESCE((
                     SELECT SUM(ib.Existencias)
                     FROM inventario_bodega ib

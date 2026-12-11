@@ -1091,7 +1091,7 @@
             </h1>
             <nav aria-label="breadcrumb" class="d-none d-md-block">
                 <ol class="breadcrumb mb-0 small">
-                    <li class="breadcrumb-item"><a href="{{ url_for('admin.admin_dashboard') }}"
+                    <li class="breadcrumb-item"><a href="{{ url_for('bodega.bodega_dashboard') if current_user.rol == 'Bodega' else url_for('admin.admin_dashboard') }}"
                             class="text-decoration-none">Dashboard</a></li>
                     <li class="breadcrumb-item"><a href="{{ url_for('admin.admin_ventas_salidas') }}"
                             class="text-decoration-none">Ventas</a></li>

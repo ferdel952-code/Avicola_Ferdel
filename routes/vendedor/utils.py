@@ -78,18 +78,21 @@ class TipoMovimientoRuta:
     """Constantes estandarizadas para ID_TipoMovimiento en rutas e inventario"""
     COMPRA = 1
     VENTA = 2
-    PRODUCCION = 3
-    CONSUMO = 4
-    AJUSTE_SALIDA = 5
-    TRASLADO_INTERNO = 6
-    MERMA = 7
+    CARGA_RUTA = 3
+    PRODUCCION = 14
+    CONSUMO = 6
+    AJUSTE_POSITIVO = 5
+    AJUSTE_SALIDA = 6
+    TRASLADO_INTERNO = 7
     AJUSTE_ENTRADA = 8
     DEVOLUCION_RUTA = 11
     TRASLADO_SALIDA = 12
     TRASLADO_ENTRADA = 13
-    SALIDA_ENTREGA = 14
+    SALIDA_ENTREGA = 18
     ENTRADA_CARGA = 15
-    CAMBIO = 16
+    REGALIAS = 16
+    CAMBIO = 17
+    MERMA = 19
 
 
 _cache_tipos_movimiento = {}
@@ -146,20 +149,47 @@ def obtener_o_crear_tipo_cambio(cursor):
             nuevo_id = TipoMovimientoRuta.CAMBIO
             cursor.execute(
                 "INSERT INTO catalogo_movimientos (ID_TipoMovimiento, Descripcion, Adicion, Letra) VALUES (%s, %s, %s, %s)",
-                (nuevo_id, 'Cambio', 'RESTA', 'S')
+                (nuevo_id, 'Cambio', 'SALIDA', 'S')
             )
         else:
             cursor.execute("SELECT COALESCE(MAX(ID_TipoMovimiento), 15) + 1 AS next_id FROM catalogo_movimientos")
             nuevo_id = int(cursor.fetchone()['next_id'])
             cursor.execute(
                 "INSERT INTO catalogo_movimientos (ID_TipoMovimiento, Descripcion, Adicion, Letra) VALUES (%s, %s, %s, %s)",
-                (nuevo_id, 'Cambio', 'RESTA', 'S')
+                (nuevo_id, 'Cambio', 'SALIDA', 'S')
             )
 
         _cache_tipos_movimiento[clave_upper] = nuevo_id
         return nuevo_id
     except Exception:
         return TipoMovimientoRuta.CAMBIO
+
+
+def obtener_o_crear_tipo_merma(cursor):
+    """Obtiene el ID_TipoMovimiento para 'Merma' en catalogo_movimientos (ID 19)."""
+    clave_upper = 'MERMA'
+    if clave_upper in _cache_tipos_movimiento:
+        return _cache_tipos_movimiento[clave_upper]
+
+    try:
+        cursor.execute(
+            "SELECT ID_TipoMovimiento FROM catalogo_movimientos "
+            "WHERE UPPER(Descripcion) LIKE '%MERMA%' OR UPPER(COALESCE(Letra, '')) = 'ME' "
+            "ORDER BY ID_TipoMovimiento ASC LIMIT 1"
+        )
+        fila = cursor.fetchone()
+        if fila:
+            _cache_tipos_movimiento[clave_upper] = int(fila['ID_TipoMovimiento'])
+            return _cache_tipos_movimiento[clave_upper]
+
+        cursor.execute(
+            "INSERT INTO catalogo_movimientos (Descripcion, Adicion, Letra) VALUES ('Merma', 'SALIDA', 'ME')"
+        )
+        nuevo_id = int(cursor.lastrowid)
+        _cache_tipos_movimiento[clave_upper] = nuevo_id
+        return nuevo_id
+    except Exception:
+        return TipoMovimientoRuta.MERMA
 
 
 def formatear_cambio_cantidad(cantidad, unidad='UND'):

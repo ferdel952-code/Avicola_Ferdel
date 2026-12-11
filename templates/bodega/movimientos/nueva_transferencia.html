@@ -41,7 +41,7 @@
                     <i class="fas fa-info-circle text-primary me-2"></i>Información del Traslado
                 </div>
                 <div class="card-body p-4">
-                    <form id="formTransferencia" method="POST" action="{{ url_for('bodega.bodega_procesar_transferencia') }}">
+                    <form id="formTransferencia" method="POST" action="{{ url_for('bodega.bodega_procesar_transferencia') }}" data-no-prevent-double="true">
                         <div class="row g-3">
                             <div class="col-12 col-md-6">
                                 <label class="form-label-premium required-star">Fecha de Transferencia</label>
@@ -717,7 +717,7 @@ function depurarDatos() {
     console.log('Destino:', document.getElementById('select-bodega-destino').value);
     console.log('Productos en Transferencia:', productosTransferencia);
     console.log('JSON value:', document.getElementById('productos-json').value);
-    Swal.fire('Información depurada en la consola del desarrollador (F12, '', 'info')');
+    Swal.fire('Información depurada en la consola del desarrollador (F12)', '', 'info');
 }
 
 document.getElementById('formTransferencia').addEventListener('submit', function(e) {

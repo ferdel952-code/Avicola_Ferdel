@@ -77,7 +77,7 @@
 
     <!-- Tabla de Auditoría -->
     <div class="card auditoria-card overflow-hidden">
-        <form id="formAuditoria" method="POST" action="{{ url_for('bodega.bodega_procesar_auditoria') }}">
+        <form id="formAuditoria" method="POST" action="{{ url_for('bodega.bodega_procesar_auditoria') }}" data-no-prevent-double="true">
             <input type="hidden" name="id_bodega" value="{{ bodega_seleccionada.ID_Bodega }}">
             
             <div class="p-3 bg-light border-bottom d-flex flex-wrap gap-3 justify-content-between align-items-center">
@@ -112,6 +112,14 @@
                     <tbody>
                         {% if productos %}
                         {% for p in productos %}
+                        {% set stock_val = (p.Stock_Actual or 0)|float %}
+                        {% set es_cajilla = (p.Unidad_Medida == 1) or ('CAJ' in (p.Unidad_Nombre or '')|upper) or ((p.Unidad_Descripcion or '')|upper in ['CJA', 'CJI']) %}
+                        {% set cj_inicial = stock_val|int %}
+                        {% set ud_inicial = (((stock_val - cj_inicial) * 30)|round)|int %}
+                        {% if ud_inicial >= 30 %}
+                            {% set cj_inicial = cj_inicial + 1 %}
+                            {% set ud_inicial = 0 %}
+                        {% endif %}
                         <tr class="producto-fila">
                             <td><code class="fw-bold">{{ p.COD_Producto or 'N/A' }}</code></td>
                             <td>
@@ -120,24 +128,57 @@
                             </td>
                             <td><span class="text-muted small">{{ p.Unidad_Descripcion }}</span></td>
                             <td class="text-end fw-bold text-slate-700">
-                                <span id="sistema-{{ p.ID_Producto }}">{{ "{:,.2f}".format(p.Stock_Actual|float) }}</span>
+                                <span id="sistema-{{ p.ID_Producto }}"
+                                      data-sistema="{{ '%.6f'|format(stock_val) }}"
+                                      data-es-cajilla="{{ '1' if es_cajilla else '0' }}">
+                                    {% if es_cajilla %}
+                                        {{ cj_inicial }} cj{% if ud_inicial > 0 %} {{ ud_inicial }} ud{% endif %}
+                                    {% else %}
+                                        {{ "{:,.2f}".format(stock_val) }}
+                                    {% endif %}
+                                </span>
                             </td>
                             <td class="text-center">
-                                <input type="number" step="0.01" min="0" 
-                                       class="form-control input-fisico mx-auto" 
+                                {% if es_cajilla %}
+                                <div class="d-flex align-items-center justify-content-center gap-1">
+                                    <input type="number" min="0" step="1"
+                                           class="form-control form-control-sm text-center fw-bold"
+                                           id="fisico-cj-{{ p.ID_Producto }}"
+                                           value="{{ cj_inicial }}"
+                                           style="width: 68px;"
+                                           oninput="syncCajillaAuditoria({{ p.ID_Producto }})">
+                                    <span class="small text-muted">cj</span>
+                                    <input type="number" min="0" max="29" step="1"
+                                           class="form-control form-control-sm text-center fw-bold"
+                                           id="fisico-ud-{{ p.ID_Producto }}"
+                                           value="{{ ud_inicial }}"
+                                           style="width: 60px;"
+                                           oninput="syncCajillaAuditoria({{ p.ID_Producto }})">
+                                    <span class="small text-muted">ud</span>
+                                    <input type="hidden"
+                                           name="fisico_{{ p.ID_Producto }}"
+                                           id="fisico-{{ p.ID_Producto }}"
+                                           value="{{ '%.6f'|format(stock_val) }}">
+                                </div>
+                                {% else %}
+                                <input type="number" step="0.01" min="0"
+                                       class="form-control input-fisico mx-auto"
                                        name="fisico_{{ p.ID_Producto }}"
                                        id="fisico-{{ p.ID_Producto }}"
-                                       value="{{ "{:.2f}".format(p.Stock_Actual|float) }}"
+                                       value="{{ '{:.2f}'.format(stock_val) }}"
                                        oninput="calcularDiferencia({{ p.ID_Producto }})">
+                                {% endif %}
                             </td>
                             <td class="text-center">
-                                <span id="diff-{{ p.ID_Producto }}" class="diff-badge diff-neutral">0.00</span>
+                                <span id="diff-{{ p.ID_Producto }}" class="diff-badge diff-neutral" data-diff="0">
+                                    {% if es_cajilla %}0 cj{% else %}0.00{% endif %}
+                                </span>
                             </td>
                             <td>
-                                <input type="text" class="form-control form-control-sm" 
-                                       name="obs_{{ p.ID_Producto }}" 
+                                <input type="text" class="form-control form-control-sm"
+                                       name="obs_{{ p.ID_Producto }}"
                                        id="obs-{{ p.ID_Producto }}"
-                                       placeholder="Ej: Rotura, pérdida, etc." 
+                                       placeholder="Ej: Rotura, pérdida, etc."
                                        disabled>
                             </td>
                         </tr>
@@ -171,38 +212,73 @@
 </div>
 
 <script>
+function formatearCajillasDiff(valor) {
+    const signo = valor > 0 ? '+' : (valor < 0 ? '-' : '');
+    const absVal = Math.abs(valor);
+    let cj = Math.floor(absVal);
+    let ud = Math.round((absVal - cj) * 30);
+    if (ud >= 30) {
+        cj += 1;
+        ud = 0;
+    }
+    if (cj === 0 && ud === 0) return '0 cj';
+    if (cj > 0 && ud > 0) return `${signo}${cj} cj ${ud} ud`;
+    if (cj > 0) return `${signo}${cj} cj`;
+    return `${signo}${ud} ud`;
+}
+
+function syncCajillaAuditoria(id) {
+    const cjEl = document.getElementById('fisico-cj-' + id);
+    const udEl = document.getElementById('fisico-ud-' + id);
+    const hiddenEl = document.getElementById('fisico-' + id);
+    if (!cjEl || !udEl || !hiddenEl) return;
+
+    let cj = Math.max(0, parseInt(cjEl.value, 10) || 0);
+    let ud = Math.max(0, parseInt(udEl.value, 10) || 0);
+    if (ud >= 30) {
+        cj += Math.floor(ud / 30);
+        ud = ud % 30;
+        cjEl.value = cj;
+        udEl.value = ud;
+    }
+    const totalDecimal = cj + (ud / 30);
+    hiddenEl.value = totalDecimal.toFixed(6);
+    calcularDiferencia(id);
+}
+
 function calcularDiferencia(id) {
-    const stockSistema = parseFloat(document.getElementById('sistema-' + id).textContent.replace(/,/g, '')) || 0;
+    const sisEl = document.getElementById('sistema-' + id);
+    const stockSistema = parseFloat(sisEl.getAttribute('data-sistema') || sisEl.textContent.replace(/,/g, '')) || 0;
+    const esCajilla = sisEl.getAttribute('data-es-cajilla') === '1';
     const inputFisico = document.getElementById('fisico-' + id);
     const stockFisico = parseFloat(inputFisico.value) || 0;
-    
+
     const diff = stockFisico - stockSistema;
     const badge = document.getElementById('diff-' + id);
     const obsInput = document.getElementById('obs-' + id);
-    
-    badge.textContent = (diff >= 0 ? '+' : '') + diff.toFixed(2);
-    
-    if (Math.abs(diff) < 0.001) {
+    const tolerancia = 0.015;
+
+    badge.setAttribute('data-diff', diff.toFixed(6));
+
+    if (Math.abs(diff) <= tolerancia) {
+        badge.textContent = esCajilla ? '0 cj' : '0.00';
         badge.className = "diff-badge diff-neutral";
         obsInput.disabled = true;
         obsInput.value = "";
     } else {
+        badge.textContent = esCajilla ? formatearCajillasDiff(diff) : ((diff >= 0 ? '+' : '') + diff.toFixed(2));
         obsInput.disabled = false;
-        if (diff > 0) {
-            badge.className = "diff-badge diff-positive";
-        } else {
-            badge.className = "diff-badge diff-negative";
-        }
+        badge.className = diff > 0 ? "diff-badge diff-positive" : "diff-badge diff-negative";
     }
-    
+
     actualizarContadorDiferencias();
 }
 
 function actualizarContadorDiferencias() {
     let count = 0;
     document.querySelectorAll('.diff-badge').forEach(badge => {
-        const val = parseFloat(badge.textContent) || 0;
-        if (Math.abs(val) > 0.001) {
+        const val = parseFloat(badge.getAttribute('data-diff')) || 0;
+        if (Math.abs(val) > 0.015) {
             count++;
         }
     });
@@ -218,24 +294,24 @@ function actualizarContadorDiferencias() {
 document.addEventListener('DOMContentLoaded', function() {
     const buscador = document.getElementById('filtroBuscar');
     const filtroEstado = document.getElementById('filtroEstado');
-    
+
     function aplicarFiltros() {
         const term = buscador ? buscador.value.toLowerCase() : '';
         const estado = filtroEstado ? filtroEstado.value : 'todos';
-        
+
         document.querySelectorAll('.producto-fila').forEach(fila => {
             const text = fila.textContent.toLowerCase();
             const coincideTexto = text.includes(term);
-            
+
             let coincideEstado = true;
             if (estado === 'diferencias') {
                 const badge = fila.querySelector('.diff-badge');
                 if (badge) {
-                    const diff = parseFloat(badge.textContent) || 0;
-                    coincideEstado = Math.abs(diff) > 0.001;
+                    const diff = parseFloat(badge.getAttribute('data-diff')) || 0;
+                    coincideEstado = Math.abs(diff) > 0.015;
                 }
             }
-            
+
             fila.style.display = (coincideTexto && coincideEstado) ? '' : 'none';
         });
     }
@@ -243,7 +319,7 @@ document.addEventListener('DOMContentLoaded', function() {
     if (buscador) {
         buscador.addEventListener('input', aplicarFiltros);
     }
-    
+
     if (filtroEstado) {
         filtroEstado.addEventListener('change', aplicarFiltros);
     }

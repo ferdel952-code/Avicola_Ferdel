@@ -139,7 +139,9 @@
                             <th>Registrado Por</th>
                             <th class="text-center">Ítems</th>
                             <th class="text-end">Cant. Total</th>
+                            {% if puede_ver_precios_bodega %}
                             <th class="text-end">Monto Estimado</th>
+                            {% endif %}
                             <th class="text-center">Tiempo Espera</th>
                             <th class="text-center" style="width: 180px;">Acción</th>
                         </tr>
@@ -160,9 +162,11 @@
                                 <span class="badge bg-secondary rounded-pill">{{ carga.total_productos }}</span>
                             </td>
                             <td class="text-end fw-bold">{{ carga.total_cantidad | cantidad }}</td>
+                            {% if puede_ver_precios_bodega %}
                             <td class="text-end">
-                                <strong class="text-success fs-6">C$ {{ carga.total_monto | cantidad }}</strong>
+                                <strong class="text-success fs-6">C$ {{ "{:,.2f}".format((carga.total_monto or 0)|float) }}</strong>
                             </td>
+                            {% endif %}
                             <td class="text-center">
                                 {% if carga.dias_espera == 0 %}
                                     <span class="badge-wait-ok"><i class="fas fa-check me-1"></i>Hoy</span>
@@ -191,7 +195,9 @@
                         <tr class="fw-bold">
                             <td colspan="6" class="text-end">TOTALES PENDIENTES:</td>
                             <td class="text-end">{{ cargas_pendientes|sum(attribute='total_cantidad') | cantidad }}</td>
-                            <td class="text-end text-success fs-6">C$ {{ cargas_pendientes|sum(attribute='total_monto') | cantidad }}</td>
+                            {% if puede_ver_precios_bodega %}
+                            <td class="text-end text-success fs-6">C$ {{ "{:,.2f}".format((cargas_pendientes|sum(attribute='total_monto') or 0)|float) }}</td>
+                            {% endif %}
                             <td colspan="2"></td>
                         </tr>
                     </tfoot>

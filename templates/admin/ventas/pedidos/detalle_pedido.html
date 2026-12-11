@@ -868,7 +868,7 @@ function cambiarEstado(nuevoEstado) {
             btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Procesando...';
         }
         
-        fetch(`/admin/ventas/cambiar-estado/{{ pedido.ID_Pedido }}`, {
+        fetch(`{{ url_for('admin.cambiar_estado_pedido', id_pedido=pedido.ID_Pedido) }}`, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',

@@ -287,7 +287,7 @@
                     </h5>
                 </div>
                 <div class="card-body">
-                    <form method="POST" action="{{ url_for('admin.admin_procesar_venta_pedido', id_pedido=pedido.ID_Pedido) }}" 
+                    <form method="POST" action="{{ url_for('admin.admin_procesar_venta_pedido', id_pedido=pedido.ID_Pedido) }}" data-no-prevent-double="true" 
                           id="formProcesarVenta">
                         
                         <!-- Información del Perfil (Resumen) -->

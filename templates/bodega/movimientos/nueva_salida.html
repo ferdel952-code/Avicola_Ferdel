@@ -41,7 +41,7 @@
                     <i class="fas fa-info-circle text-primary me-2"></i>Información del Movimiento
                 </div>
                 <div class="card-body p-4">
-                    <form id="formSalida" method="POST" action="{{ url_for('bodega.bodega_procesar_salida') }}">
+                    <form id="formSalida" method="POST" action="{{ url_for('bodega.bodega_procesar_salida') }}" data-no-prevent-double="true">
                         <div class="row g-3">
                             <div class="col-12 col-md-6">
                                 <label class="form-label-premium required-star">Fecha de Salida</label>
@@ -150,7 +150,7 @@
                             
                             <div class="alert alert-info border-0 rounded-3 mb-0" id="alerta-sin-productos">
                                 <i class="fas fa-info-circle me-2"></i>
-                                Seleccione una **bodega** de origen y un **tipo de movimiento** para habilitar la selección de productos.
+                                Seleccione una <strong>bodega</strong> de origen y un <strong>tipo de movimiento</strong> para habilitar la selección de productos.
                             </div>
                             
                             <input type="hidden" name="productos" id="productos-json" value="[]" required>
@@ -498,7 +498,7 @@ function mostrarSelectorProducto() {
         }, 1200);
     }
     
-    Swal.fire(`📦 Haga clic en un producto de la lista de stock disponible (derecha, '', 'info') para agregarlo.`);
+    Swal.fire('📦 Haga clic en un producto de la lista de stock disponible (derecha) para agregarlo.', '', 'info');
 }
 
 function cargarProductosBodega() {

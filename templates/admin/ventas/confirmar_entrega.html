@@ -30,7 +30,7 @@
         </div>
     </div>
 
-    <form id="formConfirmarEntrega" method="POST" action="{{ url_for('admin.admin_confirmar_entrega', id_factura=factura.ID_Factura) }}">
+    <form id="formConfirmarEntrega" method="POST" action="{{ url_for('admin.admin_confirmar_entrega', id_factura=factura.ID_Factura) }}" data-no-prevent-double="true">
     <div class="row g-4">
         <!-- Columna Izquierda: Ajuste de Productos y Cantidades -->
         <div class="col-lg-8">

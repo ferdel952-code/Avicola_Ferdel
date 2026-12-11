@@ -432,6 +432,8 @@ def admin_ventas_salidas():
     except Exception:
         logger.exception("Error al cargar ventas y salidas")
         flash('Error interno al cargar ventas', 'danger')
+        if current_user.is_authenticated and getattr(current_user, 'rol', '') == 'Bodega':
+            return redirect(url_for('bodega.bodega_dashboard'))
         return redirect(url_for('admin.admin_dashboard'))
 
 
@@ -2620,6 +2622,8 @@ def admin_facturas_ventas():
     except Exception:
         logger.exception("Error al cargar facturas de ventas")
         flash("Error interno al cargar ventas", "danger")
+        if current_user.is_authenticated and getattr(current_user, 'rol', '') == 'Bodega':
+            return redirect(url_for('bodega.bodega_dashboard'))
         return redirect(url_for('admin.admin_dashboard'))
 
 
@@ -3152,7 +3156,7 @@ def admin_anular_factura():
 
 
 @admin_bp.route('/admin/ventas/buscar-clientes')
-@admin_required
+@admin_or_bodega_required
 def buscar_clientes():
     """
     API para buscar clientes (autocompletado)
@@ -3218,7 +3222,7 @@ def buscar_clientes():
 
 
 @admin_bp.route('/ventas/buscar-productos')
-@admin_required
+@admin_or_bodega_required
 def buscar_productos():
     """
     API para buscar productos (autocompletado) de la empresa actual con todos los precios
@@ -3337,7 +3341,7 @@ def buscar_productos():
 
 
 @admin_bp.route('/ventas/obtener-categorias-visibles')
-@admin_required
+@admin_or_bodega_required
 def obtener_categorias_visibles():
     """
     API para obtener categorías visibles según tipo de cliente
@@ -3376,7 +3380,7 @@ def obtener_categorias_visibles():
 
 
 @admin_bp.route('/ventas/obtener-productos-categoria')
-@admin_required
+@admin_or_bodega_required
 def obtener_productos_categoria():
     """
     API para obtener productos de una categoría específica de la empresa actual
@@ -3470,7 +3474,7 @@ def obtener_productos_categoria():
 
 
 @admin_bp.route('/ventas/obtener-stock-producto/<int:producto_id>')
-@admin_required
+@admin_or_bodega_required
 def obtener_stock_producto(producto_id):
     """
     API para obtener stock detallado de un producto por bodega de la empresa actual
@@ -3534,7 +3538,7 @@ def obtener_stock_producto(producto_id):
 
 
 @admin_bp.route('/admin/ventas/obtener-bodegas-empresa/<int:empresa_id>')
-@admin_required
+@admin_or_bodega_required
 def obtener_bodegas_empresa(empresa_id):
     """
     API para obtener bodegas activas de la empresa del usuario autenticado
@@ -3559,7 +3563,7 @@ def obtener_bodegas_empresa(empresa_id):
 
 
 @admin_bp.route('/admin/ventas/obtener-precio-segun-perfil')
-@admin_required
+@admin_or_bodega_required
 def obtener_precio_segun_perfil():
     """
     API para obtener el precio de un producto según el perfil del cliente
@@ -4353,7 +4357,7 @@ def admin_confirmar_entrega(id_factura):
 
 
 @admin_bp.route('/ventas/cliente/crear_rapido', methods=['POST'])
-@admin_required
+@admin_or_bodega_required
 def admin_cliente_crear_rapido():
     try:
         data = request.get_json(silent=True) or {}

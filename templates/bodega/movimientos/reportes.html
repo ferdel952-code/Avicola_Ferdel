@@ -150,7 +150,9 @@
                                     <th>Tipo</th>
                                     <th>Bodega</th>
                                     <th>Productos</th>
+                                    {% if puede_ver_precios_bodega %}
                                     <th>Total</th>
+                                    {% endif %}
                                 </tr>
                             </thead>
                             <tbody>
@@ -172,11 +174,13 @@
                                     </td>
                                     <td class="text-slate-800 small">{{ mov.Bodega_Origen }}</td>
                                     <td class="font-monospace text-slate-800 format-number">{{ mov.Productos or 0 }}</td>
-                                    <td class="font-monospace text-primary fw-bold format-currency">C${{ mov.Total_Costo or 0 | cantidad }}</td>
+                                    {% if puede_ver_precios_bodega %}
+                                    <td class="font-monospace text-primary fw-bold format-currency">C$ {{ "{:,.2f}".format((mov.Total_Costo or 0)|float) }}</td>
+                                    {% endif %}
                                 </tr>
                                 {% else %}
                                 <tr>
-                                    <td colspan="6" class="text-center text-muted py-4">
+                                    <td colspan="{{ 6 if puede_ver_precios_bodega else 5 }}" class="text-center text-muted py-4">
                                         No hay movimientos recientes registrados
                                     </td>
                                 </tr>
@@ -230,6 +234,7 @@
                 </div>
             </div>
 
+            {% if puede_ver_precios_bodega %}
             <!-- Estadísticas Financieras -->
             <div class="card-premium-section border-start border-3 border-info">
                 <div class="card-header border-0 bg-transparent py-3">
@@ -240,14 +245,14 @@
                 <div class="card-body p-4 pt-0">
                     <div class="text-center mb-4">
                         <div class="h3 fw-bold text-primary font-monospace format-currency mb-1">
-                            C${{ estadisticas.total_ventas or 0 | cantidad }}
+                            C$ {{ "{:,.2f}".format((estadisticas.total_ventas or 0)|float) }}
                         </div>
                         <small class="text-muted text-uppercase small">Total Ventas</small>
                     </div>
                     
                     <div class="text-center mb-4">
                         <div class="h3 fw-bold text-success font-monospace format-currency mb-1">
-                            C${{ estadisticas.total_compras or 0 | cantidad }}
+                            C$ {{ "{:,.2f}".format((estadisticas.total_compras or 0)|float) }}
                         </div>
                         <small class="text-muted text-uppercase small">Total Compras</small>
                     </div>
@@ -257,12 +262,13 @@
                     <div class="text-center">
                         {% set diferencia = (estadisticas.total_ventas or 0) - (estadisticas.total_compras or 0) %}
                         <div class="h3 fw-bold font-monospace mb-1 {% if diferencia > 0 %}text-success{% else %}text-danger{% endif %} format-currency">
-                            C${{ diferencia | cantidad }}
+                            C$ {{ "{:,.2f}".format((diferencia or 0)|float) }}
                         </div>
                         <small class="text-muted text-uppercase small">Diferencia (Ventas - Compras)</small>
                     </div>
                 </div>
             </div>
+            {% endif %}
         </div>
     </div>
 </div>

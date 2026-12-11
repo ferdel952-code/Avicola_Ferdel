@@ -181,9 +181,11 @@
                             <th>Cliente</th>
                             <th>Producto</th>
                             <th>Cantidad</th>
+                            {% if puede_ver_precios_bodega %}
                             <th>Precio</th>
                             <th>Subtotal</th>
                             <th>Total Venta</th>
+                            {% endif %}
                             <th>Registrado Por</th>
                         </tr>
                     </thead>
@@ -192,6 +194,8 @@
                         {% set fecha_mov = mov.Fecha_Movimiento %}
                         {% set fecha_str = fecha_mov if fecha_mov is string else fecha_mov.strftime('%d/%m/%Y') if fecha_mov else '' %}
                         {% set hora_str = fecha_mov.strftime('%H:%M:%S') if fecha_mov and fecha_mov is not string else '' %}
+                        {% set es_entrada_mov = (mov.Impacto or '')|upper in ['ENTRADA', 'SUMA', '+'] %}
+                        {% set signo_mov = '+' if es_entrada_mov else '-' %}
                         <tr>
                             <td>
                                 {% if fecha_mov %}
@@ -204,8 +208,8 @@
                                 {% endif %}
                             </td>
                             <td>
-                                <span class="badge {% if mov.Impacto == '+' %}bg-success bg-opacity-10 text-success border border-success border-opacity-25{% else %}bg-danger bg-opacity-10 text-danger border border-danger border-opacity-25{% endif %} rounded-pill px-2.5 py-1.5 fw-bold">
-                                    <i class="fas {% if mov.Impacto == '+' %}fa-arrow-down{% else %}fa-arrow-up{% endif %} me-1"></i>
+                                <span class="badge {% if es_entrada_mov %}bg-success bg-opacity-10 text-success border border-success border-opacity-25{% else %}bg-danger bg-opacity-10 text-danger border border-danger border-opacity-25{% endif %} rounded-pill px-2.5 py-1.5 fw-bold">
+                                    <i class="fas {% if es_entrada_mov %}fa-arrow-down{% else %}fa-arrow-up{% endif %} me-1"></i>
                                     {{ mov.Simbolo or '' }} {{ mov.Tipo_Movimiento or '' }}
                                 </span>
                             </td>
@@ -226,17 +230,19 @@
                             </td>
                             <td>
                                 <div>
-                                    <span class="fw-bold {% if mov.Impacto == '+' %}text-success{% else %}text-danger{% endif %}">
-                                        {{ mov.Impacto or '' }}{{ mov.Cantidad | cantidad if mov.Cantidad else 0 }}
+                                    <span class="fw-bold {% if es_entrada_mov %}text-success{% else %}text-danger{% endif %}">
+                                        {{ signo_mov }}{{ mov.Cantidad | cantidad if mov.Cantidad else 0 }}
                                     </span>
                                     <small class="text-muted d-block small font-monospace">{{ mov.Unidad_Medida or '' }}</small>
                                 </div>
                             </td>
-                            <td><strong class="text-slate-800 font-monospace">C$ {{ mov.Precio_Unitario|float if mov.Precio_Unitario else 0 | cantidad }}</strong></td>
-                            <td class="font-monospace text-slate-800">C$ {{ mov.Subtotal|float if mov.Subtotal else 0 | cantidad }}</td>
+                            {% if puede_ver_precios_bodega %}
+                            <td><strong class="text-slate-800 font-monospace">C$ {{ "{:,.2f}".format((mov.Precio_Unitario or 0)|float) }}</strong></td>
+                            <td class="font-monospace text-slate-800">C$ {{ "{:,.2f}".format((mov.Subtotal or 0)|float) }}</td>
                             <td>
-                                <strong class="text-primary font-monospace">C$ {{ mov.Total_Venta|float if mov.Total_Venta else 0 | cantidad }}</strong>
+                                <strong class="text-primary font-monospace">C$ {{ "{:,.2f}".format((mov.Total_Venta or 0)|float) }}</strong>
                             </td>
+                            {% endif %}
                             <td class="small text-slate-800">
                                 <i class="fas fa-user-check me-1 text-muted"></i>
                                 {{ mov.Registrado_Por or '—' }}
@@ -244,14 +250,16 @@
                         </tr>
                         {% endfor %}
                     </tbody>
+                    {% if puede_ver_precios_bodega %}
                     <tfoot class="table-light">
                         <tr>
-                            <th colspan="8" class="text-end fw-bold text-slate-800">Totales:</th>
-                            <th colspan="2" class="font-monospace fw-bold text-slate-800">
-                                C$ {{ movimientos|sum(attribute='Total_Venta')|default(0) | cantidad }}
+                            <th colspan="7" class="text-end fw-bold text-slate-800">Total Subtotales:</th>
+                            <th colspan="3" class="font-monospace fw-bold text-slate-800">
+                                C$ {{ "{:,.2f}".format((movimientos|sum(attribute='Subtotal') or 0)|float) }}
                             </th>
                         </tr>
                     </tfoot>
+                    {% endif %}
                 </table>
             </div>
             {% else %}
@@ -300,27 +308,36 @@ $(document).ready(function() {
 function exportToCSV() {
     {% if movimientos and movimientos|length > 0 %}
     const rows = [];
+    {% if puede_ver_precios_bodega %}
     const headers = ['Fecha', 'Hora', 'Tipo', 'Documento', 'Cliente', 'Producto', 'Código', 'Cantidad', 'Unidad', 'Precio', 'Subtotal', 'Total Venta', 'Registrado Por'];
+    {% else %}
+    const headers = ['Fecha', 'Hora', 'Tipo', 'Documento', 'Cliente', 'Producto', 'Código', 'Cantidad', 'Unidad', 'Registrado Por'];
+    {% endif %}
     rows.push(headers.join(','));
     
     {% for mov in movimientos %}
-    // Escapar y limpiar valores para CSV
-    const fecha = '{{ mov.Fecha_Movimiento.strftime("%d/%m/%Y") if mov.Fecha_Movimiento and mov.Fecha_Movimiento is not string else "" }}';
-    const hora = '{{ mov.Fecha_Movimiento.strftime("%H:%M:%S") if mov.Fecha_Movimiento and mov.Fecha_Movimiento is not string else "" }}';
-    const tipo = '{{ (mov.Simbolo or "") + " " + (mov.Tipo_Movimiento or "") }}';
-    const documento = '{{ mov.Documento_Numero or "" }}';
-    const cliente = '{{ mov.Nombre_Cliente or "" }}'.replace(/,/g, ';').replace(/"/g, '""');
-    const producto = '{{ mov.Producto or "" }}'.replace(/,/g, ';').replace(/"/g, '""');
-    const codigo = '{{ mov.COD_Producto or "" }}';
-    const cantidad = '{{ mov.Impacto or "" }}{{ mov.Cantidad | cantidad if mov.Cantidad else 0 }}';
-    const unidad = '{{ mov.Unidad_Medida or "" }}';
-    const precio = '{{ mov.Precio_Unitario|float if mov.Precio_Unitario else 0 | cantidad }}';
-    const subtotal = '{{ mov.Subtotal|float if mov.Subtotal else 0 | cantidad }}';
-    const total = '{{ mov.Total_Venta|float if mov.Total_Venta else 0 | cantidad }}';
-    const registrado = '{{ mov.Registrado_Por or "" }}';
-    
-    const row = [fecha, hora, tipo, documento, cliente, producto, codigo, cantidad, unidad, precio, subtotal, total, registrado];
-    rows.push(row.map(cell => `"${cell.replace(/"/g, '""')}"`).join(','));
+    {
+        const fecha = {{ (mov.Fecha_Movimiento.strftime("%d/%m/%Y") if mov.Fecha_Movimiento and mov.Fecha_Movimiento is not string else "")|tojson }};
+        const hora = {{ (mov.Fecha_Movimiento.strftime("%H:%M:%S") if mov.Fecha_Movimiento and mov.Fecha_Movimiento is not string else "")|tojson }};
+        const tipo = {{ ((mov.Simbolo or "") ~ " " ~ (mov.Tipo_Movimiento or ""))|tojson }};
+        const documento = {{ (mov.Documento_Numero or "")|tojson }};
+        const cliente = {{ (mov.Nombre_Cliente or "")|tojson }}.replace(/,/g, ';');
+        const producto = {{ (mov.Producto or "")|tojson }}.replace(/,/g, ';');
+        const codigo = {{ (mov.COD_Producto or "")|tojson }};
+        const signo = {{ ('+' if (mov.Impacto or '')|upper in ['ENTRADA', 'SUMA', '+'] else '-')|tojson }};
+        const cantidad = signo + {{ ((mov.Cantidad | cantidad) if mov.Cantidad else '0')|tojson }};
+        const unidad = {{ (mov.Unidad_Medida or "")|tojson }};
+        const registrado = {{ (mov.Registrado_Por or "")|tojson }};
+        {% if puede_ver_precios_bodega %}
+        const precio = {{ ("%.2f"|format((mov.Precio_Unitario or 0)|float))|tojson }};
+        const subtotal = {{ ("%.2f"|format((mov.Subtotal or 0)|float))|tojson }};
+        const total = {{ ("%.2f"|format((mov.Total_Venta or 0)|float))|tojson }};
+        const row = [fecha, hora, tipo, documento, cliente, producto, codigo, cantidad, unidad, precio, subtotal, total, registrado];
+        {% else %}
+        const row = [fecha, hora, tipo, documento, cliente, producto, codigo, cantidad, unidad, registrado];
+        {% endif %}
+        rows.push(row.map(cell => `"${String(cell).replace(/"/g, '""')}"`).join(','));
+    }
     {% endfor %}
     
     const blob = new Blob(["\uFEFF" + rows.join('\n')], { type: 'text/csv;charset=utf-8;' });
@@ -334,7 +351,7 @@ function exportToCSV() {
                      String(now.getHours()).padStart(2, '0') +
                      String(now.getMinutes()).padStart(2, '0') +
                      String(now.getSeconds()).padStart(2, '0');
-    link.setAttribute('download', 'historial_{{ vendedor.NombreUsuario }}_{{ timestamp }}.csv');
+    link.setAttribute('download', `historial_${ {{ (vendedor.NombreUsuario or 'vendedor')|tojson }} }_${timestamp}.csv`);
     link.style.visibility = 'hidden';
     document.body.appendChild(link);
     link.click();

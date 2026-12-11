@@ -208,8 +208,10 @@
                                     <th class="text-end">Cargado</th>
                                     <th class="text-end">Recibido</th>
                                     <th class="text-end">Pendiente</th>
+                                    {% if puede_ver_precios_bodega %}
                                     <th class="text-end">Costo Unit.</th>
                                     <th class="text-end">Subtotal Recibido</th>
+                                    {% endif %}
                                 </tr>
                             </thead>
                             <tbody>
@@ -235,10 +237,12 @@
                                             <span class="text-muted">0.00</span>
                                         {% endif %}
                                     </td>
-                                    <td class="text-end text-muted">C$ {{ detalle.Costo_Unitario | cantidad }}</td>
+                                    {% if puede_ver_precios_bodega %}
+                                    <td class="text-end text-muted">C$ {{ "{:,.2f}".format((detalle.Costo_Unitario or 0)|float) }}</td>
                                     <td class="text-end fw-bold text-slate-800">
-                                        C$ {{ detalle.Cantidad_Recibida * detalle.Costo_Unitario | cantidad }}
+                                        C$ {{ "{:,.2f}".format(((detalle.Cantidad_Recibida or 0)|float) * ((detalle.Costo_Unitario or 0)|float)) }}
                                     </td>
+                                    {% endif %}
                                 </tr>
                                 {% endfor %}
                             </tbody>
@@ -262,12 +266,18 @@
                                     {{ detalles|sum(attribute='pendiente') | cantidad }}
                                 </span>
                             </div>
+                            {% if puede_ver_precios_bodega %}
                             <div class="col-6 col-md-3 text-md-end">
                                 <span class="text-slate-400 small d-block uppercase fw-bold">Monto Total Recibido:</span>
+                                {% set ns_carga = namespace(total_val=0.0) %}
+                                {% for d_it in detalles %}
+                                    {% set ns_carga.total_val = ns_carga.total_val + (((d_it.Cantidad_Recibida or 0)|float) * ((d_it.Costo_Unitario or 0)|float)) %}
+                                {% endfor %}
                                 <span class="fs-4 fw-bold text-info">
-                                    C$ {{ detalles|sum(attribute='Cantidad_Recibida') * (detalles[0]['Costo_Unitario'] if detalles else 0) | cantidad }}
+                                    C$ {{ "{:,.2f}".format(ns_carga.total_val) }}
                                 </span>
                             </div>
+                            {% endif %}
                         </div>
                     </div>
                 </div>

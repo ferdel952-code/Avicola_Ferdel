@@ -32,7 +32,7 @@
                     <i class="fas fa-info-circle text-primary me-2"></i>Información del Despacho
                 </div>
                 <div class="card-body p-4">
-                    <form id="formCargaRuta" method="POST" action="{{ url_for('bodega.bodega_procesar_carga_ruta') }}">
+                    <form id="formCargaRuta" method="POST" action="{{ url_for('bodega.bodega_procesar_carga_ruta') }}" data-no-prevent-double="true">
                         <div class="row g-3">
                             <div class="col-12 col-md-6">
                                 <label class="form-label-premium required-star">Fecha de Carga</label>
@@ -446,6 +446,32 @@ function filtrarProductos() {
     mostrarProductos(filtrados);
 }
 
+function esCajillaProducto(prod) {
+    if (!prod) return false;
+    if (Number(prod.Unidad_Medida) === 1) return true;
+    const desc = String(prod.Unidad_Descripcion || prod.unidad_descripcion || '').toUpperCase();
+    const abrev = String(prod.Unidad_Abreviatura || prod.unidad || '').toUpperCase();
+    return desc.includes('CAJ') || abrev === 'CJA' || abrev === 'CJI';
+}
+
+function dividirCajillasUnidades(valor) {
+    const absVal = Math.max(0, parseFloat(valor) || 0);
+    let cj = Math.floor(absVal);
+    let ud = Math.round((absVal - cj) * 30);
+    if (ud >= 30) {
+        cj += 1;
+        ud = 0;
+    }
+    return { cj, ud };
+}
+
+function formatearCajillasTexto(valor) {
+    const { cj, ud } = dividirCajillasUnidades(valor);
+    if (cj > 0 && ud > 0) return `${cj} cj ${ud} ud`;
+    if (cj > 0) return `${cj} cj`;
+    return `${ud} ud`;
+}
+
 function seleccionarProducto(productoId) {
     const producto = productosDisponibles.find(p => p.ID_Producto === productoId);
     if (!producto) return;
@@ -465,14 +491,17 @@ function seleccionarProducto(productoId) {
     }
     
     const stock = parseFloat(producto.Existencias || producto.Stock_Bodega || 0);
+    const esCajilla = esCajillaProducto(producto);
+    const cantInicial = stock >= 1 ? 1.00 : stock;
     
     productosCarga.push({
         id_producto: producto.ID_Producto,
         descripcion: producto.Descripcion,
         codigo: producto.COD_Producto,
         unidad: producto.Unidad_Abreviatura || producto.Unidad_Descripcion || '',
+        es_cajilla: esCajilla,
         stock: stock,
-        cantidad: 1.00
+        cantidad: cantInicial
     });
     
     dibujarTabla();
@@ -488,13 +517,15 @@ function cargarTodosLosProductos() {
         const existe = productosCarga.find(p => p.id_producto === producto.ID_Producto);
         if (!existe) {
             const stock = parseFloat(producto.Existencias || producto.Stock_Bodega || 0);
+            const esCajilla = esCajillaProducto(producto);
             productosCarga.push({
                 id_producto: producto.ID_Producto,
                 descripcion: producto.Descripcion,
                 codigo: producto.COD_Producto,
                 unidad: producto.Unidad_Abreviatura || producto.Unidad_Descripcion || '',
+                es_cajilla: esCajilla,
                 stock: stock,
-                cantidad: 1.00
+                cantidad: stock >= 1 ? 1.00 : stock
             });
         }
     });
@@ -527,6 +558,33 @@ function llenarMaximoStock(index) {
     habilitarBotonGuardar();
 }
 
+function cambiarCantidadCajilla(index) {
+    const fila = document.getElementById(`fila-prod-${index}`);
+    if (!fila || !productosCarga[index]) return;
+    const cjEl = fila.querySelector('.input-carga-cj');
+    const udEl = fila.querySelector('.input-carga-ud');
+    if (!cjEl || !udEl) return;
+
+    let cj = Math.max(0, parseInt(cjEl.value, 10) || 0);
+    let ud = Math.max(0, parseInt(udEl.value, 10) || 0);
+    if (ud >= 30) {
+        cj += Math.floor(ud / 30);
+        ud = ud % 30;
+        cjEl.value = cj;
+        udEl.value = ud;
+    }
+
+    const cantidad = Number((cj + (ud / 30)).toFixed(6));
+    const max = productosCarga[index].stock;
+    const excede = cantidad > max + 0.005;
+    cjEl.classList.toggle('is-invalid', excede);
+    udEl.classList.toggle('is-invalid', excede);
+
+    productosCarga[index].cantidad = Math.min(cantidad, max + 0.005) > max ? cantidad : (Math.abs(cantidad - max) <= 0.005 ? max : cantidad);
+    calcularResumen();
+    habilitarBotonGuardar();
+}
+
 function cambiarCantidad(index, input) {
     let cantidad = parseFloat(input.value);
     if (isNaN(cantidad) || cantidad < 0) {
@@ -534,7 +592,7 @@ function cambiarCantidad(index, input) {
     }
     
     const max = productosCarga[index].stock;
-    if (cantidad > max) {
+    if (cantidad > max + 0.005) {
         input.classList.add('is-invalid');
         document.getElementById('estado-validacion').textContent = 'Error: Excede Stock';
         document.getElementById('estado-validacion').className = 'badge bg-danger font-monospace';
@@ -554,17 +612,34 @@ function dibujarTabla() {
     productosCarga.forEach((prod, index) => {
         const tr = document.createElement('tr');
         tr.id = `fila-prod-${index}`;
-        tr.innerHTML = `
-            <td>
-                <div class="fw-bold text-slate-800 small">${escapeHtml(prod.descripcion)}</div>
-                <div class="micro-text text-muted font-monospace mt-0.5">Cód: ${escapeHtml(prod.codigo || '-')}</div>
-            </td>
-            <td class="text-center font-monospace small">
-                <span class="badge bg-light text-dark border px-2 py-1">${prod.stock.toFixed(2)} ${escapeHtml(prod.unidad || '')}</span>
-            </td>
-            <td class="text-center">
+        const stockTexto = prod.es_cajilla
+            ? formatearCajillasTexto(prod.stock)
+            : `${prod.stock.toFixed(2)} ${escapeHtml(prod.unidad || '')}`;
+        const excede = prod.cantidad > prod.stock + 0.005;
+
+        let controlCantidadHtml = '';
+        if (prod.es_cajilla) {
+            const { cj, ud } = dividirCajillasUnidades(prod.cantidad);
+            controlCantidadHtml = `
+                <div class="d-flex align-items-center justify-content-center gap-1">
+                    <input type="number" min="0" step="1"
+                           class="form-control form-control-sm text-center font-monospace input-carga-cj ${excede ? 'is-invalid' : ''}"
+                           value="${cj}" style="width: 60px;"
+                           oninput="cambiarCantidadCajilla(${index})">
+                    <span class="micro-text text-muted">cj</span>
+                    <input type="number" min="0" max="29" step="1"
+                           class="form-control form-control-sm text-center font-monospace input-carga-ud ${excede ? 'is-invalid' : ''}"
+                           value="${ud}" style="width: 52px;"
+                           oninput="cambiarCantidadCajilla(${index})">
+                    <span class="micro-text text-muted">ud</span>
+                    <button type="button" class="btn btn-outline-secondary btn-sm px-2" title="Usar stock máximo disponible"
+                            onclick="llenarMaximoStock(${index})">Max</button>
+                </div>
+            `;
+        } else {
+            controlCantidadHtml = `
                 <div class="input-group input-group-sm justify-content-center mx-auto" style="max-width: 170px;">
-                    <input type="number" step="0.01" class="form-control form-control-sm text-center font-monospace ${prod.cantidad > prod.stock ? 'is-invalid' : ''}" 
+                    <input type="number" step="0.01" class="form-control form-control-sm text-center font-monospace ${excede ? 'is-invalid' : ''}" 
                            value="${prod.cantidad.toFixed(2)}" min="0.01" max="${prod.stock}" 
                            onchange="cambiarCantidad(${index}, this)" onkeyup="cambiarCantidad(${index}, this)">
                     <button type="button" class="btn btn-outline-secondary btn-sm" title="Usar stock máximo disponible" 
@@ -572,6 +647,19 @@ function dibujarTabla() {
                         Max
                     </button>
                 </div>
+            `;
+        }
+
+        tr.innerHTML = `
+            <td>
+                <div class="fw-bold text-slate-800 small">${escapeHtml(prod.descripcion)}</div>
+                <div class="micro-text text-muted font-monospace mt-0.5">Cód: ${escapeHtml(prod.codigo || '-')}</div>
+            </td>
+            <td class="text-center font-monospace small">
+                <span class="badge bg-light text-dark border px-2 py-1">${stockTexto}</span>
+            </td>
+            <td class="text-center">
+                ${controlCantidadHtml}
             </td>
             <td class="text-center">
                 <button type="button" class="btn btn-sm btn-outline-danger border-0 rounded-circle" 
@@ -594,13 +682,14 @@ function calcularResumen() {
     
     let totalItems = productosCarga.length;
     let totalUnidades = productosCarga.reduce((sum, p) => sum + (parseFloat(p.cantidad) || 0), 0);
+    const todosCajillas = totalItems > 0 && productosCarga.every(p => p.es_cajilla);
     
     resCantidad.textContent = totalItems;
-    resUnidades.textContent = totalUnidades.toFixed(2);
+    resUnidades.textContent = todosCajillas ? formatearCajillasTexto(totalUnidades) : totalUnidades.toFixed(2);
     
     let tieneErrores = false;
     productosCarga.forEach(p => {
-        if (p.cantidad > p.stock || p.cantidad <= 0) {
+        if (p.cantidad > p.stock + 0.005 || p.cantidad <= 0) {
             tieneErrores = true;
         }
     });
@@ -629,7 +718,7 @@ function habilitarBotonGuardar() {
     }
     
     productosCarga.forEach(p => {
-        if (p.cantidad > p.stock || p.cantidad <= 0) {
+        if (p.cantidad > p.stock + 0.005 || p.cantidad <= 0) {
             valid = false;
         }
     });

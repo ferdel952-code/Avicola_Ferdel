@@ -79,6 +79,49 @@ def create_app():
     
     # ===== FILTROS JINJA2 =====
     apply_filters(app)
+
+    # ===== CONTEXT PROCESSOR: BADGES Y POLÍTICA DE PRECIOS BODEGA =====
+    @app.context_processor
+    def inject_bodega_context():
+        from flask_login import current_user
+        from flask import session
+        from config.database import get_db_cursor
+
+        badges = {'cargas_pendientes': 0, 'pedidos_pendientes': 0}
+        rol = getattr(current_user, 'rol', '') if current_user.is_authenticated else ''
+        puede_ver_precios_bodega = (rol == 'Administrador')
+
+        if current_user.is_authenticated and rol == 'Bodega':
+            # Evitar consulta en rutas estáticas o API JSON
+            path = request.path or ''
+            if not path.startswith('/static/') and '/api/' not in path:
+                try:
+                    id_empresa = session.get('id_empresa', 1)
+                    with get_db_cursor(commit=False) as cursor:
+                        cursor.execute("""
+                            SELECT
+                                (SELECT COUNT(*)
+                                 FROM cargas_pendientes_recepcion cp
+                                 LEFT JOIN proveedores pr ON cp.ID_Proveedor = pr.ID_Proveedor
+                                 LEFT JOIN movimientos_inventario mi ON cp.ID_Movimiento = mi.ID_Movimiento
+                                 WHERE cp.Estado = 'PENDIENTE'
+                                   AND (pr.ID_Empresa = %s OR mi.ID_Empresa = %s)) AS cargas_pendientes,
+                                (SELECT COUNT(*)
+                                 FROM pedidos p
+                                 WHERE p.Estado IN ('Pendiente', 'Aprobado')
+                                   AND p.ID_Empresa = %s) AS pedidos_pendientes
+                        """, (id_empresa, id_empresa, id_empresa))
+                        row = cursor.fetchone()
+                        if row:
+                            badges['cargas_pendientes'] = int(row.get('cargas_pendientes') or 0)
+                            badges['pedidos_pendientes'] = int(row.get('pedidos_pendientes') or 0)
+                except Exception:
+                    pass
+
+        return {
+            'bodega_badges': badges,
+            'puede_ver_precios_bodega': puede_ver_precios_bodega,
+        }
     
     # ===== BASE DE DATOS =====
     # Inicializar pool de conexiones

@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <title>Comprobante de Movimiento #{{ movimiento.ID_Movimiento }}</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <style>
+        body { font-family: 'Segoe UI', Arial, sans-serif; color: #1e293b; background: #fff; }
+        .voucher-container { max-width: 820px; margin: 20px auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 10px; }
+        @media print {
+            .no-print { display: none !important; }
+            .voucher-container { border: none; margin: 0; padding: 0; max-width: 100%; }
+        }
+    </style>
+</head>
+<body>
+<div class="voucher-container">
+    <div class="d-flex justify-content-between align-items-start border-bottom pb-3 mb-3">
+        <div>
+            <h4 class="fw-bold mb-1">Comprobante de Movimiento #{{ movimiento.ID_Movimiento }}</h4>
+            <div class="text-muted small">{{ movimiento.Tipo_Movimiento or 'Movimiento de Inventario' }} ({{ movimiento.Letra or '-' }})</div>
+        </div>
+        <div class="text-end">
+            <span class="badge bg-{{ 'success' if movimiento.Estado == 'Activa' else 'danger' }}">{{ movimiento.Estado or 'Activa' }}</span>
+            <div class="small text-muted mt-1">Fecha: {{ movimiento.Fecha }}</div>
+        </div>
+    </div>
+
+    <div class="row g-2 small mb-3">
+        <div class="col-6"><strong>Bodega Origen:</strong> {{ movimiento.Bodega_Origen or 'N/A' }}</div>
+        {% if movimiento.Bodega_Destino %}
+        <div class="col-6"><strong>Bodega Destino:</strong> {{ movimiento.Bodega_Destino }}</div>
+        {% endif %}
+        {% if movimiento.Proveedor_Nombre or movimiento.Proveedor %}
+        <div class="col-6"><strong>Proveedor:</strong> {{ movimiento.Proveedor_Nombre or movimiento.Proveedor }}</div>
+        {% endif %}
+        {% if movimiento.N_Factura_Externa %}
+        <div class="col-6"><strong>Documento / Factura:</strong> {{ movimiento.N_Factura_Externa }}</div>
+        {% endif %}
+        <div class="col-6"><strong>Registrado por:</strong> {{ movimiento.Usuario_Creacion or movimiento.Usuario or 'Sistema' }}</div>
+        {% if movimiento.Observacion %}
+        <div class="col-12 mt-1"><strong>Observación:</strong> {{ movimiento.Observacion }}</div>
+        {% endif %}
+    </div>
+
+    <table class="table table-sm table-bordered align-middle mb-3">
+        <thead class="table-light">
+            <tr>
+                <th>Código</th>
+                <th>Producto</th>
+                <th class="text-end">Cantidad</th>
+                {% if puede_ver_precios_bodega %}
+                <th class="text-end">Costo Unit.</th>
+                <th class="text-end">Subtotal</th>
+                {% endif %}
+            </tr>
+        </thead>
+        <tbody>
+            {% set ns = namespace(total_cant=0.0, total_sub=0.0) %}
+            {% set lista_detalles = detalle if detalle is defined else detalles %}
+            {% for d in lista_detalles %}
+            {% set ns.total_cant = ns.total_cant + ((d.Cantidad or 0)|float) %}
+            {% set ns.total_sub = ns.total_sub + ((d.Subtotal or 0)|float) %}
+            <tr>
+                <td class="font-monospace">{{ d.COD_Producto or '-' }}</td>
+                <td>{{ d.Producto_Descripcion or d.Producto or d.Descripcion or '-' }}</td>
+                <td class="text-end font-monospace">{{ (d.Cantidad or 0)|abs | cantidad }}</td>
+                {% if puede_ver_precios_bodega %}
+                <td class="text-end font-monospace">C$ {{ "{:,.2f}".format((d.Costo_Unitario or 0)|float) }}</td>
+                <td class="text-end font-monospace fw-bold">C$ {{ "{:,.2f}".format((d.Subtotal or 0)|float) }}</td>
+                {% endif %}
+            </tr>
+            {% endfor %}
+        </tbody>
+        <tfoot class="table-light fw-bold">
+            <tr>
+                <td colspan="2" class="text-end">Totales:</td>
+                <td class="text-end font-monospace">{{ ns.total_cant | cantidad }}</td>
+                {% if puede_ver_precios_bodega %}
+                <td></td>
+                <td class="text-end font-monospace">C$ {{ "{:,.2f}".format(ns.total_sub) }}</td>
+                {% endif %}
+            </tr>
+        </tfoot>
+    </table>
+
+    <div class="d-flex justify-content-between align-items-center mt-4 no-print">
+        <a href="{{ url_for('bodega.bodega_detalle_movimiento', id_movimiento=movimiento.ID_Movimiento) }}" class="btn btn-outline-secondary btn-sm">Volver</a>
+        <button type="button" class="btn btn-primary btn-sm" onclick="window.print()">Imprimir</button>
+    </div>
+</div>
+</body>
+</html>

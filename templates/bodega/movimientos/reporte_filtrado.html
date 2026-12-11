@@ -43,10 +43,12 @@
                     <small class="text-muted d-block uppercase-detail">Total Movimientos:</small>
                     <strong class="text-slate-800">{{ total_movimientos }}</strong>
                 </div>
+                {% if puede_ver_precios_bodega %}
                 <div class="col-md-3">
                     <small class="text-muted d-block uppercase-detail">Total Costo:</small>
-                    <strong class="text-primary font-monospace">C$ {{ total_costo | cantidad }}</strong>
+                    <strong class="text-primary font-monospace">C$ {{ "{:,.2f}".format((total_costo or 0)|float) }}</strong>
                 </div>
+                {% endif %}
             </div>
         </div>
     </div>
@@ -59,7 +61,7 @@
                 <span class="badge bg-primary bg-opacity-10 text-primary border border-primary border-opacity-25 rounded-pill px-2.5 py-1.5 fw-bold ms-2">{{ movimientos|length }}</span>
             </h5>
             <span class="text-muted small">
-                Generado: {{ '' | date('d/m/Y H:i:s') }}
+                Generado: {{ fecha_generacion or '' }}
             </span>
         </div>
         <div class="card-body p-0">
@@ -75,8 +77,10 @@
                             <th>Bodega Destino</th>
                             <th>Proveedor/Cliente</th>
                             <th class="text-center">Productos</th>
+                            {% if puede_ver_precios_bodega %}
                             <th class="text-end">Total Costo</th>
                             <th class="text-end">Total Precio</th>
+                            {% endif %}
                             <th>Usuario</th>
                         </tr>
                     </thead>
@@ -101,14 +105,16 @@
                             <td class="text-slate-800 small">{{ mov.Bodega_Destino or '-' }}</td>
                             <td class="text-slate-800 small">{{ mov.Proveedor or '-' }}</td>
                             <td class="text-center font-monospace text-slate-800">{{ mov.Cantidad_Productos }}</td>
-                            <td class="text-end font-monospace text-slate-800">C$ {{ mov.Total_Costo or 0 | cantidad }}</td>
+                            {% if puede_ver_precios_bodega %}
+                            <td class="text-end font-monospace text-slate-800">C$ {{ "{:,.2f}".format((mov.Total_Costo or 0)|float) }}</td>
                             <td class="text-end font-monospace text-primary fw-bold">
                                 {% if mov.Total_Precio %}
-                                C$ {{ mov.Total_Precio | cantidad }}
+                                C$ {{ "{:,.2f}".format((mov.Total_Precio or 0)|float) }}
                                 {% else %}
                                 -
                                 {% endif %}
                             </td>
+                            {% endif %}
                             <td class="text-slate-800 small">{{ mov.Usuario }}</td>
                         </tr>
                         {% endfor %}
@@ -117,8 +123,10 @@
                         <tr class="fw-bold">
                             <td colspan="6" class="text-end text-slate-800">Totales:</td>
                             <td class="text-center text-slate-800">{{ total_movimientos }}</td>
-                            <td class="text-end text-slate-800 font-monospace">C$ {{ total_costo | cantidad }}</td>
-                            <td class="text-end text-primary font-monospace">C$ {{ total_precio | cantidad }}</td>
+                            {% if puede_ver_precios_bodega %}
+                            <td class="text-end text-slate-800 font-monospace">C$ {{ "{:,.2f}".format((total_costo or 0)|float) }}</td>
+                            <td class="text-end text-primary font-monospace">C$ {{ "{:,.2f}".format((total_precio or 0)|float) }}</td>
+                            {% endif %}
                             <td></td>
                         </tr>
                     </tfoot>

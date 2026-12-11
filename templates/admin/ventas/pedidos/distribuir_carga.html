@@ -514,7 +514,7 @@
     <!-- ============================================ -->
     <!-- FORMULARIO DE DISTRIBUCIÓN                   -->
     <!-- ============================================ -->
-    <form method="POST" action="{{ url_for('admin.procesar_carga_consolidada', id_pedido=pedido.ID_Pedido) }}" id="formDistribucion">
+    <form method="POST" action="{{ url_for('admin.procesar_carga_consolidada', id_pedido=pedido.ID_Pedido) }}" id="formDistribucion" data-no-prevent-double="true">
         <div id="inputsContainer"></div>
         
         <div class="card-custom">
@@ -926,7 +926,7 @@ document.getElementById('formDistribucion').addEventListener('submit', function(
     
     if (errores.length > 0) {
         e.preventDefault();
-        Swal.fire('❌ Errores encontrados:\n' + errores.join('\n', '', 'info'));
+        Swal.fire('❌ Errores encontrados', errores.join('\n'), 'error');
         return;
     }
     

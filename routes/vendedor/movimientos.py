@@ -13,6 +13,7 @@ from .utils import (
     TipoMovimientoRuta,
     calcular_saldo_caja_ruta,
     obtener_o_crear_tipo_cambio,
+    obtener_o_crear_tipo_merma,
     formatear_cambio_cantidad,
 )
 
@@ -776,7 +777,7 @@ def vendedor_movimiento_merma():
                 # ============================================
                 # 2. DEFINIR TIPO DE MOVIMIENTO (Merma)
                 # ============================================
-                ID_TIPO_MERMA = TipoMovimientoRuta.MERMA  # 7: Merma (Ajuste Negativo)
+                ID_TIPO_MERMA = obtener_o_crear_tipo_merma(cursor)
                 
                 # ============================================
                 # 3. VALIDAR STOCK Y CALCULAR TOTALES
@@ -1233,17 +1234,16 @@ def vendedor_movimientos_historial():
                     CASE 
                         WHEN mrc.ID_TipoMovimiento = 13 THEN 'Traslado Entrada (Bodega -> Ruta)'
                         WHEN mrc.ID_TipoMovimiento = 12 THEN 'Traslado Salida (Bodega -> Ruta)'
-                        WHEN mrc.ID_TipoMovimiento = 6 THEN 'Traslado Interno'
                         WHEN mrc.ID_TipoMovimiento = 15 THEN 'Entrada por Carga'
-                        WHEN mrc.ID_TipoMovimiento = 7 THEN 'Merma'
+                        WHEN mrc.ID_TipoMovimiento IN (19, 7) THEN 'Merma'
                         WHEN mrc.ID_TipoMovimiento = 11 THEN 'Devolucion Ruta'
                         WHEN mrc.ID_TipoMovimiento = 1 THEN 'Compra'
                         WHEN mrc.ID_TipoMovimiento = 2 THEN 'Venta'
-                        WHEN mrc.ID_TipoMovimiento = 3 THEN 'Produccion'
-                        WHEN mrc.ID_TipoMovimiento = 4 THEN 'Consumo'
-                        WHEN mrc.ID_TipoMovimiento = 5 THEN 'Ajuste Salida'
+                        WHEN mrc.ID_TipoMovimiento = 5 THEN 'Ajuste Positivo'
+                        WHEN mrc.ID_TipoMovimiento = 6 THEN 'Ajuste Negativo'
                         WHEN mrc.ID_TipoMovimiento = 8 THEN 'Ajuste Entrada'
-                        WHEN mrc.ID_TipoMovimiento = 14 THEN 'Salida por Entrega'
+                        WHEN mrc.ID_TipoMovimiento = 14 THEN 'Entrada por Producción'
+                        WHEN mrc.ID_TipoMovimiento = 18 THEN 'Salida por Anticipo'
                         WHEN mrc.ID_TipoMovimiento = %s THEN 'Cambio'
                         ELSE cm.Descripcion
                     END as Descripcion_Detallada
@@ -1253,7 +1253,7 @@ def vendedor_movimientos_historial():
                 INNER JOIN usuarios u 
                     ON mrc.ID_Usuario_Registra = u.ID_Usuario
                 WHERE mrc.ID_Asignacion = %s
-                    AND mrc.ID_TipoMovimiento IN (1, 2, 3, 4, 5, 6, 7, 8, 11, 12, 13, 14, 15, %s)
+                    AND mrc.ID_TipoMovimiento IN (1, 2, 3, 4, 5, 6, 7, 8, 11, 12, 13, 14, 15, 16, 18, 19, %s)
                     AND mrc.Estado = 'ACTIVO'
                 ORDER BY mrc.Fecha_Movimiento DESC
             """, (id_tipo_cambio, asignacion['ID_Asignacion'], id_tipo_cambio))
@@ -1284,17 +1284,16 @@ def vendedor_movimientos_historial():
                     CASE 
                         WHEN mrc.ID_TipoMovimiento = 13 THEN 'Traslado Entrada (Bodega -> Ruta)'
                         WHEN mrc.ID_TipoMovimiento = 12 THEN 'Traslado Salida (Bodega -> Ruta)'
-                        WHEN mrc.ID_TipoMovimiento = 6 THEN 'Traslado Interno'
                         WHEN mrc.ID_TipoMovimiento = 15 THEN 'Entrada por Carga'
-                        WHEN mrc.ID_TipoMovimiento = 7 THEN 'Merma'
+                        WHEN mrc.ID_TipoMovimiento IN (19, 7) THEN 'Merma'
                         WHEN mrc.ID_TipoMovimiento = 11 THEN 'Devolucion Ruta'
                         WHEN mrc.ID_TipoMovimiento = 1 THEN 'Compra'
                         WHEN mrc.ID_TipoMovimiento = 2 THEN 'Venta'
-                        WHEN mrc.ID_TipoMovimiento = 3 THEN 'Produccion'
-                        WHEN mrc.ID_TipoMovimiento = 4 THEN 'Consumo'
-                        WHEN mrc.ID_TipoMovimiento = 5 THEN 'Ajuste Salida'
+                        WHEN mrc.ID_TipoMovimiento = 5 THEN 'Ajuste Positivo'
+                        WHEN mrc.ID_TipoMovimiento = 6 THEN 'Ajuste Negativo'
                         WHEN mrc.ID_TipoMovimiento = 8 THEN 'Ajuste Entrada'
-                        WHEN mrc.ID_TipoMovimiento = 14 THEN 'Salida por Entrega'
+                        WHEN mrc.ID_TipoMovimiento = 14 THEN 'Entrada por Producción'
+                        WHEN mrc.ID_TipoMovimiento = 18 THEN 'Salida por Anticipo'
                         WHEN mrc.ID_TipoMovimiento = %s THEN 'Cambio'
                         ELSE cm.Descripcion
                     END as Tipo_Movimiento,
@@ -1303,7 +1302,7 @@ def vendedor_movimientos_historial():
                 FROM movimientos_ruta_cabecera mrc
                 INNER JOIN catalogo_movimientos cm ON mrc.ID_TipoMovimiento = cm.ID_TipoMovimiento
                 WHERE mrc.ID_Asignacion = %s
-                AND mrc.ID_TipoMovimiento IN (1, 2, 3, 4, 5, 6, 7, 8, 11, 12, 13, 14, 15, %s)
+                AND mrc.ID_TipoMovimiento IN (1, 2, 3, 4, 5, 6, 7, 8, 11, 12, 13, 14, 15, 16, 18, 19, %s)
                 AND mrc.Estado = 'ACTIVO'
                 GROUP BY Tipo_Movimiento
                 ORDER BY Cantidad_Movimientos DESC
@@ -1430,7 +1429,7 @@ def vendedor_movimiento_detalle(id_movimiento):
                         WHEN mrc.ID_TipoMovimiento = 13 THEN 'Carga de Productos'
                         WHEN mrc.ID_TipoMovimiento = 1 THEN 'Compra'
                         WHEN mrc.ID_TipoMovimiento = 2 THEN 'Venta'
-                        WHEN mrc.ID_TipoMovimiento = 7 THEN 'Merma'
+                        WHEN mrc.ID_TipoMovimiento IN (19, 7) THEN 'Merma'
                         WHEN mrc.ID_TipoMovimiento = 11 THEN 'Devolución'
                         WHEN mrc.ID_TipoMovimiento = %s THEN 'Cambio'
                         ELSE cm.Descripcion
@@ -2076,7 +2075,7 @@ def vendedor_pdf_cierre(id_asignacion):
                 INNER JOIN movimientos_ruta_detalle mrd ON mrc.ID_Movimiento = mrd.ID_Movimiento
                 INNER JOIN productos p ON mrd.ID_Producto = p.ID_Producto
                 WHERE mrc.ID_Asignacion = %s 
-                  AND mrc.ID_TipoMovimiento IN (7, 11)
+                  AND mrc.ID_TipoMovimiento IN (7, 11, 19)
                   AND mrc.Estado = 'ACTIVO'
                 ORDER BY mrc.Fecha_Movimiento ASC
             """, (id_asignacion,))
@@ -2397,7 +2396,7 @@ def vendedor_pdf_cierre(id_asignacion):
         for d in devoluciones_mermas:
             subt = float(d['Subtotal'] or 0)
             total_devs_monto += subt
-            tipo_mov = "Merma" if d['ID_TipoMovimiento'] == 7 else "Devolución"
+            tipo_mov = "Merma" if d['ID_TipoMovimiento'] in (7, 19) else "Devolución"
             t_devs_data.append([
                 Paragraph(d['Documento_Numero'], cell_style),
                 Paragraph(d['Fecha_Movimiento'].strftime('%d/%m/%Y'), cell_style),
@@ -2577,7 +2576,7 @@ def vendedor_ticket_cierre(id_asignacion):
                 INNER JOIN movimientos_ruta_detalle mrd ON mrc.ID_Movimiento = mrd.ID_Movimiento
                 INNER JOIN productos p ON mrd.ID_Producto = p.ID_Producto
                 WHERE mrc.ID_Asignacion = %s 
-                  AND mrc.ID_TipoMovimiento IN (7, 11)
+                  AND mrc.ID_TipoMovimiento IN (7, 11, 19)
                   AND mrc.Estado = 'ACTIVO'
                 ORDER BY mrc.Fecha_Movimiento ASC
             """, (id_asignacion,))

@@ -195,10 +195,14 @@
                     <div>
                         <i class="fas fa-check-double text-success me-2"></i>Detalle de Productos a Verificar
                     </div>
+                    {% if puede_ver_precios_bodega %}
                     <span class="badge bg-light text-dark border font-monospace">Moneda: C$</span>
+                    {% else %}
+                    <span class="badge bg-light text-dark border font-monospace">Conteo Físico</span>
+                    {% endif %}
                 </div>
                 <div class="card-body p-0">
-                    <form method="POST" id="formRecepcion">
+                    <form method="POST" id="formRecepcion" data-no-prevent-double="true">
                         <div class="table-responsive">
                             <table class="table table-hover table-recepcion mb-0" id="tablaRecepcion">
                                 <thead>
@@ -207,13 +211,23 @@
                                         <th>Código</th>
                                         <th>Unidad</th>
                                         <th class="text-end">Cant. Cargada</th>
+                                        {% if puede_ver_precios_bodega %}
                                         <th class="text-end">Costo Unit.</th>
                                         <th class="text-end">Subtotal Esperado</th>
-                                        <th class="text-center" style="width: 140px;">Cant. Recibida *</th>
+                                        {% endif %}
+                                        <th class="text-center" style="width: 190px;">Cant. Recibida *</th>
                                     </tr>
                                 </thead>
                                 <tbody>
                                     {% for detalle in detalles %}
+                                    {% set cant_carg = (detalle.Cantidad_Cargada or 0)|float %}
+                                    {% set es_cajilla = (detalle.unidad_medida_id == 1) or ('CAJ' in (detalle.unidad_nombre or '')|upper) or ((detalle.unidad or '')|upper in ['CJA', 'CJI']) %}
+                                    {% set cj_carg = cant_carg|int %}
+                                    {% set ud_carg = (((cant_carg - cj_carg) * 30)|round)|int %}
+                                    {% if ud_carg >= 30 %}
+                                        {% set cj_carg = cj_carg + 1 %}
+                                        {% set ud_carg = 0 %}
+                                    {% endif %}
                                     <tr>
                                         <td>
                                             <div class="fw-bold text-slate-800">{{ detalle.producto_nombre }}</div>
@@ -223,26 +237,61 @@
                                         </td>
                                         <td><span class="badge bg-secondary opacity-75">{{ detalle.unidad }}</span></td>
                                         <td class="text-end fw-bold text-slate-700">
-                                            {{ detalle.Cantidad_Cargada | cantidad }}
+                                            {% if es_cajilla %}
+                                                {{ cj_carg }} cj{% if ud_carg > 0 %} {{ ud_carg }} ud{% endif %}
+                                            {% else %}
+                                                {{ detalle.Cantidad_Cargada | cantidad }}
+                                            {% endif %}
                                         </td>
+                                        {% if puede_ver_precios_bodega %}
                                         <td class="text-end text-muted">
-                                            C$ {{ detalle.Costo_Unitario | cantidad }}
+                                            C$ {{ "{:,.2f}".format((detalle.Costo_Unitario or 0)|float) }}
                                         </td>
                                         <td class="text-end fw-semibold text-slate-800">
-                                            C$ {{ detalle.Cantidad_Cargada * detalle.Costo_Unitario | cantidad }}
+                                            C$ {{ "{:,.2f}".format(((detalle.Cantidad_Cargada or 0)|float) * ((detalle.Costo_Unitario or 0)|float)) }}
                                         </td>
+                                        {% endif %}
                                         <td class="text-center">
-                                            <input type="number" 
-                                                   name="cantidad_recibida[]" 
-                                                   class="form-control form-control-sm input-cant-recibida mx-auto" 
-                                                   step="0.01" 
-                                                   min="0" 
+                                            {% if es_cajilla %}
+                                            <div class="d-flex align-items-center justify-content-center gap-1">
+                                                <input type="number" min="0" step="1"
+                                                       class="form-control form-control-sm text-center fw-bold input-rec-cj"
+                                                       data-idx="{{ loop.index0 }}"
+                                                       value="{{ cj_carg }}"
+                                                       style="width: 64px;">
+                                                <span class="small text-muted">cj</span>
+                                                <input type="number" min="0" max="29" step="1"
+                                                       class="form-control form-control-sm text-center fw-bold input-rec-ud"
+                                                       data-idx="{{ loop.index0 }}"
+                                                       value="{{ ud_carg }}"
+                                                       style="width: 56px;">
+                                                <span class="small text-muted">ud</span>
+                                                <input type="hidden"
+                                                       name="cantidad_recibida[]"
+                                                       id="rec-hidden-{{ loop.index0 }}"
+                                                       class="input-cant-recibida"
+                                                       value="{{ '%.6f'|format(cant_carg) }}"
+                                                       {% if puede_ver_precios_bodega %}data-costo="{{ detalle.Costo_Unitario }}"{% endif %}
+                                                       data-max="{{ '%.6f'|format(cant_carg) }}"
+                                                       data-es-cajilla="1">
+                                            </div>
+                                            <div class="form-text text-muted micro-text mt-1">
+                                                Máx: {{ cj_carg }} cj{% if ud_carg > 0 %} {{ ud_carg }} ud{% endif %}
+                                            </div>
+                                            {% else %}
+                                            <input type="number"
+                                                   name="cantidad_recibida[]"
+                                                   class="form-control form-control-sm input-cant-recibida mx-auto"
+                                                   step="0.01"
+                                                   min="0"
                                                    max="{{ detalle.Cantidad_Cargada }}"
                                                    value="{{ detalle.Cantidad_Cargada }}"
-                                                   data-costo="{{ detalle.Costo_Unitario }}"
+                                                   {% if puede_ver_precios_bodega %}data-costo="{{ detalle.Costo_Unitario }}"{% endif %}
                                                    data-max="{{ detalle.Cantidad_Cargada }}"
+                                                   data-es-cajilla="0"
                                                    required>
                                             <div class="form-text text-muted micro-text mt-1">Máx: {{ detalle.Cantidad_Cargada | cantidad }}</div>
+                                            {% endif %}
                                         </td>
                                     </tr>
                                     {% endfor %}
@@ -268,10 +317,12 @@
                                             <span class="text-slate-400 small d-block uppercase fw-bold">Cant. Total a Recibir:</span>
                                             <span class="fs-4 fw-bold text-success" id="totalCantidadRecibir">0.00</span>
                                         </div>
+                                        {% if puede_ver_precios_bodega %}
                                         <div>
                                             <span class="text-slate-400 small d-block uppercase fw-bold">Monto Total Recibido:</span>
                                             <span class="fs-4 fw-bold text-info" id="totalSubtotalRecibir">C$ 0.00</span>
                                         </div>
+                                        {% endif %}
                                     </div>
                                 </div>
                                 <div class="col-12 col-md-6 d-flex justify-content-md-end gap-2 flex-wrap">
@@ -296,32 +347,95 @@
 {% block scripts %}
 <script>
 document.addEventListener('DOMContentLoaded', function() {
+    function syncCajillaRecibida(idx, clampMax) {
+        const cjInput = document.querySelector(`.input-rec-cj[data-idx="${idx}"]`);
+        const udInput = document.querySelector(`.input-rec-ud[data-idx="${idx}"]`);
+        const hiddenInput = document.getElementById(`rec-hidden-${idx}`);
+        if (!cjInput || !udInput || !hiddenInput) return;
+
+        let cj = Math.max(0, parseInt(cjInput.value, 10) || 0);
+        let ud = Math.max(0, parseInt(udInput.value, 10) || 0);
+        if (ud >= 30) {
+            cj += Math.floor(ud / 30);
+            ud = ud % 30;
+            cjInput.value = cj;
+            udInput.value = ud;
+        }
+        let total = cj + (ud / 30);
+        const max = parseFloat(hiddenInput.getAttribute('data-max')) || 0;
+        if (clampMax && total > max + 0.0001) {
+            total = max;
+            let maxCj = Math.floor(max);
+            let maxUd = Math.round((max - maxCj) * 30);
+            if (maxUd >= 30) { maxCj += 1; maxUd = 0; }
+            cjInput.value = maxCj;
+            udInput.value = maxUd;
+        }
+        hiddenInput.value = total.toFixed(6);
+        const esParcial = total < max - 0.015;
+        cjInput.classList.toggle('input-parcial', esParcial);
+        udInput.classList.toggle('input-parcial', esParcial);
+        calcularTotales();
+    }
+
     function calcularTotales() {
         let totalCantidad = 0;
         let totalSubtotal = 0;
-        
-        const inputs = document.querySelectorAll('.input-cant-recibida');
-        
-        inputs.forEach(input => {
+        let tieneCajillas = false;
+        let totalCj = 0;
+        let totalUd = 0;
+        let totalOtros = 0;
+
+        document.querySelectorAll('.input-cant-recibida').forEach(input => {
             const cantidad = parseFloat(input.value) || 0;
             const costo = parseFloat(input.getAttribute('data-costo')) || 0;
             const max = parseFloat(input.getAttribute('data-max')) || 0;
-            
-            if (cantidad < max) {
-                input.classList.add('input-parcial');
+            const esCaj = input.getAttribute('data-es-cajilla') === '1';
+
+            if (!esCaj) {
+                input.classList.toggle('input-parcial', cantidad < max - 0.001);
+            }
+
+            if (esCaj) {
+                tieneCajillas = true;
+                const cj = Math.floor(cantidad);
+                const ud = Math.round((cantidad - cj) * 30);
+                totalCj += cj;
+                totalUd += ud;
             } else {
-                input.classList.remove('input-parcial');
+                totalOtros += cantidad;
             }
 
             totalCantidad += cantidad;
             totalSubtotal += cantidad * costo;
         });
-        
-        document.getElementById('totalCantidadRecibir').textContent = totalCantidad.toFixed(2);
-        document.getElementById('totalSubtotalRecibir').textContent = `C$ ${totalSubtotal.toFixed(2)}`;
+
+        if (totalUd >= 30) {
+            totalCj += Math.floor(totalUd / 30);
+            totalUd = totalUd % 30;
+        }
+
+        const elCant = document.getElementById('totalCantidadRecibir');
+        if (elCant) {
+            if (tieneCajillas && totalOtros === 0) {
+                elCant.textContent = totalUd > 0 ? `${totalCj} cj ${totalUd} ud` : `${totalCj} cj`;
+            } else {
+                elCant.textContent = totalCantidad.toFixed(2);
+            }
+        }
+        const elSub = document.getElementById('totalSubtotalRecibir');
+        if (elSub) {
+            elSub.textContent = `C$ ${totalSubtotal.toLocaleString('es-NI', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+        }
     }
 
-    document.querySelectorAll('.input-cant-recibida').forEach(input => {
+    document.querySelectorAll('.input-rec-cj, .input-rec-ud').forEach(el => {
+        const idx = el.getAttribute('data-idx');
+        el.addEventListener('input', () => syncCajillaRecibida(idx, false));
+        el.addEventListener('change', () => syncCajillaRecibida(idx, true));
+    });
+
+    document.querySelectorAll('.input-cant-recibida[data-es-cajilla="0"]').forEach(input => {
         input.addEventListener('input', calcularTotales);
         input.addEventListener('change', function() {
             let max = parseFloat(this.getAttribute('data-max'));
@@ -334,7 +448,7 @@ document.addEventListener('DOMContentLoaded', function() {
             calcularTotales();
         });
     });
-    
+
     calcularTotales();
 
     const btnRechazar = document.getElementById('btnRechazar');

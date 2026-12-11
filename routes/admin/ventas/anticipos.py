@@ -19,7 +19,7 @@ def _obtener_tipo_movimiento_salida_anticipo(cursor):
         SELECT ID_TipoMovimiento
         FROM catalogo_movimientos
         WHERE UPPER(Descripcion) LIKE '%ANTICIPO%'
-          AND UPPER(COALESCE(Letra, '')) = 'S'
+          AND UPPER(COALESCE(Adicion, '')) IN ('SALIDA', 'RESTA')
         ORDER BY ID_TipoMovimiento ASC
         LIMIT 1
     """)
@@ -30,7 +30,7 @@ def _obtener_tipo_movimiento_salida_anticipo(cursor):
     try:
         cursor.execute("""
             INSERT INTO catalogo_movimientos (Descripcion, Adicion, Letra)
-            VALUES ('Salida por Anticipo', 'RESTA', 'S')
+            VALUES ('Salida por Anticipo', 'SALIDA', 'SA')
         """)
         return int(cursor.lastrowid)
     except Exception:
@@ -38,14 +38,15 @@ def _obtener_tipo_movimiento_salida_anticipo(cursor):
         cursor.execute("""
             SELECT ID_TipoMovimiento
             FROM catalogo_movimientos
-            WHERE UPPER(COALESCE(Letra, '')) = 'S'
-            ORDER BY CASE WHEN ID_TipoMovimiento = 5 THEN 0 ELSE 1 END, ID_TipoMovimiento ASC
+            WHERE UPPER(COALESCE(Adicion, '')) IN ('SALIDA', 'RESTA')
+               OR UPPER(COALESCE(Letra, '')) IN ('SA', 'AN', 'S')
+            ORDER BY CASE WHEN ID_TipoMovimiento = 6 THEN 0 ELSE 1 END, ID_TipoMovimiento ASC
             LIMIT 1
         """)
         fallback = cursor.fetchone()
         if fallback:
             return int(fallback['ID_TipoMovimiento'])
-        return 5
+        return 6
 
 
 def _recalcular_resumen_anticipos_cliente(cursor, id_cliente, producto_anticipado=None):

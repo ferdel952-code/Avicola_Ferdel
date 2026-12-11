@@ -48,12 +48,12 @@
                             <td class="fw-bold text-slate-800">{{ movimiento.Descripcion }}</td>
                             <td class="text-center">
                                 {% if movimiento.Adicion %}
-                                    {% if movimiento.Adicion|upper == 'ENTRADA' %}
+                                    {% if movimiento.Adicion|upper in ['ENTRADA', 'SUMA'] %}
                                         <span class="badge bg-success bg-opacity-10 text-success border border-success border-opacity-25 rounded-pill px-2.5 py-1.5 fw-bold">{{ movimiento.Adicion }}</span>
-                                    {% elif movimiento.Adicion|upper == 'SALIDA' %}
+                                    {% elif movimiento.Adicion|upper in ['SALIDA', 'RESTA'] %}
                                         <span class="badge bg-danger bg-opacity-10 text-danger border border-danger border-opacity-25 rounded-pill px-2.5 py-1.5 fw-bold">{{ movimiento.Adicion }}</span>
                                     {% else %}
-                                        <span class="badge bg-warning bg-opacity-10 text-warning border border-warning border-opacity-25 rounded-pill px-2.5 py-1.5 fw-bold">{{ movimiento.Adicion }}</span>
+                                        <span class="badge bg-secondary bg-opacity-10 text-secondary border border-secondary border-opacity-25 rounded-pill px-2.5 py-1.5 fw-bold">{{ movimiento.Adicion }}</span>
                                     {% endif %}
                                 {% else %}
                                     <span class="text-muted small">-</span>
@@ -115,14 +115,14 @@
                     
                     <!-- Adición -->
                     <div class="mb-3">
-                        <label for="adicion" class="form-label-premium fw-bold mb-1">Adición</label>
-                        <select class="form-select form-select-premium" id="adicion" name="adicion">
+                        <label for="adicion" class="form-label-premium fw-bold mb-1">Adición *</label>
+                        <select class="form-select form-select-premium" id="adicion" name="adicion" required>
                             <option value="">Seleccione un tipo...</option>
-                            <option value="ENTRADA">ENTRADA</option>
-                            <option value="SALIDA">SALIDA</option>
-                            <option value="AJUSTE">AJUSTE</option>
+                            <option value="ENTRADA">ENTRADA (Suma al stock)</option>
+                            <option value="SALIDA">SALIDA (Resta del stock)</option>
+                            <option value="NEUTRO">NEUTRO (Traslado / Compuesto)</option>
                         </select>
-                        <div class="form-text small text-muted">Opcional. Define si es una entrada, salida o ajuste.</div>
+                        <div class="form-text small text-muted">Define el impacto estándar sobre el inventario: ENTRADA, SALIDA o NEUTRO.</div>
                     </div>
 
                     <!-- Letra -->

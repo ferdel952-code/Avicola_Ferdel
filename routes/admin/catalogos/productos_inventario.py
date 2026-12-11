@@ -387,21 +387,22 @@ def admin_movimientos_inventario():
 def admin_crear_movimiento():
     try:
         descripcion = (request.form.get('descripcion') or '').strip()
-        adicion = (request.form.get('adicion') or '').strip() or None
-        letra = (request.form.get('letra') or '').strip()
+        adicion_raw = (request.form.get('adicion') or '').strip().upper()
+        adicion = adicion_raw if adicion_raw in ('ENTRADA', 'SALIDA', 'NEUTRO') else None
+        letra = (request.form.get('letra') or '').strip().upper()
 
-        if not descripcion or not letra:
-            flash("Descripción y Letra son campos obligatorios", "warning")
+        if not descripcion or not letra or not adicion:
+            flash("Descripción, Adición (ENTRADA/SALIDA/NEUTRO) y Letra son campos obligatorios", "warning")
             return redirect(url_for('admin.admin_movimientos_inventario'))
 
         with get_db_cursor(commit=True) as cursor:
             cursor.execute("""
                 SELECT ID_TipoMovimiento
                 FROM catalogo_movimientos
-                WHERE LOWER(Descripcion) = LOWER(%s) OR LOWER(Letra) = LOWER(%s)
-            """, (descripcion, letra))
+                WHERE LOWER(Descripcion) = LOWER(%s)
+            """, (descripcion,))
             if cursor.fetchone():
-                flash("Ya existe un movimiento de inventario con esa descripción o letra.", "warning")
+                flash("Ya existe un movimiento de inventario con esa descripción.", "warning")
                 return redirect(url_for('admin.admin_movimientos_inventario'))
 
             cursor.execute(
@@ -425,11 +426,12 @@ def admin_editar_movimiento(id):
     try:
         if request.method == 'POST':
             descripcion = (request.form.get('descripcion') or '').strip()
-            adicion = (request.form.get('adicion') or '').strip() or None
-            letra = (request.form.get('letra') or '').strip()
+            adicion_raw = (request.form.get('adicion') or '').strip().upper()
+            adicion = adicion_raw if adicion_raw in ('ENTRADA', 'SALIDA', 'NEUTRO') else None
+            letra = (request.form.get('letra') or '').strip().upper()
 
-            if not descripcion or not letra:
-                flash("Descripción y Letra son campos obligatorios", "warning")
+            if not descripcion or not letra or not adicion:
+                flash("Descripción, Adición (ENTRADA/SALIDA/NEUTRO) y Letra son campos obligatorios", "warning")
                 return redirect(url_for('admin.admin_editar_movimiento', id=id))
 
             with get_db_cursor(commit=True) as cursor:
@@ -444,11 +446,11 @@ def admin_editar_movimiento(id):
                 cursor.execute("""
                     SELECT ID_TipoMovimiento
                     FROM catalogo_movimientos
-                    WHERE (LOWER(Descripcion) = LOWER(%s) OR LOWER(Letra) = LOWER(%s))
+                    WHERE LOWER(Descripcion) = LOWER(%s)
                       AND ID_TipoMovimiento != %s
-                """, (descripcion, letra, id))
+                """, (descripcion, id))
                 if cursor.fetchone():
-                    flash("Ya existe otro movimiento de inventario con esa descripción o letra.", "warning")
+                    flash("Ya existe otro movimiento de inventario con esa descripción.", "warning")
                     return redirect(url_for('admin.admin_editar_movimiento', id=id))
 
                 cursor.execute(

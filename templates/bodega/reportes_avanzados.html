@@ -115,6 +115,7 @@
             </div>
         </div>
 
+        {% if puede_ver_precios_bodega %}
         <!-- Tarjeta 2: Valorización Total Inventario -->
         <div class="col-xl-3 col-md-6">
             <div class="card-premium-section h-100 border-start border-4 border-success shadow-sm">
@@ -122,9 +123,9 @@
                     <div class="d-flex justify-content-between align-items-center">
                         <div>
                             <span class="text-muted text-uppercase fw-bold" style="font-size: 0.75rem;">Valor Comercial Inventario</span>
-                            <h3 class="fw-bold text-success mb-1 mt-1">C$ {{ resumen.valor_inventario_venta or 0 | cantidad }}</h3>
+                            <h3 class="fw-bold text-success mb-1 mt-1">C$ {{ "{:,.2f}".format((resumen.valor_inventario_venta or 0)|float) }}</h3>
                             <small class="text-muted">
-                                Costo Base: C$ {{ resumen.valor_inventario_costo or 0 | cantidad }}
+                                Costo Base: C$ {{ "{:,.2f}".format((resumen.valor_inventario_costo or 0)|float) }}
                             </small>
                         </div>
                         <div class="bg-success bg-opacity-10 text-success p-3 rounded-circle">
@@ -134,18 +135,26 @@
                 </div>
             </div>
         </div>
+        {% endif %}
 
         <!-- Tarjeta 3: Ventas del Período -->
-        <div class="col-xl-3 col-md-6">
+        <div class="{% if puede_ver_precios_bodega %}col-xl-3{% else %}col-xl-4{% endif %} col-md-6">
             <div class="card-premium-section h-100 border-start border-4 border-info shadow-sm">
                 <div class="card-body p-3">
                     <div class="d-flex justify-content-between align-items-center">
                         <div>
-                            <span class="text-muted text-uppercase fw-bold" style="font-size: 0.75rem;">Ventas Período Seleccionado</span>
-                            <h3 class="fw-bold text-info mb-1 mt-1">C$ {{ total_ingresos_periodo or 0 | cantidad }}</h3>
+                            <span class="text-muted text-uppercase fw-bold" style="font-size: 0.75rem;">{% if puede_ver_precios_bodega %}Ventas Período Seleccionado{% else %}Unidades Comercializadas{% endif %}</span>
+                            {% if puede_ver_precios_bodega %}
+                            <h3 class="fw-bold text-info mb-1 mt-1">C$ {{ "{:,.2f}".format((total_ingresos_periodo or 0)|float) }}</h3>
                             <small class="text-muted">
                                 <i class="fas fa-shipping-fast me-1"></i>{{ total_unidades_vendidas_periodo or 0 | cantidad }} un. comercializadas
                             </small>
+                            {% else %}
+                            <h3 class="fw-bold text-info mb-1 mt-1">{{ total_unidades_vendidas_periodo or 0 | cantidad }}</h3>
+                            <small class="text-muted">
+                                <i class="fas fa-shipping-fast me-1"></i>Unidades despachadas en el período
+                            </small>
+                            {% endif %}
                         </div>
                         <div class="bg-info bg-opacity-10 text-info p-3 rounded-circle">
                             <i class="fas fa-chart-line fa-2x"></i>
@@ -180,7 +189,8 @@
         </div>
     </div>
 
-    <!-- Sección de Gráficos Interactivos -->
+    {% if puede_ver_precios_bodega %}
+    <!-- Sección de Gráficos Interactivos Financieros (Solo Admin) -->
     <div class="row g-4 mb-4">
         <!-- Gráfico 1: Tendencia de Ventas Diarias -->
         <div class="col-xl-8 col-lg-7">
@@ -220,6 +230,7 @@
             </div>
         </div>
     </div>
+    {% endif %}
 
     <!-- Pestañas de Reportes Detallados -->
     <div class="card-premium-section mb-4 shadow-sm">
@@ -287,9 +298,11 @@
                                     <th>Categoría</th>
                                     <th>Desglose por Bodega</th>
                                     <th class="text-center">Stock Total</th>
+                                    {% if puede_ver_precios_bodega %}
                                     <th class="text-end">Costo Unit.</th>
                                     <th class="text-end">Precio Venta</th>
                                     <th class="text-end">Valor Total Venta</th>
+                                    {% endif %}
                                     <th class="text-center">Estado</th>
                                     <th class="text-center">Acciones</th>
                                 </tr>
@@ -310,9 +323,11 @@
                                                 {{ item.Stock_Actual or 0 | cantidad }} {{ item.Unidad_Medida }}
                                             </span>
                                         </td>
-                                        <td class="text-end font-monospace text-muted small">C$ {{ item.Ultimo_Costo or 0 | cantidad }}</td>
-                                        <td class="text-end font-monospace text-slate-800 fw-semibold">C$ {{ item.Precio_Venta or 0 | cantidad }}</td>
-                                        <td class="text-end font-monospace text-success fw-bold">C$ {{ item.Valor_Total_Venta or 0 | cantidad }}</td>
+                                        {% if puede_ver_precios_bodega %}
+                                        <td class="text-end font-monospace text-muted small">C$ {{ "{:,.2f}".format((item.Ultimo_Costo or 0)|float) }}</td>
+                                        <td class="text-end font-monospace text-slate-800 fw-semibold">C$ {{ "{:,.2f}".format((item.Precio_Venta or 0)|float) }}</td>
+                                        <td class="text-end font-monospace text-success fw-bold">C$ {{ "{:,.2f}".format((item.Valor_Total_Venta or 0)|float) }}</td>
+                                        {% endif %}
                                         <td class="text-center">
                                             {% if item.Estado_Stock == 'AGOTADO' %}
                                             <span class="badge bg-danger bg-opacity-10 text-danger border border-danger border-opacity-25 rounded-pill px-2.5 py-1.5 fw-bold">AGOTADO</span>
@@ -367,7 +382,9 @@
                                             <th>Producto</th>
                                             <th>Categoría</th>
                                             <th class="text-end">Unidades Vendidas</th>
+                                            {% if puede_ver_precios_bodega %}
                                             <th class="text-end">Total Recaudado</th>
+                                            {% endif %}
                                             <th class="text-center">Transacciones</th>
                                             <th class="text-center">Kardex</th>
                                         </tr>
@@ -385,7 +402,9 @@
                                                 <td class="text-end font-monospace text-slate-800 fw-bold">
                                                     {{ item.Total_Vendido or 0 | cantidad }} {{ item.Unidad_Medida }}
                                                 </td>
-                                                <td class="text-end font-monospace text-primary fw-bold">C$ {{ item.Total_Ingresos or 0 | cantidad }}</td>
+                                                {% if puede_ver_precios_bodega %}
+                                                <td class="text-end font-monospace text-primary fw-bold">C$ {{ "{:,.2f}".format((item.Total_Ingresos or 0)|float) }}</td>
+                                                {% endif %}
                                                 <td class="text-center font-monospace">
                                                     <span class="badge bg-secondary bg-opacity-10 text-secondary border border-secondary border-opacity-25 rounded-pill px-2 py-1">
                                                         {{ item.Total_Ventas }} ventas
@@ -480,7 +499,7 @@
                                                      aria-valuenow="{{ porcentaje }}" 
                                                      aria-valuemin="0" 
                                                      aria-valuemax="100">
-                                                    {{ porcentaje | cantidad }}%
+                                                    {{ "%.1f"|format((porcentaje or 0)|float) }}%
                                                 </div>
                                             </div>
                                         </td>
@@ -524,14 +543,16 @@
                             </h5>
                             <small class="text-muted">Análisis detallado de compras de clientes y modalidades de pago</small>
                         </div>
+                        {% if puede_ver_precios_bodega %}
                         <div class="d-flex gap-2">
                             <span class="badge bg-success bg-opacity-10 text-success border border-success px-3 py-2 rounded-3 fw-bold">
-                                Total Contado: C$ {{ total_contado_monto | cantidad }}
+                                Total Contado: C$ {{ "{:,.2f}".format((total_contado_monto or 0)|float) }}
                             </span>
                             <span class="badge bg-info bg-opacity-10 text-info border border-info px-3 py-2 rounded-3 fw-bold">
-                                Total Crédito: C$ {{ total_credito_monto | cantidad }}
+                                Total Crédito: C$ {{ "{:,.2f}".format((total_credito_monto or 0)|float) }}
                             </span>
                         </div>
+                        {% endif %}
                     </div>
 
                     <div class="table-responsive">
@@ -544,7 +565,9 @@
                                     <th>Categoría</th>
                                     <th class="text-center">Tipo de Pago</th>
                                     <th class="text-end">Cantidad Vendida</th>
+                                    {% if puede_ver_precios_bodega %}
                                     <th class="text-end">Total Venta</th>
+                                    {% endif %}
                                     <th>Detalle Movimientos</th>
                                 </tr>
                             </thead>
@@ -566,7 +589,9 @@
                                         <td class="text-end font-monospace text-slate-800 fw-semibold">
                                             {{ item.Cantidad_Vendida or 0 | cantidad }} {{ item.Unidad_Medida }}
                                         </td>
-                                        <td class="text-end font-monospace text-primary fw-bold">C$ {{ item.Total_Venta or 0 | cantidad }}</td>
+                                        {% if puede_ver_precios_bodega %}
+                                        <td class="text-end font-monospace text-primary fw-bold">C$ {{ "{:,.2f}".format((item.Total_Venta or 0)|float) }}</td>
+                                        {% endif %}
                                         <td>
                                             {% if item.Detalle_Ventas %}
                                             <small class="text-muted font-monospace d-inline-block text-truncate" style="max-width: 250px;" title="{{ item.Detalle_Ventas }}">
@@ -613,8 +638,10 @@
                                     <th>Última Venta</th>
                                     <th class="text-center">Días Inactivo</th>
                                     <th class="text-center">Stock Actual</th>
+                                    {% if puede_ver_precios_bodega %}
                                     <th class="text-end">Precio Venta</th>
                                     <th class="text-end">Capital Inmovilizado</th>
+                                    {% endif %}
                                     <th class="text-center">Acción</th>
                                 </tr>
                             </thead>
@@ -646,8 +673,10 @@
                                             {% endif %}
                                         </td>
                                         <td class="text-center font-monospace text-slate-800 fw-bold">{{ item.Stock_Actual or 0 | cantidad }} {{ item.Unidad_Medida }}</td>
-                                        <td class="text-end font-monospace text-slate-800">C$ {{ item.Precio_Venta or 0 | cantidad }}</td>
-                                        <td class="text-end font-monospace text-danger fw-bold">C$ {{ item.Valor_Inmovilizado or 0 | cantidad }}</td>
+                                        {% if puede_ver_precios_bodega %}
+                                        <td class="text-end font-monospace text-slate-800">C$ {{ "{:,.2f}".format((item.Precio_Venta or 0)|float) }}</td>
+                                        <td class="text-end font-monospace text-danger fw-bold">C$ {{ "{:,.2f}".format((item.Valor_Inmovilizado or 0)|float) }}</td>
+                                        {% endif %}
                                         <td class="text-center">
                                             <button type="button" class="btn btn-sm btn-outline-primary rounded-3 px-2.5 py-1 btn-kardex" 
                                                     data-id="{{ item.ID_Producto }}"
@@ -699,19 +728,21 @@
                 <div id="modalKardexContenido" style="display: none;">
                     <!-- Tarjeta de Información General -->
                     <div class="row g-2 mb-3">
-                        <div class="col-md-4">
+                        <div class="{% if puede_ver_precios_bodega %}col-md-4{% else %}col-md-6{% endif %}">
                             <div class="p-2.5 bg-light rounded-3 border">
                                 <small class="text-muted d-block" style="font-size: 0.75rem;">Stock Total</small>
                                 <span class="fw-bold text-primary font-monospace fs-6" id="modalStockTotal">-</span>
                             </div>
                         </div>
+                        {% if puede_ver_precios_bodega %}
                         <div class="col-md-4">
                             <div class="p-2.5 bg-light rounded-3 border">
                                 <small class="text-muted d-block" style="font-size: 0.75rem;">Precio de Venta</small>
                                 <span class="fw-bold text-success font-monospace fs-6" id="modalPrecioVenta">-</span>
                             </div>
                         </div>
-                        <div class="col-md-4">
+                        {% endif %}
+                        <div class="{% if puede_ver_precios_bodega %}col-md-4{% else %}col-md-6{% endif %}">
                             <div class="p-2.5 bg-light rounded-3 border">
                                 <small class="text-muted d-block" style="font-size: 0.75rem;">Categoría / Unidad</small>
                                 <span class="fw-bold text-slate-800 small" id="modalCategoriaUnidad">-</span>
@@ -739,7 +770,9 @@
                                     <th>Tipo</th>
                                     <th>Bodega</th>
                                     <th class="text-end">Cantidad</th>
+                                    {% if puede_ver_precios_bodega %}
                                     <th class="text-end">Subtotal</th>
+                                    {% endif %}
                                     <th>Usuario</th>
                                 </tr>
                             </thead>
@@ -811,6 +844,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
 // Función para inicializar Chart.js
 function inicializarGraficos() {
+    {% if puede_ver_precios_bodega %}
     // 1. Gráfico de Evolución de Ventas
     const ctxVentas = document.getElementById('chartEvolucionVentas');
     if (ctxVentas) {
@@ -920,6 +954,7 @@ function inicializarGraficos() {
             }
         });
     }
+    {% endif %}
 
     // 3. Gráfico de Top Productos
     const ctxTop = document.getElementById('chartTopProductos');
@@ -1056,7 +1091,10 @@ function abrirKardexModal(elem, nombreFallback) {
                 const p = data.producto;
 
                 document.getElementById('modalStockTotal').textContent = (p.Stock_Total || 0) + ' ' + (p.Unidad_Abrev || 'UND');
-                document.getElementById('modalPrecioVenta').textContent = 'C$ ' + parseFloat(p.Precio_Mercado || 0).toFixed(2);
+                const elPrecioModal = document.getElementById('modalPrecioVenta');
+                if (elPrecioModal) {
+                    elPrecioModal.textContent = 'C$ ' + parseFloat(p.Precio_Mercado || 0).toFixed(2);
+                }
                 document.getElementById('modalCategoriaUnidad').textContent = (p.Categoria || 'S/C') + ' (' + (p.Unidad_Medida || 'Unidad') + ')';
 
                 // Renderizar stock por bodega
@@ -1075,11 +1113,14 @@ function abrirKardexModal(elem, nombreFallback) {
                 }
 
                 // Renderizar movimientos
+                const mostrarSubKardex = Boolean(data.puede_ver_precios);
                 const movBody = document.getElementById('modalMovimientosBody');
                 movBody.innerHTML = '';
                 if (data.movimientos && data.movimientos.length) {
                     data.movimientos.forEach(m => {
-                        const esEntrada = m.Letra === 'E' || m.Adicion === '+';
+                        const adUp = String(m.Adicion || '').toUpperCase();
+                        const ltUp = String(m.Letra || '').toUpperCase();
+                        const esEntrada = ['ENTRADA', 'SUMA', '+'].includes(adUp) || ['E', 'AP', 'EC', 'TE'].includes(ltUp);
                         const badgeTipo = esEntrada 
                             ? `<span class="badge bg-success bg-opacity-10 text-success border border-success">${m.Tipo_Movimiento}</span>`
                             : `<span class="badge bg-danger bg-opacity-10 text-danger border border-danger">${m.Tipo_Movimiento}</span>`;
@@ -1092,13 +1133,13 @@ function abrirKardexModal(elem, nombreFallback) {
                                 <td class="text-end font-monospace fw-bold ${esEntrada ? 'text-success' : 'text-danger'}">
                                     ${esEntrada ? '+' : '-'}${parseFloat(m.Cantidad).toFixed(2)}
                                 </td>
-                                <td class="text-end font-monospace text-muted">C$ ${parseFloat(m.Subtotal).toFixed(2)}</td>
+                                ${mostrarSubKardex ? `<td class="text-end font-monospace text-muted">C$ ${parseFloat(m.Subtotal || 0).toFixed(2)}</td>` : ''}
                                 <td><small class="text-muted">${m.Usuario || 'Sistema'}</small></td>
                             </tr>
                         `;
                     });
                 } else {
-                    movBody.innerHTML = `<tr><td colspan="6" class="text-center text-muted py-4"><i class="fas fa-info-circle me-1"></i>No hay movimientos registrados para este producto.</td></tr>`;
+                    movBody.innerHTML = `<tr><td colspan="${mostrarSubKardex ? 6 : 5}" class="text-center text-muted py-4"><i class="fas fa-info-circle me-1"></i>No hay movimientos registrados para este producto.</td></tr>`;
                 }
             } else {
                 Swal.fire(data.message || 'No se pudo cargar la información del producto.', '', 'info');

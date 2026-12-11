@@ -358,7 +358,7 @@ def crear_pedido():
 
 
 @admin_bp.route('/admin/ventas/editar-pedido/<int:id_pedido>', methods=['GET', 'POST'])
-@admin_required
+@admin_or_bodega_required
 @bitacora_decorator("EDITAR_PEDIDO")
 def editar_pedido(id_pedido):
     """
@@ -864,8 +864,8 @@ def distribuir_carga(id_pedido):
                 flash('Pedido no encontrado', 'danger')
                 return redirect(url_for('admin.admin_pedidos_venta'))
 
-            if pedido['Estado'] != 'Pendiente':
-                flash(f"Solo se puede distribuir un pedido consolidado en estado Pendiente (estado actual: {pedido['Estado']})", 'danger')
+            if pedido['Estado'] not in ('Pendiente', 'Aprobado'):
+                flash(f"Solo se puede distribuir un pedido consolidado en estado Pendiente o Aprobado (estado actual: {pedido['Estado']})", 'danger')
                 return redirect(url_for('admin.ver_pedido', id_pedido=id_pedido))
 
             if not pedido['ID_Ruta']:
@@ -984,8 +984,8 @@ def procesar_carga_consolidada(id_pedido):
                 flash('Pedido no encontrado', 'danger')
                 return redirect(url_for('admin.admin_pedidos_venta'))
 
-            if pedido['Estado'] != 'Pendiente':
-                flash(f'El pedido debe estar Pendiente, no {pedido["Estado"]}', 'danger')
+            if pedido['Estado'] not in ('Pendiente', 'Aprobado'):
+                flash(f'El pedido debe estar Pendiente o Aprobado, no {pedido["Estado"]}', 'danger')
                 return redirect(url_for('admin.ver_pedido', id_pedido=id_pedido))
 
             if not pedido['ID_Ruta']:
@@ -1394,6 +1394,8 @@ def admin_pedidos_venta():
     except Exception:
         logger.exception("Error en admin_pedidos_venta")
         flash("Error al cargar pedidos de venta", "danger")
+        if current_user.is_authenticated and getattr(current_user, 'rol', '') == 'Bodega':
+            return redirect(url_for('bodega.bodega_dashboard'))
         return redirect(url_for('admin.admin_dashboard'))
 
 
@@ -1851,7 +1853,7 @@ def cambiar_estado_pedido(id_pedido):
 
 
 @admin_bp.route('/admin/ventas/cancelar-pedido/<int:pedido_id>', methods=['POST'])
-@admin_required
+@admin_or_bodega_required
 @bitacora_decorator("CANCELAR_PEDIDO")
 def cancelar_pedido(pedido_id):
     """
@@ -2633,7 +2635,7 @@ def api_productos_consolidados(id_pedido):
 
 
 @admin_bp.route('/api/clientes/<int:id_cliente>/ultima-factura-productos')
-@admin_required
+@admin_or_bodega_required
 def api_ultima_factura_productos(id_cliente):
     """Obtiene los productos y precios facturados de la última factura activa de un cliente."""
     try:

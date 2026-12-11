@@ -49,12 +49,13 @@
 
                         <!-- Adición -->
                         <div class="mb-4">
-                            <label for="adicion" class="form-label-premium fw-bold mb-1">Adición</label>
-                            <select class="form-select form-select-premium" id="adicion" name="adicion">
-                                <option value="" {% if not movimiento.Adicion %}selected{% endif %}>Seleccione un tipo...</option>
-                                <option value="ENTRADA" {% if movimiento.Adicion == 'ENTRADA' %}selected{% endif %}>ENTRADA</option>
-                                <option value="SALIDA" {% if movimiento.Adicion == 'SALIDA' %}selected{% endif %}>SALIDA</option>
-                                <option value="AJUSTE" {% if movimiento.Adicion == 'AJUSTE' %}selected{% endif %}>AJUSTE</option>
+                            <label for="adicion" class="form-label-premium fw-bold mb-1">Adición *</label>
+                            {% set ad_norm = (movimiento.Adicion or '')|upper %}
+                            <select class="form-select form-select-premium" id="adicion" name="adicion" required>
+                                <option value="" {% if not ad_norm %}selected{% endif %}>Seleccione un tipo...</option>
+                                <option value="ENTRADA" {% if ad_norm in ['ENTRADA', 'SUMA'] %}selected{% endif %}>ENTRADA (Suma al stock)</option>
+                                <option value="SALIDA" {% if ad_norm in ['SALIDA', 'RESTA'] %}selected{% endif %}>SALIDA (Resta del stock)</option>
+                                <option value="NEUTRO" {% if ad_norm in ['NEUTRO', 'NO', 'AJUSTE'] %}selected{% endif %}>NEUTRO (Traslado / Compuesto)</option>
                             </select>
                         </div>
                         
