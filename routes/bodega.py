@@ -3762,95 +3762,191 @@ def inventario_vendedor_detalle(id_usuario):
                 vendedor['Fecha_Asignacion'] = vendedor['Fecha_Asignacion'].date()
             
             # Filtros de fecha
-            fecha_inicio = request.args.get('fecha_inicio', '')
-            fecha_fin = request.args.get('fecha_fin', '')
+            fecha_inicio = (request.args.get('fecha_inicio') or '').strip()
+            fecha_fin = (request.args.get('fecha_fin') or '').strip()
             
             # Por defecto, hoy
             if not fecha_inicio:
                 fecha_inicio = date.today().isoformat()
             if not fecha_fin:
                 fecha_fin = date.today().isoformat()
-            
-            # Inventario actual y cargas en la fecha seleccionada (incluye TE=13, EC=15 y Compra=1)
-            cursor.execute("""
-                SELECT
-                    p.ID_Producto,
-                    p.COD_Producto,
-                    p.Descripcion AS Producto,
-                    um.Descripcion AS Unidad_Medida,
-                    COALESCE(p.Precio_Mercado, 0) AS Precio_Venta,
-                    COALESCE(ir.Cantidad, 0) AS Stock_Actual,
-                    p.Stock_Minimo,
-                    COALESCE(carga.Total_Cargado, 0.00) AS Total_Cargado,
-                    COALESCE(ir.Cantidad * p.Precio_Mercado, 0) AS Valor_Total,
-                    ir.Fecha_Actualizacion
-                FROM inventario_ruta ir
-                INNER JOIN productos p ON ir.ID_Producto = p.ID_Producto
-                LEFT JOIN unidades_medida um ON p.Unidad_Medida = um.ID_Unidad
-                LEFT JOIN (
+            if fecha_inicio > fecha_fin:
+                fecha_inicio, fecha_fin = fecha_fin, fecha_inicio
+
+            id_asignacion = vendedor.get('ID_Asignacion')
+            inventario = []
+            movimientos_agrupados = []
+            resumen = {
+                'Productos_Diferentes': 0,
+                'Total_Entradas': 0.0,
+                'Total_Salidas': 0.0,
+                'Total_Ventas': 0.0,
+                'Total_Devoluciones': 0.0,
+                'Total_Otros_Salidas': 0.0,
+                'Stock_Actual_Total': 0.0,
+            }
+            total_movimientos = 0
+
+            if id_asignacion:
+                # 1. Inventario y movimientos agrupados por producto (sin precios de venta)
+                # Desde la perspectiva de la ruta del vendedor:
+                # Entradas a ruta: 1 (Compra/Carga directa), 3 (Carga a Ruta), 5 (Ajuste Positivo),
+                #                  8 (Ajuste Entrada Auditoría), 13 (TE), 14 (Producción), 15 (Entrada por Carga)
+                # Salidas de ruta: 2 (Venta), 4/11 (Devolución a Bodega), 16 (Regalías), 17 (Cambio),
+                #                  19 (Merma), 6/12/18/20 (Otras salidas)
+                cursor.execute("""
                     SELECT
-                        mrd.ID_Producto,
-                        SUM(mrd.Cantidad) AS Total_Cargado
+                        p.ID_Producto,
+                        p.COD_Producto,
+                        p.Descripcion AS Producto,
+                        COALESCE(um.Descripcion, 'Unidad') AS Unidad_Medida,
+                        COALESCE(um.Abreviatura, 'und') AS Unidad_Abrev,
+                        COALESCE(ir.Cantidad, 0) AS Stock_Actual,
+                        COALESCE(p.Stock_Minimo, 0) AS Stock_Minimo,
+                        COALESCE(mov.Total_Entradas, 0) AS Total_Entradas,
+                        COALESCE(mov.Total_Ventas, 0) AS Total_Ventas,
+                        COALESCE(mov.Total_Devoluciones, 0) AS Total_Devoluciones,
+                        COALESCE(mov.Total_Mermas, 0) AS Total_Mermas,
+                        COALESCE(mov.Total_Cambios, 0) AS Total_Cambios,
+                        COALESCE(mov.Total_Regalias, 0) AS Total_Regalias,
+                        COALESCE(mov.Otras_Salidas, 0) AS Otras_Salidas,
+                        COALESCE(mov.Total_Salidas, 0) AS Total_Salidas,
+                        COALESCE(mov.Cantidad_Movimientos, 0) AS Cantidad_Movimientos,
+                        COALESCE(ir.Fecha_Actualizacion, mov.Ultima_Fecha) AS Fecha_Actualizacion
+                    FROM (
+                        SELECT ID_Producto FROM inventario_ruta WHERE ID_Asignacion = %s
+                        UNION
+                        SELECT DISTINCT mrd.ID_Producto
+                        FROM movimientos_ruta_cabecera mrc
+                        INNER JOIN movimientos_ruta_detalle mrd ON mrc.ID_Movimiento = mrd.ID_Movimiento
+                        WHERE mrc.ID_Asignacion = %s
+                          AND mrc.Estado = 'ACTIVO'
+                          AND mrc.Fecha_Movimiento >= %s
+                          AND mrc.Fecha_Movimiento < DATE_ADD(%s, INTERVAL 1 DAY)
+                    ) prod_ids
+                    INNER JOIN productos p ON prod_ids.ID_Producto = p.ID_Producto
+                    LEFT JOIN unidades_medida um ON p.Unidad_Medida = um.ID_Unidad
+                    LEFT JOIN inventario_ruta ir
+                        ON ir.ID_Producto = p.ID_Producto AND ir.ID_Asignacion = %s
+                    LEFT JOIN (
+                        SELECT
+                            mrd.ID_Producto,
+                            COUNT(DISTINCT mrc.ID_Movimiento) AS Cantidad_Movimientos,
+                            MAX(mrc.Fecha_Movimiento) AS Ultima_Fecha,
+                            SUM(CASE WHEN mrc.ID_TipoMovimiento IN (1, 3, 5, 8, 13, 14, 15) THEN mrd.Cantidad ELSE 0 END) AS Total_Entradas,
+                            SUM(CASE WHEN mrc.ID_TipoMovimiento = 2 THEN mrd.Cantidad ELSE 0 END) AS Total_Ventas,
+                            SUM(CASE WHEN mrc.ID_TipoMovimiento IN (4, 11) THEN mrd.Cantidad ELSE 0 END) AS Total_Devoluciones,
+                            SUM(CASE WHEN mrc.ID_TipoMovimiento = 19 THEN mrd.Cantidad ELSE 0 END) AS Total_Mermas,
+                            SUM(CASE WHEN mrc.ID_TipoMovimiento = 17 THEN mrd.Cantidad ELSE 0 END) AS Total_Cambios,
+                            SUM(CASE WHEN mrc.ID_TipoMovimiento = 16 THEN mrd.Cantidad ELSE 0 END) AS Total_Regalias,
+                            SUM(CASE WHEN mrc.ID_TipoMovimiento IN (6, 12, 18, 20) THEN mrd.Cantidad ELSE 0 END) AS Otras_Salidas,
+                            SUM(CASE WHEN mrc.ID_TipoMovimiento NOT IN (1, 3, 5, 8, 13, 14, 15) THEN mrd.Cantidad ELSE 0 END) AS Total_Salidas
+                        FROM movimientos_ruta_cabecera mrc
+                        INNER JOIN movimientos_ruta_detalle mrd ON mrc.ID_Movimiento = mrd.ID_Movimiento
+                        WHERE mrc.ID_Asignacion = %s
+                          AND mrc.Estado = 'ACTIVO'
+                          AND mrc.Fecha_Movimiento >= %s
+                          AND mrc.Fecha_Movimiento < DATE_ADD(%s, INTERVAL 1 DAY)
+                        GROUP BY mrd.ID_Producto
+                    ) mov ON mov.ID_Producto = p.ID_Producto
+                    WHERE p.Estado = 'activo'
+                      AND (
+                          COALESCE(ir.Cantidad, 0) > 0
+                          OR COALESCE(mov.Total_Entradas, 0) > 0
+                          OR COALESCE(mov.Total_Salidas, 0) > 0
+                      )
+                    ORDER BY p.Descripcion
+                """, (
+                    id_asignacion,
+                    id_asignacion, fecha_inicio, fecha_fin,
+                    id_asignacion,
+                    id_asignacion, fecha_inicio, fecha_fin
+                ))
+                inventario_raw = cursor.fetchall() or []
+
+                for item in inventario_raw:
+                    item_dict = dict(item)
+                    for campo_num in (
+                        'Stock_Actual', 'Stock_Minimo', 'Total_Entradas', 'Total_Ventas',
+                        'Total_Devoluciones', 'Total_Mermas', 'Total_Cambios',
+                        'Total_Regalias', 'Otras_Salidas', 'Total_Salidas'
+                    ):
+                        item_dict[campo_num] = float(item_dict.get(campo_num) or 0)
+                    item_dict['Total_Otros_Salidas'] = (
+                        item_dict['Total_Mermas']
+                        + item_dict['Total_Cambios']
+                        + item_dict['Total_Regalias']
+                        + item_dict['Otras_Salidas']
+                    )
+                    item_dict['Cantidad_Movimientos'] = int(item_dict.get('Cantidad_Movimientos') or 0)
+                    if item_dict.get('Fecha_Actualizacion') and isinstance(item_dict['Fecha_Actualizacion'], str):
+                        try:
+                            item_dict['Fecha_Actualizacion'] = datetime.strptime(item_dict['Fecha_Actualizacion'][:19], '%Y-%m-%d %H:%M:%S')
+                        except ValueError:
+                            try:
+                                item_dict['Fecha_Actualizacion'] = datetime.strptime(item_dict['Fecha_Actualizacion'][:16], '%Y-%m-%d %H:%M')
+                            except ValueError:
+                                pass
+                    inventario.append(item_dict)
+
+                # 2. Resumen agrupado por tipo de movimiento en el rango seleccionado
+                cursor.execute("""
+                    SELECT
+                        mrc.ID_TipoMovimiento,
+                        COALESCE(cm.Descripcion, CONCAT('Tipo #', mrc.ID_TipoMovimiento)) AS Tipo_Movimiento,
+                        COALESCE(cm.Letra, '') AS Letra,
+                        CASE
+                            WHEN mrc.ID_TipoMovimiento IN (1, 3, 5, 8, 13, 14, 15) THEN 'ENTRADA'
+                            ELSE 'SALIDA'
+                        END AS Direccion,
+                        COUNT(DISTINCT mrc.ID_Movimiento) AS Cantidad_Movimientos,
+                        COUNT(DISTINCT mrd.ID_Producto) AS Productos_Distintos,
+                        COALESCE(SUM(mrd.Cantidad), 0) AS Total_Cantidad
                     FROM movimientos_ruta_cabecera mrc
-                    JOIN movimientos_ruta_detalle mrd ON mrc.ID_Movimiento = mrd.ID_Movimiento
+                    INNER JOIN movimientos_ruta_detalle mrd ON mrc.ID_Movimiento = mrd.ID_Movimiento
+                    LEFT JOIN catalogo_movimientos cm ON mrc.ID_TipoMovimiento = cm.ID_TipoMovimiento
                     WHERE mrc.ID_Asignacion = %s
                       AND mrc.Estado = 'ACTIVO'
-                      AND mrc.ID_TipoMovimiento IN (13, 15, 1)
                       AND mrc.Fecha_Movimiento >= %s
                       AND mrc.Fecha_Movimiento < DATE_ADD(%s, INTERVAL 1 DAY)
-                    GROUP BY mrd.ID_Producto
-                ) carga ON p.ID_Producto = carga.ID_Producto
-                WHERE ir.ID_Asignacion = %s AND p.Estado = 'activo'
-                  AND (ir.Cantidad > 0 OR COALESCE(carga.Total_Cargado, 0) > 0)
-                ORDER BY p.Descripcion
-            """, (vendedor['ID_Asignacion'], fecha_inicio, fecha_fin, vendedor['ID_Asignacion']))
-            inventario_raw = cursor.fetchall()
-            
-            inventario = []
-            for item in inventario_raw:
-                item_dict = dict(item)
-                item_dict['Precio_Venta'] = float(item_dict.get('Precio_Venta') or 0)
-                item_dict['Stock_Actual'] = float(item_dict.get('Stock_Actual') or 0)
-                item_dict['Stock_Minimo'] = float(item_dict.get('Stock_Minimo') or 0)
-                item_dict['Total_Cargado'] = float(item_dict.get('Total_Cargado') or 0)
-                item_dict['Valor_Total'] = float(item_dict.get('Valor_Total') or 0)
-                if item_dict.get('Fecha_Actualizacion') and isinstance(item_dict['Fecha_Actualizacion'], str):
-                    try:
-                        item_dict['Fecha_Actualizacion'] = datetime.strptime(item_dict['Fecha_Actualizacion'][:19], '%Y-%m-%d %H:%M:%S')
-                    except ValueError:
-                        try:
-                            item_dict['Fecha_Actualizacion'] = datetime.strptime(item_dict['Fecha_Actualizacion'][:16], '%Y-%m-%d %H:%M')
-                        except ValueError:
-                            pass
-                inventario.append(item_dict)
-            
-            # Resumen del inventario usando existencias actuales
-            cursor.execute("""
-                SELECT 
-                    COUNT(*) AS Productos_Diferentes,
-                    COALESCE(SUM(ir.Cantidad), 0) AS Total_Unidades,
-                    COALESCE(SUM(ir.Cantidad * p.Precio_Mercado), 0) AS Valor_Inventario
-                FROM inventario_ruta ir
-                INNER JOIN productos p ON ir.ID_Producto = p.ID_Producto
-                WHERE ir.ID_Asignacion = %s AND ir.Cantidad > 0
-            """, (vendedor['ID_Asignacion'],))
-            resumen = cursor.fetchone()
-            
-            # Contar movimientos totales en el rango de fechas (rango sargable)
-            cursor.execute("""
-                SELECT COUNT(*) AS Total_Movimientos
-                FROM movimientos_ruta_cabecera
-                WHERE ID_Asignacion = %s AND Estado = 'ACTIVO'
-                  AND Fecha_Movimiento >= %s
-                  AND Fecha_Movimiento < DATE_ADD(%s, INTERVAL 1 DAY)
-            """, (vendedor['ID_Asignacion'], fecha_inicio, fecha_fin))
-            total_mov = cursor.fetchone()
-            
+                    GROUP BY mrc.ID_TipoMovimiento, cm.Descripcion, cm.Letra, Direccion
+                    ORDER BY FIELD(Direccion, 'ENTRADA', 'SALIDA'), Total_Cantidad DESC
+                """, (id_asignacion, fecha_inicio, fecha_fin))
+                for m_row in (cursor.fetchall() or []):
+                    m_dict = dict(m_row)
+                    m_dict['Cantidad_Movimientos'] = int(m_dict.get('Cantidad_Movimientos') or 0)
+                    m_dict['Productos_Distintos'] = int(m_dict.get('Productos_Distintos') or 0)
+                    m_dict['Total_Cantidad'] = float(m_dict.get('Total_Cantidad') or 0)
+                    movimientos_agrupados.append(m_dict)
+
+                # 3. Totales KPI (sin precios)
+                resumen = {
+                    'Productos_Diferentes': len(inventario),
+                    'Total_Entradas': sum(i['Total_Entradas'] for i in inventario),
+                    'Total_Salidas': sum(i['Total_Salidas'] for i in inventario),
+                    'Total_Ventas': sum(i['Total_Ventas'] for i in inventario),
+                    'Total_Devoluciones': sum(i['Total_Devoluciones'] for i in inventario),
+                    'Total_Otros_Salidas': sum(i['Total_Otros_Salidas'] for i in inventario),
+                    'Stock_Actual_Total': sum(i['Stock_Actual'] for i in inventario),
+                }
+
+                # Contar movimientos totales en el rango de fechas (rango sargable)
+                cursor.execute("""
+                    SELECT COUNT(*) AS Total_Movimientos
+                    FROM movimientos_ruta_cabecera
+                    WHERE ID_Asignacion = %s AND Estado = 'ACTIVO'
+                      AND Fecha_Movimiento >= %s
+                      AND Fecha_Movimiento < DATE_ADD(%s, INTERVAL 1 DAY)
+                """, (id_asignacion, fecha_inicio, fecha_fin))
+                total_mov = cursor.fetchone()
+                total_movimientos = int(total_mov['Total_Movimientos'] or 0) if total_mov else 0
+
             return render_template('bodega/ruta/inventario_vendedor_detalle.html', 
                                  vendedor=vendedor, 
                                  inventario=inventario,
+                                 movimientos_agrupados=movimientos_agrupados,
                                  resumen=resumen,
-                                 total_movimientos=total_mov['Total_Movimientos'] if total_mov else 0,
+                                 total_movimientos=total_movimientos,
                                  fecha_inicio=fecha_inicio,
                                  fecha_fin=fecha_fin)
     except Exception as e:

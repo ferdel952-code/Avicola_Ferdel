@@ -10,11 +10,11 @@
             <h3 class="fw-bold text-slate-800 mb-1">
                 <i class="fas fa-boxes text-primary me-2"></i>Inventario: {{ vendedor.NombreUsuario }}
             </h3>
-            <p class="text-muted small mb-0">Detalle de existencias y control de mercancías del vendedor en ruta</p>
+            <p class="text-muted small mb-0">Control agrupado de entradas, salidas y existencias del vendedor en ruta</p>
         </div>
         <div class="d-flex gap-2">
             <a href="{{ url_for('bodega.historial_vendedor', id_usuario=vendedor.ID_Usuario) }}" class="btn btn-outline-primary btn-sm px-3 py-2 rounded-3">
-                <i class="fas fa-history me-1"></i> Ver Historial
+                <i class="fas fa-history me-1"></i> Ver Historial Detallado
             </a>
             <a href="{{ url_for('bodega.inventario_vendedores') }}" class="btn btn-outline-secondary btn-sm px-3 py-2 rounded-3">
                 <i class="fas fa-arrow-left me-1"></i> Volver a Vendedores
@@ -26,7 +26,7 @@
     <div class="card-premium-section mb-4">
         <div class="card-premium-header">
             <h6 class="fw-bold text-slate-800 mb-0">
-                <i class="fas fa-filter text-primary me-2"></i>Filtro de Fechas de Carga
+                <i class="fas fa-filter text-primary me-2"></i>Filtro de Fechas de Movimientos
             </h6>
         </div>
         <div class="card-body p-4">
@@ -41,7 +41,7 @@
                 </div>
                 <div class="col-12 col-md-4">
                     <button type="submit" class="btn btn-primary w-100 py-2 rounded-3">
-                        <i class="fas fa-search me-1"></i> Filtrar Stock y Cargas
+                        <i class="fas fa-search me-1"></i> Filtrar Movimientos
                     </button>
                 </div>
             </form>
@@ -55,7 +55,11 @@
                 <h5 class="fw-bold text-slate-800 mb-0">
                     <i class="fas fa-user-circle text-primary me-2"></i>Ficha de Asignación
                 </h5>
+                {% if vendedor.ID_Asignacion %}
                 <span class="badge bg-light text-dark border font-monospace">Asignación #{{ vendedor.ID_Asignacion }}</span>
+                {% else %}
+                <span class="badge bg-warning bg-opacity-10 text-warning border border-warning border-opacity-25">Sin asignación activa</span>
+                {% endif %}
             </div>
             
             <div class="row g-3">
@@ -79,54 +83,111 @@
         </div>
     </div>
 
-    <!-- KPIs de Existencias -->
+    <!-- KPIs de Movimientos y Existencias (Sin precios) -->
     {% if resumen %}
     <div class="row mb-4 g-3">
-        <div class="col-md-3">
-            <div class="card-premium-section border-start border-3 border-primary">
+        <div class="col-6 col-md-3">
+            <div class="card-premium-section border-start border-3 border-success h-100">
                 <div class="card-body p-3 text-center">
-                    <i class="fas fa-cubes text-primary fa-2x mb-2 opacity-75"></i>
-                    <h6 class="text-muted small mb-1">Productos Diferentes</h6>
-                    <h3 class="fw-bold text-slate-800 mb-0">{{ resumen.Productos_Diferentes|default(0)|int }}</h3>
+                    <i class="fas fa-arrow-circle-down text-success fa-2x mb-2 opacity-75"></i>
+                    <h6 class="text-muted small mb-1">Entró (Cargas / Entradas)</h6>
+                    <h3 class="fw-bold text-success mb-0 font-monospace">+{{ resumen.Total_Entradas | cantidad }}</h3>
                 </div>
             </div>
         </div>
-        <div class="col-md-3">
-            <div class="card-premium-section border-start border-3 border-success">
+        <div class="col-6 col-md-3">
+            <div class="card-premium-section border-start border-3 border-danger h-100">
                 <div class="card-body p-3 text-center">
-                    <i class="fas fa-boxes text-success fa-2x mb-2 opacity-75"></i>
-                    <h6 class="text-muted small mb-1">Unidades Totales</h6>
-                    <h3 class="fw-bold text-slate-800 mb-0">{{ resumen.Total_Unidades|int|default(0) }}</h3>
+                    <i class="fas fa-arrow-circle-up text-danger fa-2x mb-2 opacity-75"></i>
+                    <h6 class="text-muted small mb-1">Salió (Ventas / Dev. / Otros)</h6>
+                    <h3 class="fw-bold text-danger mb-0 font-monospace">-{{ resumen.Total_Salidas | cantidad }}</h3>
                 </div>
             </div>
         </div>
-        {% if puede_ver_precios_bodega %}
-        <div class="col-md-3">
-            <div class="card-premium-section border-start border-3 border-info">
+        <div class="col-6 col-md-3">
+            <div class="card-premium-section border-start border-3 border-primary h-100">
                 <div class="card-body p-3 text-center">
-                    <i class="fas fa-wallet text-info fa-2x mb-2 opacity-75"></i>
-                    <h6 class="text-muted small mb-1">Valor Inventario</h6>
-                    <h3 class="fw-bold text-slate-800 mb-0 font-monospace">C$ {{ "{:,.2f}".format((resumen.Valor_Inventario or 0)|float) }}</h3>
+                    <i class="fas fa-boxes text-primary fa-2x mb-2 opacity-75"></i>
+                    <h6 class="text-muted small mb-1">Stock Actual en Ruta</h6>
+                    <h3 class="fw-bold text-slate-800 mb-0 font-monospace">{{ resumen.Stock_Actual_Total | cantidad }}</h3>
+                    <small class="text-muted">{{ resumen.Productos_Diferentes|default(0)|int }} producto(s)</small>
                 </div>
             </div>
         </div>
-        {% endif %}
-        <div class="col-md-3">
-            <div class="card-premium-section border-start border-3 border-warning">
+        <div class="col-6 col-md-3">
+            <div class="card-premium-section border-start border-3 border-warning h-100">
                 <div class="card-body p-3 text-center">
-                    <i class="fas fa-history text-warning fa-2x mb-2 opacity-75"></i>
-                    <h6 class="text-muted small mb-1">Movimientos Totales</h6>
-                    <h3 class="fw-bold text-slate-800 mb-0">{{ total_movimientos|default(0)|int }}</h3>
+                    <i class="fas fa-exchange-alt text-warning fa-2x mb-2 opacity-75"></i>
+                    <h6 class="text-muted small mb-1">Movimientos en Periodo</h6>
+                    <h3 class="fw-bold text-slate-800 mb-0 font-monospace">{{ total_movimientos|default(0)|int }}</h3>
                 </div>
             </div>
         </div>
     </div>
     {% endif %}
 
-    <!-- Tabla de Inventario -->
+    <!-- Resumen Agrupado por Tipo de Movimiento -->
+    {% if movimientos_agrupados %}
     <div class="card-premium-section mb-4">
-        <div class="card-header border-0 bg-transparent py-3">
-            <h5 class="fw-bold text-slate-800 mb-0">Existencias Actuales en Ruta</h5>
+        <div class="card-premium-header d-flex justify-content-between align-items-center">
+            <h6 class="fw-bold text-slate-800 mb-0">
+                <i class="fas fa-layer-group text-primary me-2"></i>Resumen Agrupado por Tipo de Movimiento
+            </h6>
+            <span class="badge bg-light text-dark border small">{{ fecha_inicio }} al {{ fecha_fin }}</span>
+        </div>
+        <div class="card-body p-0">
+            <div class="table-responsive">
+                <table class="table table-hover table-modern align-middle mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Tipo de Movimiento</th>
+                            <th class="text-center">Dirección en Ruta</th>
+                            <th class="text-center">Cant. Movimientos</th>
+                            <th class="text-center">Productos Distintos</th>
+                            <th class="text-end">Cantidad Total</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for mov in movimientos_agrupados %}
+                        <tr>
+                            <td>
+                                <strong class="text-slate-800">{{ mov.Tipo_Movimiento }}</strong>
+                                {% if mov.Letra %}
+                                <span class="badge bg-light text-muted border ms-1 font-monospace">{{ mov.Letra }}</span>
+                                {% endif %}
+                            </td>
+                            <td class="text-center">
+                                {% if mov.Direccion == 'ENTRADA' %}
+                                <span class="badge bg-success bg-opacity-10 text-success border border-success border-opacity-25 rounded-pill px-2.5 py-1 fw-bold">
+                                    <i class="fas fa-arrow-down me-1"></i>ENTRÓ
+                                </span>
+                                {% else %}
+                                <span class="badge bg-danger bg-opacity-10 text-danger border border-danger border-opacity-25 rounded-pill px-2.5 py-1 fw-bold">
+                                    <i class="fas fa-arrow-up me-1"></i>SALIÓ
+                                </span>
+                                {% endif %}
+                            </td>
+                            <td class="text-center font-monospace">{{ mov.Cantidad_Movimientos }}</td>
+                            <td class="text-center font-monospace">{{ mov.Productos_Distintos }}</td>
+                            <td class="text-end font-monospace fw-bold {% if mov.Direccion == 'ENTRADA' %}text-success{% else %}text-danger{% endif %}">
+                                {{ '+' if mov.Direccion == 'ENTRADA' else '-' }}{{ mov.Total_Cantidad | cantidad }}
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+    {% endif %}
+
+    <!-- Tabla Agrupada por Producto -->
+    <div class="card-premium-section mb-4">
+        <div class="card-header border-0 bg-transparent py-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
+            <h5 class="fw-bold text-slate-800 mb-0">
+                <i class="fas fa-clipboard-list text-primary me-2"></i>Movimientos y Existencias Agrupados por Producto
+            </h5>
+            <span class="badge bg-light text-dark border small">{{ inventario|length }} producto(s)</span>
         </div>
         <div class="card-body p-0">
             {% if inventario %}
@@ -137,15 +198,14 @@
                             <th>Código</th>
                             <th>Producto</th>
                             <th>Unidad</th>
-                            <th>Stock Actual</th>
-                            <th>Cargado en Fechas</th>
-                            <th>Stock Mínimo</th>
-                            {% if puede_ver_precios_bodega %}
-                            <th>Precio Venta</th>
-                            <th>Valor Total</th>
-                            {% endif %}
-                            <th>Última Actualización</th>
-                            <th>Estado</th>
+                            <th class="text-center">Entró</th>
+                            <th class="text-center">Ventas</th>
+                            <th class="text-center">Devoluciones</th>
+                            <th class="text-center">Merma / Cambio / Otros</th>
+                            <th class="text-center">Total Salió</th>
+                            <th class="text-center">Stock Actual</th>
+                            <th>Último Mov.</th>
+                            <th class="text-center">Estado</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -154,33 +214,89 @@
                             <td><code class="font-monospace bg-light text-dark border px-2 py-1 rounded small">{{ item.COD_Producto }}</code></td>
                             <td><strong class="text-slate-800">{{ item.Producto }}</strong></td>
                             <td class="text-muted small">{{ item.Unidad_Medida }}</td>
-                            <td>
-                                {% if item.Stock_Actual > item.Stock_Minimo * 2 %}
-                                    <span class="badge bg-success bg-opacity-10 text-success border border-success border-opacity-25 rounded-pill px-2.5 py-1.5 fw-bold">{{ item.Stock_Actual|int }}</span>
-                                {% elif item.Stock_Actual > item.Stock_Minimo %}
-                                    <span class="badge bg-warning bg-opacity-10 text-warning border border-warning border-opacity-25 rounded-pill px-2.5 py-1.5 fw-bold">{{ item.Stock_Actual|int }}</span>
+                            <td class="text-center">
+                                {% if item.Total_Entradas > 0 %}
+                                <span class="badge bg-success bg-opacity-10 text-success border border-success border-opacity-25 rounded-pill px-2.5 py-1 fw-bold font-monospace">
+                                    +{{ item.Total_Entradas | cantidad(item.Unidad_Medida) }}
+                                </span>
                                 {% else %}
-                                    <span class="badge bg-danger bg-opacity-10 text-danger border border-danger border-opacity-25 rounded-pill px-2.5 py-1.5 fw-bold">{{ item.Stock_Actual|int }}</span>
+                                <span class="text-muted small">0</span>
                                 {% endif %}
                             </td>
-                            <td>
-                                <span class="badge bg-info bg-opacity-10 text-info border border-info border-opacity-25 rounded-pill px-2.5 py-1.5 fw-bold">{{ item.Total_Cargado|int if item.Total_Cargado % 1 == 0 else "%.2f"|format(item.Total_Cargado) }}</span>
+                            <td class="text-center font-monospace">
+                                {% if item.Total_Ventas > 0 %}
+                                <span class="fw-bold text-primary">{{ item.Total_Ventas | cantidad(item.Unidad_Medida) }}</span>
+                                {% else %}
+                                <span class="text-muted small">0</span>
+                                {% endif %}
                             </td>
-                            <td class="font-monospace text-slate-800">{{ item.Stock_Minimo|int }}</td>
-                            {% if puede_ver_precios_bodega %}
-                            <td class="font-monospace text-slate-800">C$ {{ "{:,.2f}".format((item.Precio_Venta or 0)|float) }}</td>
-                            <td><strong class="text-primary font-monospace">C$ {{ "{:,.2f}".format((item.Valor_Total or 0)|float) }}</strong></td>
-                            {% endif %}
+                            <td class="text-center font-monospace">
+                                {% if item.Total_Devoluciones > 0 %}
+                                <span class="fw-bold text-warning">{{ item.Total_Devoluciones | cantidad(item.Unidad_Medida) }}</span>
+                                {% else %}
+                                <span class="text-muted small">0</span>
+                                {% endif %}
+                            </td>
+                            <td class="text-center">
+                                {% if item.Total_Otros_Salidas > 0 %}
+                                <div class="d-flex flex-wrap justify-content-center gap-1">
+                                    {% if item.Total_Mermas > 0 %}
+                                    <span class="badge bg-danger bg-opacity-10 text-danger border border-danger border-opacity-25 small" title="Merma">
+                                        Merma: {{ item.Total_Mermas | cantidad(item.Unidad_Medida) }}
+                                    </span>
+                                    {% endif %}
+                                    {% if item.Total_Cambios > 0 %}
+                                    <span class="badge bg-secondary bg-opacity-10 text-secondary border border-secondary border-opacity-25 small" title="Cambio">
+                                        Cambio: {{ item.Total_Cambios | cantidad(item.Unidad_Medida) }}
+                                    </span>
+                                    {% endif %}
+                                    {% if item.Total_Regalias > 0 %}
+                                    <span class="badge bg-info bg-opacity-10 text-info border border-info border-opacity-25 small" title="Regalías">
+                                        Regalía: {{ item.Total_Regalias | cantidad(item.Unidad_Medida) }}
+                                    </span>
+                                    {% endif %}
+                                    {% if item.Otras_Salidas > 0 %}
+                                    <span class="badge bg-light text-dark border small" title="Otras salidas">
+                                        Otros: {{ item.Otras_Salidas | cantidad(item.Unidad_Medida) }}
+                                    </span>
+                                    {% endif %}
+                                </div>
+                                {% else %}
+                                <span class="text-muted small">0</span>
+                                {% endif %}
+                            </td>
+                            <td class="text-center">
+                                {% if item.Total_Salidas > 0 %}
+                                <span class="badge bg-danger bg-opacity-10 text-danger border border-danger border-opacity-25 rounded-pill px-2.5 py-1 fw-bold font-monospace">
+                                    -{{ item.Total_Salidas | cantidad(item.Unidad_Medida) }}
+                                </span>
+                                {% else %}
+                                <span class="text-muted small">0</span>
+                                {% endif %}
+                            </td>
+                            <td class="text-center">
+                                {% if item.Stock_Actual <= 0 %}
+                                    <span class="badge bg-secondary bg-opacity-10 text-secondary border border-secondary border-opacity-25 rounded-pill px-2.5 py-1 fw-bold font-monospace">0</span>
+                                {% elif item.Stock_Actual > item.Stock_Minimo * 2 %}
+                                    <span class="badge bg-success bg-opacity-10 text-success border border-success border-opacity-25 rounded-pill px-2.5 py-1 fw-bold font-monospace">{{ item.Stock_Actual | cantidad(item.Unidad_Medida) }}</span>
+                                {% elif item.Stock_Actual > item.Stock_Minimo %}
+                                    <span class="badge bg-warning bg-opacity-10 text-warning border border-warning border-opacity-25 rounded-pill px-2.5 py-1 fw-bold font-monospace">{{ item.Stock_Actual | cantidad(item.Unidad_Medida) }}</span>
+                                {% else %}
+                                    <span class="badge bg-danger bg-opacity-10 text-danger border border-danger border-opacity-25 rounded-pill px-2.5 py-1 fw-bold font-monospace">{{ item.Stock_Actual | cantidad(item.Unidad_Medida) }}</span>
+                                {% endif %}
+                            </td>
                             <td class="font-monospace small text-muted">
                                 {{ item.Fecha_Actualizacion.strftime('%d/%m/%Y %H:%M') if item.Fecha_Actualizacion else 'N/A' }}
                             </td>
-                            <td>
-                                {% if item.Stock_Actual > item.Stock_Minimo * 2 %}
-                                    <span class="badge bg-success bg-opacity-10 text-success border border-success border-opacity-25 rounded-pill px-2.5 py-1.5 fw-bold">Abastecido</span>
+                            <td class="text-center">
+                                {% if item.Stock_Actual <= 0 %}
+                                    <span class="badge bg-secondary bg-opacity-10 text-secondary border border-secondary border-opacity-25 rounded-pill px-2.5 py-1 fw-bold">Agotado</span>
+                                {% elif item.Stock_Actual > item.Stock_Minimo * 2 %}
+                                    <span class="badge bg-success bg-opacity-10 text-success border border-success border-opacity-25 rounded-pill px-2.5 py-1 fw-bold">Abastecido</span>
                                 {% elif item.Stock_Actual > item.Stock_Minimo %}
-                                    <span class="badge bg-warning bg-opacity-10 text-warning border border-warning border-opacity-25 rounded-pill px-2.5 py-1.5 fw-bold">Medio</span>
+                                    <span class="badge bg-warning bg-opacity-10 text-warning border border-warning border-opacity-25 rounded-pill px-2.5 py-1 fw-bold">Medio</span>
                                 {% else %}
-                                    <span class="badge bg-danger bg-opacity-10 text-danger border border-danger border-opacity-25 rounded-pill px-2.5 py-1.5 fw-bold">Crítico</span>
+                                    <span class="badge bg-danger bg-opacity-10 text-danger border border-danger border-opacity-25 rounded-pill px-2.5 py-1 fw-bold">Crítico</span>
                                 {% endif %}
                             </td>
                         </tr>
@@ -189,13 +305,12 @@
                     <tfoot class="table-light">
                         <tr class="fw-bold">
                             <td colspan="3" class="text-end text-slate-800">Totales:</td>
-                            <td class="text-slate-800">{{ inventario|sum(attribute='Stock_Actual')|int }}</td>
-                            <td class="text-info">{{ inventario|sum(attribute='Total_Cargado')|int if inventario|sum(attribute='Total_Cargado') % 1 == 0 else "%.2f"|format(inventario|sum(attribute='Total_Cargado')) }}</td>
-                            <td></td>
-                            {% if puede_ver_precios_bodega %}
-                            <td></td>
-                            <td class="text-primary font-monospace">C$ {{ "{:,.2f}".format((inventario|sum(attribute='Valor_Total') or 0)|float) }}</td>
-                            {% endif %}
+                            <td class="text-center text-success font-monospace">+{{ resumen.Total_Entradas | cantidad }}</td>
+                            <td class="text-center text-primary font-monospace">{{ resumen.Total_Ventas | cantidad }}</td>
+                            <td class="text-center text-warning font-monospace">{{ resumen.Total_Devoluciones | cantidad }}</td>
+                            <td class="text-center text-secondary font-monospace">{{ resumen.Total_Otros_Salidas | cantidad }}</td>
+                            <td class="text-center text-danger font-monospace">-{{ resumen.Total_Salidas | cantidad }}</td>
+                            <td class="text-center text-slate-800 font-monospace">{{ resumen.Stock_Actual_Total | cantidad }}</td>
                             <td colspan="2"></td>
                         </tr>
                     </tfoot>
@@ -204,8 +319,8 @@
             {% else %}
             <div class="text-center py-5">
                 <i class="fas fa-box-open text-muted fa-4x mb-3"></i>
-                <h5 class="fw-bold text-slate-800">Sin existencias asignadas</h5>
-                <p class="text-muted small">Este vendedor no cuenta con stock o productos cargados en su ruta actual.</p>
+                <h5 class="fw-bold text-slate-800">Sin movimientos ni existencias</h5>
+                <p class="text-muted small">Este vendedor no registra stock actual ni movimientos activos en las fechas seleccionadas.</p>
             </div>
             {% endif %}
         </div>
@@ -216,7 +331,7 @@
 {% block scripts %}
 <script>
 document.addEventListener('DOMContentLoaded', function() {
-    if (window.jQuery && jQuery.fn && jQuery.fn.DataTable && document.getElementById('tablaInventario')) {
+    if (window.jQuery && window.jQuery.fn && window.jQuery.fn.DataTable && document.getElementById('tablaInventario')) {
         jQuery('#tablaInventario').DataTable({
             language: { url: '//cdn.datatables.net/plug-ins/1.10.25/i18n/Spanish.json' },
             pageLength: 25,
