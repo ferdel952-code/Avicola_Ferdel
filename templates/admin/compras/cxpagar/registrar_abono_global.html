@@ -27,7 +27,7 @@
                     <h5 class="fw-bold text-slate-800 mb-0">Datos del Abono Multifactura</h5>
                 </div>
                 <div class="card-body p-4">
-                    <form method="POST" action="{{ url_for('admin.registrar_abono_proveedor_global') }}" id="formAbono">
+                    <form method="POST" action="{{ url_for('admin.registrar_abono_proveedor_global') }}" id="formAbono" data-no-prevent-double="true">
                         
                         <!-- Seleccionar Proveedor -->
                         <div class="mb-3">
@@ -184,9 +184,23 @@
             }
         });
 
+        const btnSubmit = document.getElementById("btnSubmit");
+        let enviandoAbono = false;
+
+        function enviarFormularioAbono() {
+            if (enviandoAbono) return;
+            enviandoAbono = true;
+            if (btnSubmit) {
+                btnSubmit.disabled = true;
+                btnSubmit.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Procesando...';
+            }
+            form.submit();
+        }
+
         // Validar que el abono no sea mayor al saldo pendiente sin confirmación
         form.addEventListener("submit", function(event) {
             event.preventDefault();
+            if (enviandoAbono) return;
             const selectedOption = selectProveedor.options[selectProveedor.selectedIndex];
             const saldo = parseFloat(selectedOption.getAttribute("data-saldo") || 0);
             const monto = parseFloat(inputMonto.value || 0);
@@ -203,11 +217,11 @@
                     cancelButtonText: 'Cancelar'
                 }).then((result) => {
                     if (result.isConfirmed) {
-                        form.submit();
+                        enviarFormularioAbono();
                     }
                 });
             } else {
-                form.submit();
+                enviarFormularioAbono();
             }
         });
     });

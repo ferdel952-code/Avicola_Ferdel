@@ -35,7 +35,7 @@ def obtener_o_crear_metodo_pago_cruce(cursor):
             pass
         return 1
 
-def procesar_compensacion_vinculada(cursor, id_cliente=None, id_proveedor=None, id_empresa=1, id_usuario=1, monto_especifico=None, observacion="Cruce automático de cuentas"):
+def procesar_compensacion_vinculada(cursor, id_cliente=None, id_proveedor=None, id_empresa=1, id_usuario=1, monto_especifico=None, observacion="Cruce automático de cuentas", id_cuenta_pagar=None):
     """
     Compensa automáticamente o por monto específico los saldos pendientes
     entre un cliente y un proveedor vinculados.
@@ -196,13 +196,22 @@ def procesar_compensacion_vinculada(cursor, id_cliente=None, id_proveedor=None, 
 
         # -------------------------------------------------------------
         # 2. APLICAR FIFO EN CUENTAS POR PAGAR (CxP) DEL PROVEEDOR
+        #    (Priorizando id_cuenta_pagar si fue indicada explícitamente)
         # -------------------------------------------------------------
-        cursor.execute("""
-            SELECT ID_Cuenta, Num_Documento, Saldo_Pendiente, Fecha_Vencimiento
-            FROM cuentas_por_pagar
-            WHERE ID_Proveedor = %s AND ID_Empresa = %s AND Estado IN ('Pendiente', 'Vencida', 'Parcial') AND Saldo_Pendiente > 0
-            ORDER BY Fecha_Vencimiento ASC, ID_Cuenta ASC
-        """, (id_prov, id_empresa))
+        if id_cuenta_pagar is not None:
+            cursor.execute("""
+                SELECT ID_Cuenta, Num_Documento, Saldo_Pendiente, Fecha_Vencimiento
+                FROM cuentas_por_pagar
+                WHERE ID_Proveedor = %s AND ID_Empresa = %s AND Estado IN ('Pendiente', 'Vencida', 'Parcial') AND Saldo_Pendiente > 0
+                ORDER BY (ID_Cuenta = %s) DESC, Fecha_Vencimiento ASC, ID_Cuenta ASC
+            """, (id_prov, id_empresa, id_cuenta_pagar))
+        else:
+            cursor.execute("""
+                SELECT ID_Cuenta, Num_Documento, Saldo_Pendiente, Fecha_Vencimiento
+                FROM cuentas_por_pagar
+                WHERE ID_Proveedor = %s AND ID_Empresa = %s AND Estado IN ('Pendiente', 'Vencida', 'Parcial') AND Saldo_Pendiente > 0
+                ORDER BY Fecha_Vencimiento ASC, ID_Cuenta ASC
+            """, (id_prov, id_empresa))
         cuentas_cxp = cursor.fetchall()
 
         # Si el proveedor tenía saldo pendiente registrado pero sin renglón en cuentas_por_pagar

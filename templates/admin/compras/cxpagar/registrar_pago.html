@@ -44,9 +44,9 @@
                             </p>
                         </div>
                         <div class="col-md-6">
-                            <p class="mb-2"><strong class="text-secondary small fw-bold d-inline-block" style="width: 150px;">Monto Total:</strong> <span class="text-slate-800 fw-bold font-monospace">C${{ cuenta_info.Monto_Movimiento | cantidad }}</span></p>
+                            <p class="mb-2"><strong class="text-secondary small fw-bold d-inline-block" style="width: 150px;">Monto Total:</strong> <span class="text-slate-800 fw-bold font-monospace">{{ cuenta_info.Monto_Movimiento | currency }}</span></p>
                             <p class="mb-2"><strong class="text-secondary small fw-bold d-inline-block" style="width: 150px;">Saldo Pendiente:</strong> 
-                                <span class="text-danger fw-bold font-monospace" style="font-size: 1.20rem;">C${{ cuenta_info.Saldo_Pendiente | cantidad }}</span>
+                                <span class="text-danger fw-bold font-monospace" style="font-size: 1.20rem;">{{ cuenta_info.Saldo_Pendiente | currency }}</span>
                             </p>
                         </div>
                     </div>
@@ -57,7 +57,7 @@
                             {% set porcentaje = ((cuenta_info.Monto_Movimiento - cuenta_info.Saldo_Pendiente) / cuenta_info.Monto_Movimiento * 100) if cuenta_info.Monto_Movimiento > 0 else 0 %}
                             <div class="d-flex justify-content-between mb-1">
                                 <small class="text-muted small fw-bold">Progreso de Pago</small>
-                                <small class="text-muted small"><strong>{{ porcentaje | cantidad }}% Pagado</strong></small>
+                                <small class="text-muted small"><strong>{{ "%.1f"|format(porcentaje) }}% Pagado</strong></small>
                             </div>
                             <div class="progress" style="height: 10px; border-radius: 5px;">
                                 <div class="progress-bar bg-success" role="progressbar" 
@@ -66,8 +66,8 @@
                                 </div>
                             </div>
                             <div class="d-flex justify-content-between mt-1 text-muted small">
-                                <span>Pagado: C${{ (cuenta_info.Monto_Movimiento - cuenta_info.Saldo_Pendiente) | cantidad }}</span>
-                                <span>Total: C${{ cuenta_info.Monto_Movimiento | cantidad }}</span>
+                                <span>Pagado: {{ (cuenta_info.Monto_Movimiento - cuenta_info.Saldo_Pendiente) | currency }}</span>
+                                <span>Total: {{ cuenta_info.Monto_Movimiento | currency }}</span>
                             </div>
                         </div>
                     </div>
@@ -82,17 +82,17 @@
                     </h6>
                 </div>
                 <div class="card-body p-4">
-                    <form method="POST" action="{{ url_for('admin.registrar_pago_cuenta') }}" id="formPago">
+                    <form method="POST" action="{{ url_for('admin.registrar_pago_cuenta') }}" id="formPago" data-no-prevent-double="true">
                         <input type="hidden" name="id_cuenta" value="{{ cuenta_info.ID_Cuenta }}">
                         
                         <div class="mb-3">
                             <label for="monto_pago" class="form-label-premium fw-bold mb-1">Monto del Pago *</label>
                             <input type="number" class="form-control form-control-premium" id="monto_pago" name="monto_pago" 
-                                   step="0.01" min="0.01" max="{{ cuenta_info.Saldo_Pendiente | cantidad }}" 
+                                   step="0.01" min="0.01" max="{{ "%.2f"|format(cuenta_info.Saldo_Pendiente) }}" 
                                    required placeholder="0.00" style="font-size: 1.2rem;"
                                    value="{{ "%.2f"|format(cuenta_info.Saldo_Pendiente) if cuenta_info.Saldo_Pendiente > 0 else '' }}">
                             <small class="form-text text-muted">
-                                Saldo pendiente: <span class="fw-bold text-danger">C${{ cuenta_info.Saldo_Pendiente | cantidad }}</span>
+                                Saldo pendiente: <span class="fw-bold text-danger">{{ cuenta_info.Saldo_Pendiente | currency }}</span>
                             </small>
                         </div>
 
@@ -174,16 +174,16 @@
                         <table class="table table-sm table-borderless align-middle mb-0">
                             <tr>
                                 <td class="text-secondary small">Monto Total:</td>
-                                <td class="text-end fw-bold text-slate-800 font-monospace">C${{ cuenta_info.Monto_Movimiento | cantidad }}</td>
+                                <td class="text-end fw-bold text-slate-800 font-monospace">{{ cuenta_info.Monto_Movimiento | currency }}</td>
                             </tr>
                             <tr>
                                 <td class="text-secondary small">Saldo Pendiente:</td>
-                                <td class="text-end fw-bold text-danger font-monospace">C${{ cuenta_info.Saldo_Pendiente | cantidad }}</td>
+                                <td class="text-end fw-bold text-danger font-monospace">{{ cuenta_info.Saldo_Pendiente | currency }}</td>
                             </tr>
                             <tr>
                                 <td class="text-secondary small">Pagado:</td>
                                 <td class="text-end fw-bold text-success font-monospace">
-                                    C${{ (cuenta_info.Monto_Movimiento - cuenta_info.Saldo_Pendiente) | cantidad }}
+                                    {{ (cuenta_info.Monto_Movimiento - cuenta_info.Saldo_Pendiente) | currency }}
                                 </td>
                             </tr>
                         </table>
@@ -195,7 +195,7 @@
                         <div id="simulacionSaldo" class="p-3 bg-light bg-opacity-50 border rounded-3">
                             <p class="mb-2 d-flex justify-content-between">
                                 <strong class="small text-secondary">Nuevo saldo:</strong> 
-                                <span id="nuevoSaldo" class="fw-bold font-monospace">C${{ cuenta_info.Saldo_Pendiente | cantidad }}</span>
+                                <span id="nuevoSaldo" class="fw-bold font-monospace">{{ cuenta_info.Saldo_Pendiente | currency }}</span>
                             </p>
                             <p class="mb-0 d-flex justify-content-between align-items-center">
                                 <strong class="small text-secondary">Estado:</strong> 
@@ -215,7 +215,6 @@
             </div>
         </div>
     </div>
-</div>
 </div>
 {% endblock %}
 
@@ -675,14 +674,14 @@ document.addEventListener('DOMContentLoaded', function() {
         
         if (monto <= 0) {
             e.preventDefault();
-            Swal.fire('❌ Por favor ingrese un monto válido (mayor a cero, '', 'info')');
+            Swal.fire('❌ Por favor ingrese un monto válido (mayor a cero)', '', 'info');
             montoInput.focus();
             return false;
         }
         
-        if (monto > saldoMaximo) {
+        if (monto > saldoMaximo + 0.005) {
             e.preventDefault();
-            Swal.fire('❌ El monto no puede ser mayor al saldo pendiente (C$' + saldoMaximo.toFixed(2, '', 'info') + ')');
+            Swal.fire('❌ El monto no puede ser mayor al saldo pendiente (C$' + saldoMaximo.toFixed(2) + ')', '', 'info');
             montoInput.focus();
             return false;
         }
@@ -751,12 +750,13 @@ document.addEventListener('DOMContentLoaded', function() {
             }
         }
         
-        const nuevoSaldo = saldoMaximo - monto;
-        const estadoFinal = nuevoSaldo === 0 ? 'PAGADA' : 'PENDIENTE';
+        const nuevoSaldo = Math.max(0, saldoMaximo - monto);
+        const estadoFinal = nuevoSaldo <= 0.005 ? 'PAGADA' : 'PARCIAL';
+        const proveedorNombre = {{ (cuenta_info.Proveedor or 'N/A') | tojson }};
         
         let confirmMessage = `¿Está seguro de registrar este pago?\n\n` +
-                            `Proveedor: ${'{{ cuenta_info.Proveedor }}'}\n` +
-                            `Método: ${metodoSeleccionado.textContent}\n` +
+                            `Proveedor: ${proveedorNombre}\n` +
+                            `Método: ${metodoSeleccionado.textContent.trim()}\n` +
                             `Monto del pago: C$${monto.toFixed(2)}\n` +
                             `Saldo anterior: C$${saldoMaximo.toFixed(2)}\n` +
                             `Nuevo saldo: C$${nuevoSaldo.toFixed(2)}\n` +

@@ -1275,15 +1275,20 @@
             if (show) {
                 visibleCount++;
 
-                const productos = parseInt(row.getAttribute('data-productos'), 10) || 0;
-                totalProductosVisible += productos;
+                const estadoRow = (row.getAttribute('data-estado') || '').toUpperCase();
+                const incluirEnTotales = (activeFilters.estado === 'ANULADA') || (estadoRow !== 'ANULADA');
 
-                const monto = parseFloat(row.getAttribute('data-total')) || 0;
-                totalMontoVisible += monto;
+                if (incluirEnTotales) {
+                    const productos = parseInt(row.getAttribute('data-productos'), 10) || 0;
+                    totalProductosVisible += productos;
 
-                const tipoNorm = (row.getAttribute('data-tipo') || '').toUpperCase().replace('É', 'E');
-                if (tipoNorm === 'CONTADO') contadoCount++;
-                else if (tipoNorm === 'CREDITO') creditoCount++;
+                    const monto = parseFloat(row.getAttribute('data-total')) || 0;
+                    totalMontoVisible += monto;
+
+                    const tipoNorm = (row.getAttribute('data-tipo') || '').toUpperCase().replace('É', 'E');
+                    if (tipoNorm === 'CONTADO') contadoCount++;
+                    else if (tipoNorm === 'CREDITO') creditoCount++;
+                }
             }
         });
 

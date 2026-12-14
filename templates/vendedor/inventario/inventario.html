@@ -7,7 +7,8 @@
     <!-- ============================================ -->
     <!-- ENCABEZADO                                   -->
     <!-- ============================================ -->
-    <div class="d-flex flex-column flex-sm-row justify-content-between align-items-start align-items-sm-center mb-3 mb-md-4">
+    <div
+        class="d-flex flex-column flex-sm-row justify-content-between align-items-start align-items-sm-center mb-3 mb-md-4">
         <div class="mb-2 mb-sm-0">
             <h2 class="h3 h2-md">
                 <i class="fas fa-boxes me-2 text-primary"></i>
@@ -43,33 +44,40 @@
         <div class="col-12">
             <div class="card border-primary">
                 <div class="card-body py-2 py-md-3">
-                    <div class="d-flex flex-column flex-lg-row justify-content-between align-items-start align-items-lg-center gap-2">
+                    <div
+                        class="d-flex flex-column flex-lg-row justify-content-between align-items-start align-items-lg-center gap-2">
                         <div class="w-100 w-lg-auto">
                             <span class="text-primary fw-bold me-2 me-md-3 d-block d-sm-inline mb-2 mb-sm-0">
                                 <i class="fas fa-exchange-alt me-1"></i> Movimientos:
                             </span>
                             <div class="btn-group flex-wrap" role="group">
-                                <a href="{{ url_for('vendedor.vendedor_carga_directa_proveedor') }}" class="btn btn-primary btn-sm">
+                                <a href="{{ url_for('vendedor.vendedor_carga_directa_proveedor') }}"
+                                    class="btn btn-primary btn-sm">
                                     <i class="fas fa-truck-loading"></i> Carga Directa
                                     <span class="d-none d-md-inline"></span>
                                 </a>
-                                <a href="{{ url_for('vendedor.vendedor_movimiento_entrada_bodega') }}" class="btn btn-success btn-sm">
+                                <a href="{{ url_for('vendedor.vendedor_movimiento_entrada_bodega') }}"
+                                    class="btn btn-success btn-sm">
                                     <i class="fas fa-arrow-down"></i> Entrada
                                     <span class="d-none d-md-inline"></span>
                                 </a>
-                                <a href="{{ url_for('vendedor.vendedor_movimiento_devolucion_bodega') }}" class="btn btn-warning btn-sm">
+                                <a href="{{ url_for('vendedor.vendedor_movimiento_devolucion_bodega') }}"
+                                    class="btn btn-warning btn-sm">
                                     <i class="fas fa-arrow-up"></i> Devolver
                                     <span class="d-none d-md-inline"></span>
                                 </a>
-                                <a href="{{ url_for('vendedor.vendedor_movimiento_merma') }}" class="btn btn-danger btn-sm">
+                                <a href="{{ url_for('vendedor.vendedor_movimiento_merma') }}"
+                                    class="btn btn-danger btn-sm">
                                     <i class="fas fa-trash"></i> Merma
                                     <span class="d-none d-md-inline"></span>
                                 </a>
-                                <a href="{{ url_for('vendedor.vendedor_movimiento_cambio') }}" class="btn btn-secondary btn-sm">
+                                <a href="{{ url_for('vendedor.vendedor_movimiento_cambio') }}"
+                                    class="btn btn-secondary btn-sm">
                                     <i class="fas fa-sync-alt"></i> Cambio
                                     <span class="d-none d-md-inline"></span>
                                 </a>
-                                <a href="{{ url_for('vendedor.vendedor_movimientos_historial') }}" class="btn btn-info btn-sm">
+                                <a href="{{ url_for('vendedor.vendedor_movimientos_historial') }}"
+                                    class="btn btn-info btn-sm">
                                     <i class="fas fa-history"></i> Historial
                                     <span class="d-none d-md-inline"></span>
                                 </a>
@@ -111,7 +119,8 @@
                         <label class="text-muted small mb-1">Horario</label>
                         <h6 class="fw-bold mb-0 small h6-md">
                             <i class="fas fa-clock me-2"></i>
-                            {{ asignacion.Hora_Inicio|default('08:00', true) }} - {{ asignacion.Hora_Fin|default('17:00', true) }}
+                            {{ asignacion.Hora_Inicio|default('08:00', true) }} - {{
+                            asignacion.Hora_Fin|default('17:00', true) }}
                         </h6>
                     </div>
                 </div>
@@ -203,14 +212,16 @@
     <!-- ============================================ -->
     <div class="card">
         <div class="card-header bg-dark text-white py-2 py-md-3">
-            <div class="d-flex flex-column flex-md-row justify-content-between align-items-start align-items-md-center gap-2">
+            <div
+                class="d-flex flex-column flex-md-row justify-content-between align-items-start align-items-md-center gap-2">
                 <h5 class="mb-0 h6 h5-md">
                     <i class="fas fa-list me-2"></i>
                     Productos en Inventario
                 </h5>
                 <div class="d-flex align-items-center gap-2 w-100 w-md-auto">
                     <span class="badge bg-light text-dark me-2">{{ inventario|length }} prod.</span>
-                    <input type="text" id="buscador" class="form-control form-control-sm" style="min-width: 150px; max-width: 100%;" placeholder="Buscar...">
+                    <input type="text" id="buscador" class="form-control form-control-sm"
+                        style="min-width: 150px; max-width: 100%;" placeholder="Buscar...">
                 </div>
             </div>
         </div>
@@ -230,7 +241,7 @@
                                 {{ item.Cantidad | cantidad }} {{ item.Unidad_Abrev or 'UN' }}
                             </span>
                         </div>
-                        
+
                         <div class="row g-2 mb-2">
                             <div class="col-6">
                                 <small class="text-muted d-block">Precio</small>
@@ -241,18 +252,20 @@
                                 <span>{{ item.Categoria or 'N/A' }}</span>
                             </div>
                         </div>
-                        
+
                         <div class="d-flex justify-content-between align-items-center">
                             <small class="text-muted">
                                 <i class="far fa-clock me-1"></i>
                                 {{ item.Fecha_Actualizacion.strftime('%d/%m/%Y') }}
                             </small>
                             <div class="btn-group btn-group-sm">
-                                <a href="{{ url_for('vendedor.vendedor_producto_detalle', id_producto=item.ID_Producto) }}" 
-                                   class="btn btn-outline-primary" title="Ver detalle">detalle
+                                <a href="{{ url_for('vendedor.vendedor_producto_detalle', id_producto=item.ID_Producto) }}"
+                                    class="btn btn-outline-primary" title="Ver detalle">detalle
                                     <i class="fas fa-eye"></i>
                                 </a>
-                                <button type="button" class="btn btn-outline-success" title="Entrada rápida" onclick="quickEntry({{ item.ID_Producto }}, '{{ item.Nombre_Producto }}')"> Entrada rápida
+                                <button type="button" class="btn btn-outline-success" title="Entrada rápida"
+                                    onclick="quickEntry({{ item.ID_Producto }}, '{{ item.Nombre_Producto }}')"> Entrada
+                                    rápida
                                     <i class="fas fa-plus-circle"></i>
                                 </button>
                             </div>
@@ -281,7 +294,8 @@
                         <tr>
                             <td>
                                 <strong>{{ item.Nombre_Producto|truncate(20) }}</strong>
-                                <br><small class="text-muted d-none d-xl-inline">{{ item.Fecha_Actualizacion.strftime('%d/%m/%Y') }}</small>
+                                <br><small class="text-muted d-none d-xl-inline">{{
+                                    item.Fecha_Actualizacion.strftime('%d/%m/%Y') }}</small>
                             </td>
                             <td>{{ item.COD_Producto }}</td>
                             <td class="d-none d-lg-table-cell">{{ item.Categoria|truncate(15) or 'N/A' }}</td>
@@ -293,12 +307,13 @@
                             </td>
                             <td class="d-none d-lg-table-cell text-center">{{ item.Unidad_Abrev or 'UN' }}</td>
                             <td class="text-center">
-                                <a href="{{ url_for('vendedor.vendedor_producto_detalle', id_producto=item.ID_Producto) }}" 
-                                   class="btn btn-sm btn-outline-primary" title="Ver detalle"> detalle
+                                <a href="{{ url_for('vendedor.vendedor_producto_detalle', id_producto=item.ID_Producto) }}"
+                                    class="btn btn-sm btn-outline-primary" title="Ver detalle">
                                     <i class="fas fa-eye">detalle</i>
                                 </a>
-                                <button type="button" class="btn btn-sm btn-outline-success" title="Entrada rápida" onclick="quickEntry({{ item.ID_Producto }}, '{{ item.Nombre_Producto }}')">
-                                    <i class="fas fa-plus-circle">Entrada rápida</i> 
+                                <button type="button" class="btn btn-sm btn-outline-success" title="Entrada rápida"
+                                    onclick="quickEntry({{ item.ID_Producto }}, '{{ item.Nombre_Producto }}')">
+                                    <i class="fas fa-plus-circle">Entrada rapida</i>
                                 </button>
                             </td>
                         </tr>
@@ -349,20 +364,23 @@
                 <div class="modal-body p-3">
                     <p class="small">Producto: <strong id="quickProductName" class="text-success"></strong></p>
                     <input type="hidden" name="producto_id[]" id="quickProductId">
-                    
+
                     <div class="mb-3">
                         <label class="form-label small fw-bold">Cantidad</label>
-                        <input type="number" name="cantidad[]" class="form-control form-control-sm" step="0.01" min="0.01" required>
+                        <input type="number" name="cantidad[]" class="form-control form-control-sm" step="0.01"
+                            min="0.01" required>
                     </div>
-                    
+
                     <div class="mb-3">
                         <label class="form-label small fw-bold">Documento</label>
-                        <input type="text" name="documento_numero" class="form-control form-control-sm" placeholder="N° de guía...">
+                        <input type="text" name="documento_numero" class="form-control form-control-sm"
+                            placeholder="N° de guía...">
                     </div>
-                    
+
                     <div class="mb-3">
                         <label class="form-label small fw-bold">Observación</label>
-                        <textarea name="observacion" class="form-control form-control-sm" rows="2" placeholder="Motivo..."></textarea>
+                        <textarea name="observacion" class="form-control form-control-sm" rows="2"
+                            placeholder="Motivo..."></textarea>
                     </div>
                 </div>
                 <div class="modal-footer py-2">
@@ -377,137 +395,149 @@
 </div>
 
 <script>
-// Buscador mejorado para móviles y desktop
-document.getElementById('buscador')?.addEventListener('keyup', function() {
-    const texto = this.value.toLowerCase().trim();
-    
-    // Para vista móvil (cards)
-    const cards = document.querySelectorAll('.d-block.d-md-none .card');
-    cards.forEach(card => {
-        const textContent = card.textContent.toLowerCase();
-        card.style.display = textContent.includes(texto) ? 'block' : 'none';
-    });
-    
-    // Para vista desktop (tabla)
-    const filas = document.querySelectorAll('#tablaInventario tbody tr');
-    filas.forEach(fila => {
-        const textoFila = fila.textContent.toLowerCase();
-        fila.style.display = textoFila.includes(texto) ? '' : 'none';
-    });
-});
+    // Buscador mejorado para móviles y desktop
+    document.getElementById('buscador')?.addEventListener('keyup', function () {
+        const texto = this.value.toLowerCase().trim();
 
-function refrescarInventario() {
-    fetch("{{ url_for('vendedor.vendedor_refrescar_inventario') }}", {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-        }
-    })
-    .then(response => response.json())
-    .then(data => {
-        if (data.success) {
-            location.reload();
-        } else {
-            Swal.fire('Error: ' + data.message, '', 'info');
-        }
-    })
-    .catch(error => {
-        console.error('Error:', error);
-        Swal.fire('Error al refrescar el inventario', '', 'info');
+        // Para vista móvil (cards)
+        const cards = document.querySelectorAll('.d-block.d-md-none .card');
+        cards.forEach(card => {
+            const textContent = card.textContent.toLowerCase();
+            card.style.display = textContent.includes(texto) ? 'block' : 'none';
+        });
+
+        // Para vista desktop (tabla)
+        const filas = document.querySelectorAll('#tablaInventario tbody tr');
+        filas.forEach(fila => {
+            const textoFila = fila.textContent.toLowerCase();
+            fila.style.display = textoFila.includes(texto) ? '' : 'none';
+        });
     });
-}
 
-function quickEntry(productId, productName) {
-    document.getElementById('quickProductId').value = productId;
-    document.getElementById('quickProductName').textContent = productName;
-    
-    var modal = new bootstrap.Modal(document.getElementById('quickEntryModal'));
-    modal.show();
-}
+    function refrescarInventario() {
+        fetch("{{ url_for('vendedor.vendedor_refrescar_inventario') }}", {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+            }
+        })
+            .then(response => response.json())
+            .then(data => {
+                if (data.success) {
+                    location.reload();
+                } else {
+                    Swal.fire('Error: ' + data.message, '', 'info');
+                }
+            })
+            .catch(error => {
+                console.error('Error:', error);
+                Swal.fire('Error al refrescar el inventario', '', 'info');
+            });
+    }
 
-// Inicializar tooltips solo en desktop
-if (window.innerWidth > 768) {
-    var tooltipTriggerList = [].slice.call(document.querySelectorAll('[data-bs-toggle="tooltip"]'))
-    var tooltipList = tooltipTriggerList.map(function (tooltipTriggerEl) {
-        return new bootstrap.Tooltip(tooltipTriggerEl)
+    function quickEntry(productId, productName) {
+        document.getElementById('quickProductId').value = productId;
+        document.getElementById('quickProductName').textContent = productName;
+
+        var modal = new bootstrap.Modal(document.getElementById('quickEntryModal'));
+        modal.show();
+    }
+
+    // Inicializar tooltips solo en desktop
+    if (window.innerWidth > 768) {
+        var tooltipTriggerList = [].slice.call(document.querySelectorAll('[data-bs-toggle="tooltip"]'))
+        var tooltipList = tooltipTriggerList.map(function (tooltipTriggerEl) {
+            return new bootstrap.Tooltip(tooltipTriggerEl)
+        });
+    }
+
+    // Debounce para el buscador (mejor rendimiento)
+    let timeout = null;
+    document.getElementById('buscador')?.addEventListener('keyup', function () {
+        clearTimeout(timeout);
+        timeout = setTimeout(() => {
+            // El filtrado ya se aplica arriba
+        }, 300);
     });
-}
-
-// Debounce para el buscador (mejor rendimiento)
-let timeout = null;
-document.getElementById('buscador')?.addEventListener('keyup', function() {
-    clearTimeout(timeout);
-    timeout = setTimeout(() => {
-        // El filtrado ya se aplica arriba
-    }, 300);
-});
 </script>
 
 <style>
-/* Estilos responsive mejorados */
-.table td {
-    vertical-align: middle;
-}
-.badge {
-    font-size: 0.8rem;
-}
-@media (min-width: 768px) {
-    .badge {
-        font-size: 0.9rem;
+    /* Estilos responsive mejorados */
+    .table td {
+        vertical-align: middle;
     }
-}
-.opacity-50 {
-    opacity: 0.5;
-}
-.card {
-    box-shadow: 0 2px 4px rgba(0,0,0,0.1);
-}
-.table-danger {
-    background-color: #fff8f8 !important;
-}
-.btn-group .btn {
-    margin-right: 2px;
-}
 
-/* Mejoras para móviles */
-@media (max-width: 767.98px) {
-    .container-fluid {
-        padding-left: 10px;
-        padding-right: 10px;
+    .badge {
+        font-size: 0.8rem;
     }
-    .h2-md {
-        font-size: 1.5rem;
+
+    @media (min-width: 768px) {
+        .badge {
+            font-size: 0.9rem;
+        }
     }
-    .h4-md {
-        font-size: 1.2rem;
+
+    .opacity-50 {
+        opacity: 0.5;
     }
-    .btn-group {
-        flex-wrap: wrap;
+
+    .card {
+        box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
     }
+
+    .table-danger {
+        background-color: #fff8f8 !important;
+    }
+
     .btn-group .btn {
-        margin-bottom: 2px;
+        margin-right: 2px;
     }
-}
 
-/* Touch targets más grandes para móviles */
-@media (max-width: 768px) {
-    .btn-sm {
-        padding: 0.4rem 0.6rem;
-        font-size: 0.9rem;
-    }
-    .table td .btn {
-        margin: 2px;
-    }
-}
+    /* Mejoras para móviles */
+    @media (max-width: 767.98px) {
+        .container-fluid {
+            padding-left: 10px;
+            padding-right: 10px;
+        }
 
-/* Ajustes para tablets */
-@media (min-width: 768px) and (max-width: 991.98px) {
-    .table {
-        font-size: 0.9rem;
+        .h2-md {
+            font-size: 1.5rem;
+        }
+
+        .h4-md {
+            font-size: 1.2rem;
+        }
+
+        .btn-group {
+            flex-wrap: wrap;
+        }
+
+        .btn-group .btn {
+            margin-bottom: 2px;
+        }
     }
-    .badge {
-        padding: 0.3rem 0.5rem;
+
+    /* Touch targets más grandes para móviles */
+    @media (max-width: 768px) {
+        .btn-sm {
+            padding: 0.4rem 0.6rem;
+            font-size: 0.9rem;
+        }
+
+        .table td .btn {
+            margin: 2px;
+        }
     }
-}
+
+    /* Ajustes para tablets */
+    @media (min-width: 768px) and (max-width: 991.98px) {
+        .table {
+            font-size: 0.9rem;
+        }
+
+        .badge {
+            padding: 0.3rem 0.5rem;
+        }
+    }
 </style>
 {% endblock %}

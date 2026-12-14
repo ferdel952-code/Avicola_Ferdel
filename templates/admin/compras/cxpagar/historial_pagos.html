@@ -14,7 +14,7 @@
         </div>
         <div class="d-flex gap-2 flex-wrap">
             <a href="{{ url_for('admin.registrar_pago_cuenta', id_cuenta=cuenta.ID_Cuenta) }}" 
-               class="btn btn-outline-success btn-sm px-3 py-2 rounded-3 {% if cuenta.Estado == 'Pagada' %}disabled{% endif %}">
+               class="btn btn-outline-success btn-sm px-3 py-2 rounded-3 {% if cuenta.Estado in ['Pagada', 'Anulada'] %}disabled{% endif %}">
                 <i class="fas fa-money-bill-wave me-1"></i> Registrar Pago
             </a>
             <a href="{{ url_for('admin.admin_cuentas_por_pagar') }}" class="btn btn-outline-secondary btn-sm px-3 py-2 rounded-3">
@@ -111,20 +111,20 @@
                     <div class="row text-center g-2">
                         <div class="col-4">
                             <div class="border-end">
-                                <h4 class="fw-bold text-primary font-monospace">C${{ total_cuenta | cantidad }}</h4>
+                                <h4 class="fw-bold text-primary font-monospace">{{ total_cuenta | currency }}</h4>
                                 <small class="text-muted small">Monto Total</small>
                             </div>
                         </div>
                         <div class="col-4">
                             <div class="border-end">
-                                <h4 class="fw-bold text-success font-monospace">C${{ total_pagado | cantidad }}</h4>
+                                <h4 class="fw-bold text-success font-monospace">{{ total_pagado | currency }}</h4>
                                 <small class="text-muted small">Total Pagado</small>
                             </div>
                         </div>
                         <div class="col-4">
                             <div>
                                 <h4 class="fw-bold font-monospace {% if cuenta.Saldo_Pendiente|float > 0 %}text-warning{% else %}text-success{% endif %}">
-                                    C${{ cuenta.Saldo_Pendiente|float | cantidad }}
+                                    {{ cuenta.Saldo_Pendiente|float | currency }}
                                 </h4>
                                 <small class="text-muted small">Saldo Pendiente</small>
                             </div>
@@ -138,7 +138,7 @@
                             <small class="text-muted small">
                                 <strong>
                                     {% if total_cuenta > 0 %}
-                                        {{ (total_pagado / total_cuenta * 100) | cantidad }}%
+                                        {{ "%.1f"|format(total_pagado / total_cuenta * 100) }}%
                                     {% else %}
                                         0%
                                     {% endif %}
@@ -201,7 +201,7 @@
                                 {% endif %}
                             </td>
                             <td class="fw-bold text-success font-monospace">
-                                C${{ pago.Monto|float | cantidad }}
+                                {{ pago.Monto|float | currency }}
                             </td>
                             <td>
                                 <span class="badge bg-info bg-opacity-10 text-info border border-info border-opacity-25 rounded-pill px-2.5 py-1.5 fw-bold">{{ pago.Metodo_Pago or 'No especificado' }}</span>
@@ -231,8 +231,14 @@
                                 <i class="fas fa-user-circle text-muted"></i> <small class="text-slate-800">{{ pago.Usuario_Registro or 'Sistema' }}</small>
                             </td>
                             <td>
-                                <button class="btn btn-sm btn-outline-primary rounded-3" 
-                                        onclick="verDetallePago({{ pago.ID_Pago }}, '{{ pago.Monto }}', '{{ pago.Fecha_Pago }}', '{{ pago.Metodo_Pago }}', '{{ pago.Detalles_Metodo|replace("'", "\\'") }}', '{{ pago.Comentarios|replace("'", "\\'") }}', '{{ pago.Usuario_Registro }}')"
+                                <button type="button" class="btn btn-sm btn-outline-primary rounded-3 btn-ver-detalle-pago" 
+                                        data-id="{{ pago.ID_Pago }}"
+                                        data-monto="{{ pago.Monto or 0 }}"
+                                        data-fecha="{{ pago.Fecha_Pago or 'N/A' }}"
+                                        data-metodo="{{ pago.Metodo_Pago or 'No especificado' }}"
+                                        data-detalles="{{ pago.Detalles_Metodo or '' }}"
+                                        data-comentarios="{{ pago.Comentarios or '' }}"
+                                        data-usuario="{{ pago.Usuario_Registro or 'Sistema' }}"
                                         title="Ver detalles del pago"
                                         data-bs-toggle="tooltip">
                                     <i class="fas fa-eye"></i>
@@ -244,12 +250,12 @@
                     <tfoot class="table-light">
                         <tr class="fw-bold">
                             <td colspan="2" class="text-end">TOTAL PAGADO:</td>
-                            <td class="text-success font-monospace">C${{ total_pagado | cantidad }}</td>
+                            <td class="text-success font-monospace">{{ total_pagado | currency }}</td>
                             <td colspan="5"></td>
                         </tr>
                         <tr class="fw-bold">
                             <td colspan="2" class="text-end">SALDO PENDIENTE:</td>
-                            <td class="text-warning font-monospace">C${{ cuenta.Saldo_Pendiente|float | cantidad }}</td>
+                            <td class="text-warning font-monospace">{{ cuenta.Saldo_Pendiente|float | currency }}</td>
                             <td colspan="5"></td>
                         </tr>
                     </tfoot>
@@ -261,7 +267,7 @@
                 <h5 class="text-muted">No hay pagos registrados</h5>
                 <p class="text-muted small">Esta cuenta no tiene pagos registrados aún.</p>
                 <a href="{{ url_for('admin.registrar_pago_cuenta', id_cuenta=cuenta.ID_Cuenta) }}" 
-                   class="btn btn-outline-success {% if cuenta.Estado == 'Pagada' %}disabled{% endif %}">
+                   class="btn btn-outline-success {% if cuenta.Estado in ['Pagada', 'Anulada'] %}disabled{% endif %}">
                     <i class="fas fa-money-bill-wave me-1"></i>Registrar Primer Pago
                 </a>
             </div>
@@ -275,7 +281,7 @@
             <h6 class="text-muted mb-3 small fw-bold text-uppercase">Acciones Disponibles</h6>
             <div class="d-flex flex-wrap justify-content-center gap-2" role="group">
                 <a href="{{ url_for('admin.registrar_pago_cuenta', id_cuenta=cuenta.ID_Cuenta) }}" 
-                   class="btn btn-outline-success rounded-3 {% if cuenta.Estado == 'Pagada' %}disabled{% endif %}">
+                   class="btn btn-outline-success rounded-3 {% if cuenta.Estado in ['Pagada', 'Anulada'] %}disabled{% endif %}">
                     <i class="fas fa-money-bill-wave me-1"></i>Registrar Nuevo Pago
                 </a>
                 <a href="{{ url_for('admin.admin_cuentas_por_pagar') }}" class="btn btn-outline-secondary rounded-3">
@@ -299,8 +305,8 @@ document.addEventListener('DOMContentLoaded', function() {
         return new bootstrap.Tooltip(tooltipTriggerEl)
     });
     
-    // Inicializar DataTable si existe la tabla
-    if ($('#dataTable').length) {
+    // Inicializar DataTable solo si la librería está cargada
+    if (typeof $ !== 'undefined' && $.fn && $.fn.DataTable && $('#dataTable').length) {
         $('#dataTable').DataTable({
             "order": [[1, "desc"]],
             "language": {
@@ -313,7 +319,30 @@ document.addEventListener('DOMContentLoaded', function() {
             "responsive": true
         });
     }
+
+    document.querySelectorAll('.btn-ver-detalle-pago').forEach(function(btn) {
+        btn.addEventListener('click', function() {
+            verDetallePago(
+                this.dataset.id,
+                this.dataset.monto,
+                this.dataset.fecha,
+                this.dataset.metodo,
+                this.dataset.detalles,
+                this.dataset.comentarios,
+                this.dataset.usuario
+            );
+        });
+    });
 });
+
+function escaparHtml(str) {
+    return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
 
 // Función para ver detalle de pago
 function verDetallePago(id_pago, monto, fecha, metodo, detalles, comentarios, usuario) {
@@ -328,34 +357,34 @@ function verDetallePago(id_pago, monto, fecha, metodo, detalles, comentarios, us
                 <table class="table table-sm table-borderless">
                     <tr>
                         <td class="text-muted" style="width: 40%;"><strong>ID Pago:</strong></td>
-                        <td>${id_pago}</td>
+                        <td>${escaparHtml(id_pago)}</td>
                     </tr>
                     <tr>
                         <td class="text-muted"><strong>Monto:</strong></td>
-                        <td class="text-success fw-bold">C$${parseFloat(monto).toFixed(2)}</td>
+                        <td class="text-success fw-bold">C$${(parseFloat(monto) || 0).toFixed(2)}</td>
                     </tr>
                     <tr>
                         <td class="text-muted"><strong>Fecha:</strong></td>
-                        <td>${fecha}</td>
+                        <td>${escaparHtml(fecha)}</td>
                     </tr>
                     <tr>
                         <td class="text-muted"><strong>Método de Pago:</strong></td>
-                        <td><span class="badge bg-info">${metodo}</span></td>
+                        <td><span class="badge bg-info">${escaparHtml(metodo)}</span></td>
                     </tr>
                     <tr>
                         <td class="text-muted"><strong>Registrado por:</strong></td>
-                        <td><i class="bi bi-person-circle"></i> ${usuario || 'Sistema'}</td>
+                        <td><i class="bi bi-person-circle"></i> ${escaparHtml(usuario || 'Sistema')}</td>
                     </tr>
                     ${detalles && detalles !== 'None' ? `
                     <tr>
                         <td class="text-muted"><strong>Detalles:</strong></td>
-                        <td><small>${detalles}</small></td>
+                        <td><small>${escaparHtml(detalles)}</small></td>
                     </tr>
                     ` : ''}
                     ${comentarios && comentarios !== 'None' ? `
                     <tr>
                         <td class="text-muted"><strong>Comentarios:</strong></td>
-                        <td><small>${comentarios}</small></td>
+                        <td><small>${escaparHtml(comentarios)}</small></td>
                     </tr>
                     ` : ''}
                 </table>

@@ -177,7 +177,7 @@ def admin_compras_entradas():
             where_conditions = [
                 "mi.ID_TipoMovimiento = 1",
                 "mi.ID_Empresa = %s",
-                "(mi.ID_Factura_venta IS NULL OR mi.ID_Factura_venta = '')"
+                "mi.ID_Factura_Venta IS NULL"
             ]
             params = [id_empresa]
 
@@ -303,7 +303,7 @@ def admin_compras_entradas():
                 WHERE mi.Estado = 'Activa'
                     AND mi.ID_TipoMovimiento = 1
                     AND mi.ID_Empresa = %s
-                    AND (mi.ID_Factura_venta IS NULL OR mi.ID_Factura_venta = '')
+                    AND mi.ID_Factura_Venta IS NULL
                     {fecha_sql_extra}
             """, empresa_fecha_params)
             resultado_capital = cursor.fetchone() or {}
@@ -329,7 +329,7 @@ def admin_compras_entradas():
                 LEFT JOIN detalle_movimientos_inventario dmi ON mi.ID_Movimiento = dmi.ID_Movimiento
                 WHERE mi.ID_TipoMovimiento = 1
                     AND mi.ID_Empresa = %s
-                    AND (mi.ID_Factura_venta IS NULL OR mi.ID_Factura_venta = '')
+                    AND mi.ID_Factura_Venta IS NULL
                     {fecha_sql_extra}
                 GROUP BY mi.Estado
             """, empresa_fecha_params)
@@ -346,33 +346,37 @@ def admin_compras_entradas():
                 WHERE mi.ID_TipoMovimiento = 1
                     AND mi.Estado = 'Activa'
                     AND mi.ID_Empresa = %s
-                    AND (mi.ID_Factura_venta IS NULL OR mi.ID_Factura_venta = '')
+                    AND mi.ID_Factura_Venta IS NULL
                     {fecha_sql_extra}
                 GROUP BY mi.Tipo_Compra
             """, empresa_fecha_params)
             estadisticas_tipo = cursor.fetchall()
 
-            # ========== ESTADÍSTICAS PARA LAS ENTRADAS MOSTRADAS ==========
-            total_compras = len(compras_procesadas)
-            total_invertido_lista = sum(float(compra.get('Total_Compra') or 0) for compra in compras_procesadas)
+            # ========== ESTADÍSTICAS COHERENTES CON KPIs (SOLO ACTIVAS PARA CONTADO/CRÉDITO) ==========
+            activas_total = sum(int(e.get('cantidad') or 0) for e in estadisticas_estado if e.get('Estado') == 'Activa')
+            anuladas_total = sum(int(e.get('cantidad') or 0) for e in estadisticas_estado if e.get('Estado') == 'Anulada')
+            total_compras = activas_total + anuladas_total
+            total_invertido_lista = sum(
+                float(compra.get('Total_Compra') or 0)
+                for compra in compras_procesadas
+                if compra.get('Estado') == 'Activa'
+            )
             total_productos_mostrados = sum(int(compra.get('Total_Productos') or 0) for compra in compras_procesadas)
-            contado_mostradas = sum(1 for compra in compras_procesadas if compra.get('Tipo_Compra') == 'CONTADO')
-            credito_mostradas = sum(1 for compra in compras_procesadas if compra.get('Tipo_Compra') == 'CREDITO')
-            activas_mostradas = sum(1 for compra in compras_procesadas if compra.get('Estado') == 'Activa')
-            anuladas_mostradas = sum(1 for compra in compras_procesadas if compra.get('Estado') == 'Anulada')
+            contado_activas = sum(int(t.get('cantidad') or 0) for t in estadisticas_tipo if t.get('Tipo_Compra') == 'CONTADO')
+            credito_activas = sum(int(t.get('cantidad') or 0) for t in estadisticas_tipo if t.get('Tipo_Compra') == 'CREDITO')
 
             return render_template('admin/compras/compras_entradas.html',
                                  # Datos de la tabla
                                  compras=compras_procesadas,
 
-                                 # Estadísticas de las compras MOSTRADAS
+                                 # Estadísticas de las compras (alineadas con capital_total/contado/crédito)
                                  total_compras=total_compras,
                                  total_invertido=total_invertido_lista,
                                  total_productos=total_productos_mostrados,
-                                 compras_contado=contado_mostradas,
-                                 compras_credito=credito_mostradas,
-                                 compras_activas=activas_mostradas,
-                                 compras_anuladas=anuladas_mostradas,
+                                 compras_contado=contado_activas,
+                                 compras_credito=credito_activas,
+                                 compras_activas=activas_total,
+                                 compras_anuladas=anuladas_total,
 
                                  # Resumen financiero (del rango filtrado o total general)
                                  capital_total=capital_total,
@@ -544,6 +548,23 @@ def admin_crear_compra():
                 )
                 if not cursor.fetchone():
                     return _error_response('La bodega seleccionada no existe o no pertenece a su empresa.')
+
+                # Verificar que todos los productos existan, estén activos y pertenezcan a la empresa
+                prod_ids_unicos = sorted({p['id_producto'] for p in productos})
+                placeholders_prod = ','.join(['%s'] * len(prod_ids_unicos))
+                cursor.execute(
+                    f"""
+                    SELECT ID_Producto
+                    FROM productos
+                    WHERE ID_Producto IN ({placeholders_prod})
+                      AND ID_Empresa = %s
+                      AND LOWER(Estado) = 'activo'
+                    """,
+                    tuple(prod_ids_unicos) + (id_empresa,)
+                )
+                prod_ids_validos = {int(r['ID_Producto']) for r in (cursor.fetchall() or [])}
+                if len(prod_ids_validos) != len(prod_ids_unicos):
+                    return _error_response('Uno o más productos seleccionados no existen, están inactivos o no pertenecen a su empresa.')
 
                 # Calcular subtotal bruto y total neto de la compra tras descuento
                 subtotal_bruto_compra = round(sum(
@@ -1095,6 +1116,7 @@ def admin_anular_compra(id_movimiento):
                     LEFT JOIN proveedores p ON mi.ID_Proveedor = p.ID_Proveedor
                     LEFT JOIN bodegas b ON mi.ID_Bodega = b.ID_Bodega
                     WHERE mi.ID_Movimiento = %s
+                      AND mi.ID_TipoMovimiento = 1
                       AND mi.ID_Empresa = %s
                 """, (id_movimiento, id_empresa))
                 
@@ -1110,25 +1132,29 @@ def admin_anular_compra(id_movimiento):
                 carga_completa = request.args.get('completa', '0') == '1'
                 total_compra = float(compra['Total_Compra'] or 0)
                 
+                # Agrupar por producto para sumar filas repetidas (ej. compra + bonificación/regalía)
                 cursor.execute("""
                     SELECT 
                         dmi.ID_Producto,
-                        dmi.Cantidad,
+                        SUM(dmi.Cantidad) as Cantidad_Total,
                         p.Descripcion,
                         COALESCE(ib.Existencias, 0) as Existencias
                     FROM detalle_movimientos_inventario dmi
                     INNER JOIN productos p ON dmi.ID_Producto = p.ID_Producto
                     LEFT JOIN inventario_bodega ib ON ib.ID_Producto = dmi.ID_Producto AND ib.ID_Bodega = %s
                     WHERE dmi.ID_Movimiento = %s
+                    GROUP BY dmi.ID_Producto, p.Descripcion, ib.Existencias
                 """, (compra['ID_Bodega'], id_movimiento))
                 
                 productos_stock = cursor.fetchall()
                 stock_suficiente = True
                 productos_sin_stock = []
+                cantidad_total_por_producto = {}
                 
                 for ps in productos_stock:
                     existencias = float(ps['Existencias'] or 0)
-                    cantidad_a_retirar = float(ps['Cantidad'] or 0)
+                    cantidad_a_retirar = float(ps['Cantidad_Total'] or 0)
+                    cantidad_total_por_producto[ps['ID_Producto']] = cantidad_a_retirar
                     if existencias < cantidad_a_retirar:
                         stock_suficiente = False
                         productos_sin_stock.append({
@@ -1177,15 +1203,17 @@ def admin_anular_compra(id_movimiento):
                 if carga_completa:
                     cursor.execute("""
                         SELECT 
+                            dmi.ID_Producto,
                             p.COD_Producto,
                             p.Descripcion,
-                            p.Unidad_Medida,
+                            COALESCE(um.Abreviatura, um.Descripcion, 'und') as Unidad_Medida,
                             dmi.Cantidad,
                             dmi.Costo_Unitario,
                             dmi.Subtotal,
                             COALESCE(ib.Existencias, 0) as Existencias
                         FROM detalle_movimientos_inventario dmi
                         INNER JOIN productos p ON dmi.ID_Producto = p.ID_Producto
+                        LEFT JOIN unidades_medida um ON p.Unidad_Medida = um.ID_Unidad
                         LEFT JOIN inventario_bodega ib ON ib.ID_Producto = dmi.ID_Producto AND ib.ID_Bodega = %s
                         WHERE dmi.ID_Movimiento = %s
                         ORDER BY p.Descripcion
@@ -1200,6 +1228,7 @@ def admin_anular_compra(id_movimiento):
                         for producto in productos:
                             cantidad = float(producto['Cantidad'] or 0)
                             existencias = float(producto['Existencias'] or 0)
+                            req_total_prod = cantidad_total_por_producto.get(producto['ID_Producto'], cantidad)
                             
                             productos_formateados.append({
                                 'codigo': producto['COD_Producto'],
@@ -1209,13 +1238,13 @@ def admin_anular_compra(id_movimiento):
                                 'costo_unitario': float(producto['Costo_Unitario'] or 0),
                                 'subtotal': float(producto['Subtotal'] or 0),
                                 'existencias': existencias,
-                                'suficiente_stock': existencias >= cantidad
+                                'suficiente_stock': existencias >= req_total_prod
                             })
                             total_cantidad += cantidad
                         
                         datos_respuesta['compra']['productos'] = productos_formateados
                         datos_respuesta['compra']['total_cantidad'] = total_cantidad
-                        datos_respuesta['compra']['stock_suficiente'] = all(p['suficiente_stock'] for p in productos_formateados)
+                        datos_respuesta['compra']['stock_suficiente'] = stock_suficiente and all(p['suficiente_stock'] for p in productos_formateados)
                 
                 return jsonify(datos_respuesta)
                 
@@ -1258,6 +1287,7 @@ def admin_anular_compra(id_movimiento):
                         ), 0) as Total_Compra
                     FROM movimientos_inventario mi
                     WHERE mi.ID_Movimiento = %s
+                      AND mi.ID_TipoMovimiento = 1
                       AND mi.ID_Empresa = %s
                     FOR UPDATE
                 """, (id_movimiento, id_empresa))
@@ -1614,6 +1644,7 @@ def admin_detalle_compra_completo(id_movimiento):
                 LEFT JOIN usuarios u_mod ON mi.ID_Usuario_Modificacion = u_mod.ID_Usuario
                 LEFT JOIN empresa e ON mi.ID_Empresa = e.ID_Empresa
                 WHERE mi.ID_Movimiento = %s 
+                  AND mi.ID_TipoMovimiento = 1
                   AND mi.ID_Empresa = %s
                 LIMIT 1
             """, (id_movimiento, id_empresa))
@@ -1654,7 +1685,8 @@ def admin_detalle_compra_completo(id_movimiento):
                     ID_Cuenta,
                     Fecha_Vencimiento,
                     Monto_Movimiento,
-                    Saldo_Pendiente
+                    Saldo_Pendiente,
+                    Estado
                 FROM cuentas_por_pagar 
                 WHERE ID_Movimiento = %s AND ID_Empresa = %s
             """, (id_movimiento, id_empresa))
@@ -1669,9 +1701,15 @@ def admin_detalle_compra_completo(id_movimiento):
             subtotal_bruto = round(total_compra_neto + descuento_compra, 2)
             
             # 5. Calcular estadísticas de pago
-            total_pagado = 0
+            total_pagado = 0.0
             if cuenta_por_pagar:
-                total_pagado = cuenta_por_pagar['Monto_Movimiento'] - cuenta_por_pagar['Saldo_Pendiente']
+                if cuenta_por_pagar.get('Estado') != 'Anulada':
+                    total_pagado = max(
+                        0.0,
+                        float(cuenta_por_pagar['Monto_Movimiento'] or 0) - float(cuenta_por_pagar['Saldo_Pendiente'] or 0)
+                    )
+            elif movimiento.get('Estado_Movimiento') == 'Activa':
+                total_pagado = total_compra_neto
             
             return render_template(
                 'admin/compras/detalle_compra.html',

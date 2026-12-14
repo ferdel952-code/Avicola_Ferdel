@@ -812,7 +812,7 @@
         </div>
     </div>
 
-    <form id="formCompra" method="POST" novalidate>
+    <form id="formCompra" method="POST" novalidate data-no-prevent-double="true">
         <input type="hidden" id="id_usuario_creacion" name="id_usuario_creacion" value="{{ session.get('id_usuario', 1) }}">
 
         <div class="pos-layout">
@@ -1130,8 +1130,9 @@
     let contadorProductos = 0;
     let filtroCategoriaActual = '0';
     
-    // Lista de productos segura desde el servidor
+    // Lista de productos segura desde el servidor (catálogo completo + vista actual)
     let productosBase = {{ productos | tojson | safe }};
+    let productosCatalogoCompleto = Array.isArray(productosBase) ? [...productosBase] : [];
 
     // Rutas URL
     const RUTAS = {
@@ -1418,6 +1419,16 @@
     function llenarSelectProductos(select, valorGuardado = null) {
         if (!select) return;
         const valActual = valorGuardado !== null ? valorGuardado : select.value;
+        const optActualPrevio = (valActual && select.selectedOptions && select.selectedOptions[0])
+            ? {
+                value: select.selectedOptions[0].value,
+                text: select.selectedOptions[0].textContent,
+                categoria: select.selectedOptions[0].dataset.categoria || '0',
+                unidad: select.selectedOptions[0].dataset.unidad || '',
+                simbolo: select.selectedOptions[0].dataset.simbolo || 'und',
+                existencias: select.selectedOptions[0].dataset.existencias || '0'
+            }
+            : null;
         select.innerHTML = '';
 
         const bodegaSelect = document.getElementById('id_bodega');
@@ -1439,6 +1450,27 @@
                 productosAMostrar.push(p);
             }
         });
+
+        // Preservar el producto ya seleccionado en esta fila aunque el filtro cambie a otra categoría
+        if (valActual && !idsVistos.has(String(valActual))) {
+            const prodEnCatalogo = productosCatalogoCompleto.find(
+                p => String(p.ID_Producto || p.id || '') === String(valActual)
+            );
+            if (prodEnCatalogo) {
+                idsVistos.add(String(valActual));
+                productosAMostrar.unshift(prodEnCatalogo);
+            } else if (optActualPrevio && optActualPrevio.value) {
+                const optPreservada = document.createElement('option');
+                optPreservada.value = optActualPrevio.value;
+                optPreservada.textContent = optActualPrevio.text;
+                optPreservada.dataset.categoria = optActualPrevio.categoria;
+                optPreservada.dataset.unidad = optActualPrevio.unidad;
+                optPreservada.dataset.simbolo = optActualPrevio.simbolo;
+                optPreservada.dataset.existencias = optActualPrevio.existencias;
+                optPreservada.selected = true;
+                select.appendChild(optPreservada);
+            }
+        }
 
         if (productosAMostrar.length === 0) {
             const opcion = document.createElement('option');
@@ -1505,10 +1537,9 @@
 
     async function actualizarProductosPorBodega() {
         const idBodega = document.getElementById('id_bodega')?.value || '0';
-        const idCategoria = filtroCategoriaActual || '0';
         
         try {
-            let url = `${RUTAS.porCategoria}${idCategoria}`;
+            let url = `${RUTAS.porCategoria}0`;
             if (idBodega && idBodega !== '0') {
                 url += `?id_bodega=${idBodega}`;
             }
@@ -1518,6 +1549,7 @@
             if (response.ok) {
                 const productosActualizados = await response.json();
                 if (Array.isArray(productosActualizados)) {
+                    productosCatalogoCompleto = productosActualizados;
                     productosBase = productosActualizados;
                     document.querySelectorAll('.producto-select').forEach(select => {
                         llenarSelectProductos(select, select.value);
@@ -1556,6 +1588,9 @@
                 const data = await response.json();
                 if (Array.isArray(data)) {
                     productosBase = data;
+                    if (idCategoria === '0') {
+                        productosCatalogoCompleto = data;
+                    }
                 }
             }
         } catch (err) {
@@ -2086,24 +2121,31 @@
             }
 
             const usarAvanzados = document.getElementById('usar_pagos_avanzados')?.value === '1';
-            if (usarAvanzados && abonoInicial > 0) {
+            if (usarAvanzados) {
                 const metodos = document.querySelectorAll('.metodo-pago-select');
+                const montosInputs = document.querySelectorAll('.monto-pago');
                 let hayMetodo = false;
                 let suma = 0;
                 metodos.forEach((sel, idx) => {
-                    if (sel.value) {
+                    const mVal = parseFloat(montosInputs[idx]?.value) || 0;
+                    if (sel.value && mVal > 0) {
                         hayMetodo = true;
-                        const montoInput = document.querySelectorAll('.monto-pago')[idx];
-                        if (montoInput) suma += parseFloat(montoInput.value) || 0;
+                        suma += mVal;
                     }
                 });
-                if (!hayMetodo) {
-                    mostrarAlerta('danger', '❌ Error!', 'Seleccione al menos un método de pago para el abono inicial');
+                if (suma > totalCompra + 0.01) {
+                    mostrarAlerta('danger', '❌ Error!', `El total pagado (${formatearMoneda(suma)}) no puede ser mayor al total de la compra (${formatearMoneda(totalCompra)})`);
                     return false;
                 }
-                if (Math.abs(suma - abonoInicial) > 0.01) {
-                    mostrarAlerta('danger', '❌ Error!', `La suma de métodos (${formatearMoneda(suma)}) no coincide con el abono (${formatearMoneda(abonoInicial)})`);
-                    return false;
+                if (abonoInicial > 0) {
+                    if (!hayMetodo) {
+                        mostrarAlerta('danger', '❌ Error!', 'Seleccione al menos un método de pago para el abono inicial');
+                        return false;
+                    }
+                    if (Math.abs(suma - abonoInicial) > 0.01) {
+                        mostrarAlerta('danger', '❌ Error!', `La suma de métodos (${formatearMoneda(suma)}) no coincide con el abono (${formatearMoneda(abonoInicial)})`);
+                        return false;
+                    }
                 }
             }
         } else {
@@ -2111,13 +2153,28 @@
             const usarAvanzados = document.getElementById('usar_pagos_avanzados')?.value === '1';
             let totalPagado = 0;
             if (usarAvanzados) {
+                const metodos = document.querySelectorAll('.metodo-pago-select');
                 const montos = document.querySelectorAll('.monto-pago');
-                montos.forEach(m => {
-                    const v = parseFloat(m.value) || 0;
-                    if (v > 0) totalPagado += v;
+                metodos.forEach((sel, idx) => {
+                    const v = parseFloat(montos[idx]?.value) || 0;
+                    if (sel.value && v > 0) totalPagado += v;
                 });
 
-                if (totalPagado < totalCompra) {
+                if (totalPagado > totalCompra + 0.01) {
+                    mostrarAlerta('danger', '❌ Error!', `El total pagado (${formatearMoneda(totalPagado)}) no puede superar el total neto de la compra (${formatearMoneda(totalCompra)}).`);
+                    return false;
+                }
+
+                if (totalPagado < totalCompra - 0.01) {
+                    if (!idProveedor) {
+                        mostrarAlerta('warning', '⚠️ Proveedor requerido', 'Para dejar saldo pendiente (Cuenta por Pagar) debe seleccionar un proveedor.');
+                        const provEl = document.getElementById('id_proveedor');
+                        if (provEl) {
+                            provEl.classList.add('is-invalid');
+                            provEl.focus();
+                        }
+                        return false;
+                    }
                     const continuar = confirm(`El pago ingresado (${formatearMoneda(totalPagado)}) es menor al total de la compra (${formatearMoneda(totalCompra)}). Se generará automáticamente una Cuenta por Pagar por la diferencia de ${formatearMoneda(totalCompra - totalPagado)} con vencimiento a 30 días. ¿Desea continuar?`);
                     if (!continuar) return false;
                 }
@@ -2149,18 +2206,17 @@
         const totalCompraNum = extraerNumeroDeMoneda(totalCompra);
 
         let totalPagadoNum = 0;
-        if (tipoCompra === 'CREDITO') {
+        if (usarAvanzados) {
+            const metodos = document.querySelectorAll('.metodo-pago-select');
+            const montos = document.querySelectorAll('.monto-pago');
+            metodos.forEach((sel, idx) => {
+                const v = parseFloat(montos[idx]?.value) || 0;
+                if (sel.value && v > 0) totalPagadoNum += v;
+            });
+        } else if (tipoCompra === 'CREDITO') {
             totalPagadoNum = abonoInicial;
         } else {
-            if (usarAvanzados) {
-                const montos = document.querySelectorAll('.monto-pago');
-                montos.forEach(m => {
-                    const v = parseFloat(m.value) || 0;
-                    if (v > 0) totalPagadoNum += v;
-                });
-            } else {
-                totalPagadoNum = totalCompraNum;
-            }
+            totalPagadoNum = totalCompraNum;
         }
 
         const saldoPendiente = Math.max(0, totalCompraNum - totalPagadoNum);

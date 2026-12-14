@@ -37,9 +37,7 @@
                             <table class="table table-borderless table-sm mb-0 align-middle">
                                 <tr>
                                     <th width="40%" class="text-secondary small fw-bold py-2">Fecha:</th>
-                                    <td class="small text-slate-800 py-2">{{ movimiento.Fecha_Formateada or 'N/A' }} ({{
-                                        movimiento.Fecha_Original.strftime('%H:%M') if movimiento.Fecha_Original else 'N/A'
-                                    }})</td>
+                                    <td class="small text-slate-800 py-2">{{ movimiento.Fecha_Formateada or 'N/A' }}{% if movimiento.Fecha_Creacion %} ({{ movimiento.Fecha_Creacion.strftime('%H:%M') }}){% endif %}</td>
                                 </tr>
                                 <tr>
                                     <th class="text-secondary small fw-bold py-2">N° Factura Externa:</th>
@@ -158,10 +156,10 @@
                                         <span class="badge bg-warning text-dark ms-1">🎁 Bonificación Prov.</span>
                                         {% endif %}
                                     </td>
-                                    <td class="text-center text-slate-800 fw-bold">{{ detalle.Cantidad | cantidad }}</td>
+                                    <td class="text-center text-slate-800 fw-bold">{{ detalle.Cantidad | cantidad(detalle.Unidad_Medida or 'Unidad') }}</td>
                                     <td class="text-center"><span class="badge bg-light text-dark border">{{ detalle.Unidad_Medida or detalle.Simbolo_Medida or 'UNIDAD' }}</span></td>
                                     <td class="text-end">{{ detalle.Costo_Unitario | currency }}</td>
-                                    <td class="text-end text-slate-800">{{ detalle.Existencias_Actuales | cantidad }}</td>
+                                    <td class="text-end text-slate-800">{{ detalle.Existencias_Actuales | cantidad(detalle.Unidad_Medida or 'Unidad') }}</td>
                                     <td class="text-end fw-bold text-success">{{ detalle.Subtotal | currency }}</td>
                                 </tr>
                                 {% endfor %}
@@ -188,7 +186,7 @@
                                 {% endif %}
                                 <tr>
                                     <th colspan="7" class="text-end text-muted small">CANTIDAD TOTAL:</th>
-                                    <th class="text-end text-muted small">{{ total_cantidad | cantidad }} unidades</th>
+                                    <th class="text-end text-muted small">{{ "%.2f"|format(total_cantidad) if (total_cantidad % 1) != 0 else total_cantidad|int }} unidades</th>
                                 </tr>
                             </tfoot>
                         </table>
@@ -247,7 +245,12 @@
                             </table>
                         </div>
 
-                        {% if cuenta_por_pagar.Saldo_Pendiente > 0 %}
+                        {% if cuenta_por_pagar.Estado == 'Anulada' or movimiento.Estado_Movimiento == 'Anulada' %}
+                        <div class="alert alert-danger mt-3 mb-0 bg-danger bg-opacity-10 text-danger border border-danger border-opacity-25 py-2 px-3 small rounded-3">
+                            <i class="fas fa-ban me-2"></i>
+                            <strong>Cuenta por pagar anulada</strong> - Compra revertida.
+                        </div>
+                        {% elif cuenta_por_pagar.Saldo_Pendiente > 0 %}
                         <div class="alert alert-warning mt-3 mb-0 bg-warning bg-opacity-10 text-warning border border-warning border-opacity-25 py-2 px-3 small rounded-3">
                             <i class="fas fa-exclamation-triangle me-2"></i>
                             <strong>Pendiente de pago:</strong> {{ cuenta_por_pagar.Saldo_Pendiente | currency }}
@@ -259,6 +262,11 @@
                         </div>
                         {% endif %}
 
+                    {% elif movimiento.Estado_Movimiento == 'Anulada' %}
+                        <div class="alert alert-danger mb-0 bg-danger bg-opacity-10 text-danger border border-danger border-opacity-25 p-3 rounded-3">
+                            <i class="fas fa-ban me-2"></i>
+                            <strong>Compra Anulada</strong> - Movimiento revertido en inventario y caja.
+                        </div>
                     {% else %}
                         <div class="alert alert-success mb-0 bg-success bg-opacity-10 text-success border border-success border-opacity-25 p-3 rounded-3">
                             <i class="fas fa-check-circle me-2"></i>

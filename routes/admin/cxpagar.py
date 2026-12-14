@@ -1,6 +1,6 @@
 import logging
 from decimal import Decimal, InvalidOperation
-from flask import render_template, redirect, url_for, request, flash
+from flask import render_template, redirect, url_for, request, flash, jsonify
 from flask_login import current_user
 from datetime import date, datetime
 from config.database import get_db_cursor
@@ -81,7 +81,13 @@ def admin_cuentas_por_pagar():
                     COALESCE(c.Saldo_Pendiente_Total, 0) as Saldo_Cliente_Vinculado
                 FROM cuentas_por_pagar cpp
                 LEFT JOIN proveedores p ON cpp.ID_Proveedor = p.ID_Proveedor AND p.ID_Empresa = cpp.ID_Empresa
-                LEFT JOIN clientes c ON (p.ID_Cliente_Vinculado = c.ID_Cliente OR c.ID_Proveedor_Vinculado = p.ID_Proveedor)
+                LEFT JOIN (
+                    SELECT ID_Proveedor_Vinculado, ID_Empresa, MIN(ID_Cliente) AS ID_Cliente
+                    FROM clientes
+                    WHERE ID_Proveedor_Vinculado IS NOT NULL
+                    GROUP BY ID_Proveedor_Vinculado, ID_Empresa
+                ) c_rev ON c_rev.ID_Proveedor_Vinculado = p.ID_Proveedor AND c_rev.ID_Empresa = cpp.ID_Empresa
+                LEFT JOIN clientes c ON c.ID_Cliente = COALESCE(p.ID_Cliente_Vinculado, c_rev.ID_Cliente)
                     AND c.ID_Empresa = cpp.ID_Empresa
                 LEFT JOIN usuarios u ON cpp.ID_Usuario_Creacion = u.ID_Usuario
                 WHERE cpp.ID_Empresa = %s
@@ -218,33 +224,37 @@ def registrar_pago_cuenta():
                 metodos_pago = cursor.fetchall()
                 
                 id_cuenta = request.args.get('id_cuenta', type=int)
-                cuenta_info = None
-                if id_cuenta:
-                    cursor.execute("""
-                        SELECT 
-                            cpp.ID_Cuenta,
-                            cpp.Saldo_Pendiente,
-                            cpp.ID_Proveedor,
-                            p.Nombre as Proveedor,
-                            cpp.Num_Documento,
-                            cpp.Monto_Movimiento,
-                            cpp.Estado
-                        FROM cuentas_por_pagar cpp
-                        LEFT JOIN proveedores p ON cpp.ID_Proveedor = p.ID_Proveedor
-                        WHERE cpp.ID_Cuenta = %s
-                          AND cpp.ID_Empresa = %s
-                          AND cpp.Estado IN ('Pendiente', 'Parcial', 'Vencida')
-                          AND cpp.Saldo_Pendiente > 0
-                    """, (id_cuenta, id_empresa))
-                    cuenta_info = cursor.fetchone()
-                    
-                    if not cuenta_info:
-                        flash('Cuenta no encontrada o ya está pagada/anulada.', 'danger')
-                        return redirect(url_for('admin.admin_cuentas_por_pagar'))
-                
+                if not id_cuenta:
+                    flash('Debe seleccionar una cuenta por pagar.', 'warning')
+                    return redirect(url_for('admin.admin_cuentas_por_pagar'))
+
+                cursor.execute("""
+                    SELECT 
+                        cpp.ID_Cuenta,
+                        cpp.Saldo_Pendiente,
+                        cpp.ID_Proveedor,
+                        p.Nombre as Proveedor,
+                        cpp.Num_Documento,
+                        cpp.Monto_Movimiento,
+                        cpp.Estado
+                    FROM cuentas_por_pagar cpp
+                    LEFT JOIN proveedores p ON cpp.ID_Proveedor = p.ID_Proveedor
+                    WHERE cpp.ID_Cuenta = %s
+                      AND cpp.ID_Empresa = %s
+                      AND cpp.Estado IN ('Pendiente', 'Parcial', 'Vencida')
+                      AND cpp.Saldo_Pendiente > 0
+                """, (id_cuenta, id_empresa))
+                cuenta_info = cursor.fetchone()
+
+                if not cuenta_info:
+                    flash('Cuenta no encontrada o ya está pagada/anulada.', 'danger')
+                    return redirect(url_for('admin.admin_cuentas_por_pagar'))
+
+                today = datetime.now().strftime('%Y-%m-%d')
                 return render_template('admin/compras/cxpagar/registrar_pago.html',
                                      metodos_pago=metodos_pago,
-                                     cuenta_info=cuenta_info)
+                                     cuenta_info=cuenta_info,
+                                     today=today)
         
         elif request.method == 'POST':
             id_usuario = current_user.id
@@ -828,6 +838,8 @@ def admin_historial_abonos_proveedores():
         hoy = date.today().strftime('%Y-%m-%d')
         fecha_inicio = _parse_fecha_str(request.args.get('fecha_inicio', hoy)) or hoy
         fecha_fin = _parse_fecha_str(request.args.get('fecha_fin', hoy)) or hoy
+        if fecha_inicio > fecha_fin:
+            fecha_inicio, fecha_fin = fecha_fin, fecha_inicio
         id_proveedor_raw = (request.args.get('id_proveedor') or '').strip()
         
         id_proveedor = None
@@ -1004,7 +1016,8 @@ def admin_cruce_cuenta_pagar(id_cuenta):
                 id_empresa=id_empresa,
                 id_usuario=id_usuario,
                 monto_especifico=saldo_a_cruzar,
-                observacion=f"Cruce directo desde Cuenta por Pagar #{id_cuenta} (Doc: {cuenta['Num_Documento'] or 'S/D'})"
+                observacion=f"Cruce directo desde Cuenta por Pagar #{id_cuenta} (Doc: {cuenta['Num_Documento'] or 'S/D'})",
+                id_cuenta_pagar=id_cuenta
             )
             
             if res.get('success') and res.get('monto_compensado', 0) > 0:
@@ -1017,3 +1030,103 @@ def admin_cruce_cuenta_pagar(id_cuenta):
         flash("Error al procesar el cruce de cuenta.", "danger")
         
     return redirect(url_for('admin.admin_cuentas_por_pagar'))
+
+
+@admin_bp.route('/compras/cuentas-por-pagar/anular/<int:id_cuenta>', methods=['POST'])
+@admin_bp.route('/admin/compras/cuentas-por-pagar/anular/<int:id_cuenta>', methods=['POST'])
+@admin_required
+@bitacora_decorator("COMPRAS-CXP-ANULAR")
+def anular_cuenta_por_pagar(id_cuenta):
+    """Anula una cuenta por pagar sin pagos previos y recalcula el saldo pendiente del proveedor."""
+    try:
+        id_empresa = get_empresa_id()
+        id_usuario = current_user.id
+
+        data = request.get_json(silent=True) if request.is_json else {}
+        if not isinstance(data, dict):
+            data = {}
+        motivo = (data.get('motivo') or request.form.get('motivo') or '').strip()
+        if not motivo:
+            return jsonify({'success': False, 'message': 'Debe ingresar un motivo para la anulación.'}), 400
+
+        with get_db_cursor(commit=True) as cursor:
+            cursor.execute("""
+                SELECT
+                    cpp.ID_Cuenta,
+                    cpp.ID_Proveedor,
+                    cpp.ID_Movimiento,
+                    cpp.Saldo_Pendiente,
+                    cpp.Estado,
+                    cpp.Observacion,
+                    mi.Estado AS Estado_Movimiento
+                FROM cuentas_por_pagar cpp
+                LEFT JOIN movimientos_inventario mi
+                    ON cpp.ID_Movimiento = mi.ID_Movimiento AND mi.ID_Empresa = cpp.ID_Empresa
+                WHERE cpp.ID_Cuenta = %s
+                  AND cpp.ID_Empresa = %s
+                FOR UPDATE
+            """, (id_cuenta, id_empresa))
+            cuenta = cursor.fetchone()
+
+            if not cuenta:
+                return jsonify({'success': False, 'message': 'Cuenta por pagar no encontrada.'}), 404
+
+            if cuenta['Estado'] not in ('Pendiente', 'Parcial', 'Vencida'):
+                return jsonify({
+                    'success': False,
+                    'message': f"Esta cuenta ya está {cuenta['Estado'].lower()} y no puede anularse."
+                }), 400
+
+            if cuenta.get('ID_Movimiento') and cuenta.get('Estado_Movimiento') == 'Activa':
+                return jsonify({
+                    'success': False,
+                    'message': (
+                        f"Esta cuenta está vinculada a la compra activa #{cuenta['ID_Movimiento']}. "
+                        "Anule la compra desde Gestión de Compras para revertir correctamente el inventario y el saldo."
+                    )
+                }), 400
+
+            cursor.execute("SELECT COUNT(*) AS cnt FROM pagos_cuentaspagar WHERE ID_Cuenta = %s", (id_cuenta,))
+            pagos_cnt = int((cursor.fetchone() or {}).get('cnt') or 0)
+            cursor.execute("SELECT COUNT(*) AS cnt FROM abonos_proveedores_detalle WHERE ID_CuentaPagar = %s", (id_cuenta,))
+            abonos_cnt = int((cursor.fetchone() or {}).get('cnt') or 0)
+
+            if pagos_cnt > 0 or abonos_cnt > 0:
+                return jsonify({
+                    'success': False,
+                    'message': 'No se puede anular una cuenta por pagar que ya tiene pagos o abonos registrados.'
+                }), 400
+
+            nota_anulacion = (
+                f"{cuenta.get('Observacion') or ''}\n"
+                f"[ANULADA {datetime.now().strftime('%Y-%m-%d %H:%M:%S')} por usuario #{id_usuario}: {motivo}]"
+            ).strip()
+
+            cursor.execute("""
+                UPDATE cuentas_por_pagar
+                SET Estado = 'Anulada',
+                    Saldo_Pendiente = 0.00,
+                    Observacion = %s
+                WHERE ID_Cuenta = %s AND ID_Empresa = %s
+            """, (nota_anulacion, id_cuenta, id_empresa))
+
+            if cuenta.get('ID_Proveedor'):
+                cursor.execute("""
+                    SELECT COALESCE(SUM(Saldo_Pendiente), 0) AS Saldo_Real
+                    FROM cuentas_por_pagar
+                    WHERE ID_Proveedor = %s
+                      AND ID_Empresa = %s
+                      AND Estado IN ('Pendiente', 'Parcial', 'Vencida')
+                """, (cuenta['ID_Proveedor'], id_empresa))
+                saldo_real = float((cursor.fetchone() or {}).get('Saldo_Real') or 0.0)
+                cursor.execute("""
+                    UPDATE proveedores
+                    SET Saldo_Pendiente = %s
+                    WHERE ID_Proveedor = %s AND ID_Empresa = %s
+                """, (saldo_real, cuenta['ID_Proveedor'], id_empresa))
+
+        return jsonify({'success': True, 'message': 'La cuenta por pagar ha sido anulada exitosamente.'})
+
+    except Exception:
+        logger.exception("Error al anular cuenta por pagar #%s", id_cuenta)
+        return jsonify({'success': False, 'message': 'Error interno al anular la cuenta por pagar.'}), 500
