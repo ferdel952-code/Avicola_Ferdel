@@ -3,6 +3,7 @@ from flask import render_template, url_for
 from datetime import datetime
 from . import admin_bp
 from auth.decorators import admin_required
+from helpers.notificaciones_pedidos import obtener_pedidos_precio_personalizado
 from .utils import (
     get_empresa_id,
     obtener_metricas_kpis,
@@ -50,6 +51,21 @@ def admin_dashboard():
         
         # Calcular alertas
         alertas = []
+        # Alertas de pedidos pendientes/aprobados creados con precio personalizado
+        try:
+            pedidos_precio_custom = obtener_pedidos_precio_personalizado(id_empresa, limit=5)
+            for ped in pedidos_precio_custom:
+                detalle_prod = f" ({ped['productos_resumen']})" if ped.get('productos_resumen') else ""
+                alertas.append({
+                    'tipo': 'info',
+                    'titulo': f"Pedido #{ped['id_pedido']} con Precio Personalizado",
+                    'mensaje': f"Cliente {ped['cliente']} · {ped['productos_modificados']} producto(s) con precio modificado{detalle_prod} · Por {ped['usuario']}.",
+                    'icono': 'bi-tag-fill',
+                    'enlace': url_for('admin.ver_pedido', id_pedido=ped['id_pedido'])
+                })
+        except Exception:
+            logger.exception("Error al consultar alertas de pedidos con precio personalizado")
+
         if kpis['productos_bajo_stock'] > 0:
             alertas.append({
                 'tipo': 'warning',

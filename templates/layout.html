@@ -1163,7 +1163,45 @@
                 <i class="bi bi-building"></i>FerDel <span class="d-none d-sm-inline">Sistema</span>
             </a>
 
-            <ul class="navbar-nav flex-row align-items-center ms-auto">
+            <ul class="navbar-nav flex-row align-items-center ms-auto gap-1">
+                {% if current_user.rol in ('Administrador', 'Bodega') %}
+                <li class="nav-item dropdown" id="notifBellWrapper">
+                    <a class="nav-link position-relative px-2 px-md-3 d-flex align-items-center" href="#"
+                        id="notifBellDropdown" role="button" data-bs-toggle="dropdown" data-bs-auto-close="outside"
+                        aria-expanded="false" title="Notificaciones de precios personalizados">
+                        <i class="bi bi-bell-fill fs-5"></i>
+                        <span id="notifBellBadge"
+                            class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger"
+                            style="display: none; font-size: 0.68rem; margin-top: 8px; margin-left: -10px;">0</span>
+                    </a>
+                    <div class="dropdown-menu dropdown-menu-end shadow-lg border-0 p-0" aria-labelledby="notifBellDropdown"
+                        id="notifBellMenu" style="width: min(360px, 92vw); border-radius: 12px; overflow: hidden;">
+                        <div class="px-3 py-2 bg-light border-bottom d-flex justify-content-between align-items-center gap-2">
+                            <span class="fw-bold small text-dark">
+                                <i class="bi bi-tag-fill text-primary me-1"></i>Precios Personalizados
+                            </span>
+                            <div class="d-flex align-items-center gap-1">
+                                <button type="button" id="btnActivarNotifBrowser"
+                                    class="btn btn-xs btn-outline-success py-0 px-2"
+                                    style="font-size: 0.72rem; display: none;"
+                                    title="Activar notificaciones del navegador/dispositivo">
+                                    <i class="bi bi-bell me-1"></i>Activar alertas
+                                </button>
+                                <button type="button" id="btnMarcarNotifVistas"
+                                    class="btn btn-xs btn-link text-decoration-none p-0 small text-muted"
+                                    style="font-size: 0.72rem; display: none;">
+                                    Marcar vistas
+                                </button>
+                            </div>
+                        </div>
+                        <div id="notifBellList" style="max-height: 340px; overflow-y: auto;">
+                            <div class="p-3 text-center text-muted small">
+                                Cargando notificaciones...
+                            </div>
+                        </div>
+                    </div>
+                </li>
+                {% endif %}
                 <li class="nav-item dropdown">
                     <a class="nav-link dropdown-toggle d-flex align-items-center px-3" href="#" id="userDropdown"
                         role="button" data-bs-toggle="dropdown" aria-expanded="false">
@@ -2336,6 +2374,276 @@
     </script>
 
     <!-- PWA Registration loaded inline above -->
+
+    {% if current_user.is_authenticated and current_user.rol in ('Administrador', 'Bodega') %}
+    <script>
+        (function () {
+            const API_URL = "{{ url_for('admin.api_notificaciones_precios_personalizados') }}";
+            const KEY_SEEN = 'ferdel_pp_seen_v1';
+            const KEY_PUSHED = 'ferdel_pp_pushed_v1';
+            const POLL_MS = 30000;
+            let ultimasNotifs = [];
+
+            function escapeNotifHtml(str) {
+                return String(str ?? '')
+                    .replace(/&/g, '&amp;')
+                    .replace(/</g, '&lt;')
+                    .replace(/>/g, '&gt;')
+                    .replace(/"/g, '&quot;')
+                    .replace(/'/g, '&#39;');
+            }
+
+            function leerSet(key) {
+                try {
+                    const raw = localStorage.getItem(key);
+                    if (!raw) return null;
+                    const arr = JSON.parse(raw);
+                    return Array.isArray(arr) ? new Set(arr.map(Number)) : new Set();
+                } catch (_) {
+                    return new Set();
+                }
+            }
+
+            function guardarSet(key, setObj) {
+                try {
+                    const arr = Array.from(setObj).slice(-100);
+                    localStorage.setItem(key, JSON.stringify(arr));
+                } catch (_) { }
+            }
+
+            function actualizarBotonPermiso() {
+                const btn = document.getElementById('btnActivarNotifBrowser');
+                if (!btn) return;
+                if (typeof Notification === 'undefined') {
+                    btn.style.display = 'none';
+                    return;
+                }
+                if (Notification.permission === 'default') {
+                    btn.style.display = 'inline-block';
+                } else {
+                    btn.style.display = 'none';
+                }
+            }
+
+            function mostrarToastGlobal(item) {
+                let wrap = document.getElementById('ferdelGlobalNotifStack');
+                if (!wrap) {
+                    wrap = document.createElement('div');
+                    wrap.id = 'ferdelGlobalNotifStack';
+                    wrap.style.cssText = 'position: fixed; top: calc(var(--navbar-height, 60px) + 12px); right: 20px; z-index: 1090; display: flex; flex-direction: column; gap: 10px; width: min(370px, calc(100vw - 24px)); pointer-events: none;';
+                    document.body.appendChild(wrap);
+                }
+                const card = document.createElement('div');
+                card.className = 'alert alert-info alert-dismissible fade show mb-0 border-0';
+                card.style.cssText = 'pointer-events: auto; border-left: 4px solid #0284c7 !important; background: #ffffff; color: #0f172a; border-radius: 10px; box-shadow: 0 8px 24px rgba(15,23,42,0.16);';
+                const resumen = item.productos_resumen ? ` (${escapeNotifHtml(item.productos_resumen)})` : '';
+                card.innerHTML = `
+                    <div class="d-flex align-items-start gap-2">
+                        <i class="bi bi-tag-fill text-primary fs-5 mt-1"></i>
+                        <div class="flex-grow-1 small">
+                            <div class="fw-bold">Pedido #${Number(item.id_pedido)} con precio personalizado</div>
+                            <div class="text-muted">${escapeNotifHtml(item.cliente || 'Cliente')} · ${Number(item.productos_modificados || 1)} prod.${resumen}</div>
+                            ${item.url ? `<a href="${escapeNotifHtml(item.url)}" class="fw-semibold text-primary text-decoration-none d-inline-block mt-1">Ver pedido &rarr;</a>` : ''}
+                        </div>
+                        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Cerrar"></button>
+                    </div>
+                `;
+                wrap.prepend(card);
+                setTimeout(() => {
+                    if (card.parentNode) {
+                        card.classList.remove('show');
+                        setTimeout(() => card.remove(), 300);
+                    }
+                }, 8000);
+            }
+
+            function enviarNotificacionNavegador(item) {
+                if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+                const titulo = `Pedido #${item.id_pedido} con precio personalizado`;
+                const cuerpo = `${item.cliente || 'Cliente'} · ${item.productos_modificados || 1} producto(s) con precio modificado`;
+                const opciones = {
+                    body: cuerpo,
+                    icon: '/static/icon/icon-192.png',
+                    badge: '/static/icon/icon-192.png',
+                    tag: `ferdel-pp-${item.id_pedido}`,
+                    data: { url: item.url || '/admin/dashboard' }
+                };
+
+                if ('serviceWorker' in navigator) {
+                    navigator.serviceWorker.ready
+                        .then(reg => {
+                            if (reg && typeof reg.showNotification === 'function') {
+                                return reg.showNotification(titulo, opciones);
+                            }
+                            const n = new Notification(titulo, opciones);
+                            n.onclick = () => { window.focus(); if (item.url) window.location.href = item.url; };
+                        })
+                        .catch(() => {
+                            try {
+                                const n = new Notification(titulo, opciones);
+                                n.onclick = () => { window.focus(); if (item.url) window.location.href = item.url; };
+                            } catch (_) { }
+                        });
+                } else {
+                    try {
+                        const n = new Notification(titulo, opciones);
+                        n.onclick = () => { window.focus(); if (item.url) window.location.href = item.url; };
+                    } catch (_) { }
+                }
+            }
+
+            function renderizarCampana(notifs) {
+                ultimasNotifs = notifs || [];
+                const badge = document.getElementById('notifBellBadge');
+                const lista = document.getElementById('notifBellList');
+                const btnMarcar = document.getElementById('btnMarcarNotifVistas');
+                const seenSet = leerSet(KEY_SEEN) || new Set();
+
+                const noVistas = ultimasNotifs.filter(n => !seenSet.has(Number(n.id_pedido)));
+
+                if (badge) {
+                    if (noVistas.length > 0) {
+                        badge.textContent = noVistas.length > 99 ? '99+' : String(noVistas.length);
+                        badge.style.display = 'inline-block';
+                    } else {
+                        badge.style.display = 'none';
+                    }
+                }
+                if (btnMarcar) {
+                    btnMarcar.style.display = noVistas.length > 0 ? 'inline-block' : 'none';
+                }
+
+                if (!lista) return;
+                if (ultimasNotifs.length === 0) {
+                    lista.innerHTML = `
+                        <div class="p-4 text-center text-muted small">
+                            <i class="bi bi-check-circle fs-4 d-block mb-1 text-success"></i>
+                            Sin pedidos pendientes con precio personalizado
+                        </div>`;
+                    return;
+                }
+
+                lista.innerHTML = ultimasNotifs.map(item => {
+                    const esNueva = !seenSet.has(Number(item.id_pedido));
+                    const resumen = item.productos_resumen ? ` · ${escapeNotifHtml(item.productos_resumen)}` : '';
+                    return `
+                        <a href="${escapeNotifHtml(item.url || '#')}"
+                           class="dropdown-item py-2 px-3 border-bottom text-wrap ${esNueva ? 'bg-primary bg-opacity-10' : ''}"
+                           data-notif-pedido="${Number(item.id_pedido)}">
+                            <div class="d-flex justify-content-between align-items-center gap-2">
+                                <span class="fw-bold small text-dark">
+                                    ${esNueva ? '<span class="badge bg-primary me-1" style="font-size:0.65rem;">Nuevo</span>' : ''}
+                                    Pedido #${Number(item.id_pedido)}
+                                </span>
+                                <small class="text-muted" style="font-size:0.7rem;">${escapeNotifHtml(item.fecha_creacion || item.fecha || '')}</small>
+                            </div>
+                            <div class="small text-dark">${escapeNotifHtml(item.cliente || 'Cliente')}</div>
+                            <div class="text-muted" style="font-size:0.75rem;">
+                                ${Number(item.productos_modificados || 1)} prod. modificado(s)${resumen}
+                            </div>
+                        </a>`;
+                }).join('');
+
+                lista.querySelectorAll('[data-notif-pedido]').forEach(el => {
+                    el.addEventListener('click', function () {
+                        const pid = Number(this.getAttribute('data-notif-pedido'));
+                        const s = leerSet(KEY_SEEN) || new Set();
+                        s.add(pid);
+                        guardarSet(KEY_SEEN, s);
+                    });
+                });
+            }
+
+            function refrescar(forzarAlerta = false) {
+                return fetch(API_URL, { credentials: 'same-origin' })
+                    .then(r => (r.ok ? r.json() : null))
+                    .then(data => {
+                        if (!data || !data.success) return;
+                        const notifs = data.notificaciones || [];
+                        let pushedSet = leerSet(KEY_PUSHED);
+                        const esPrimeraVez = (pushedSet === null);
+                        if (esPrimeraVez) {
+                            pushedSet = new Set(notifs.map(n => Number(n.id_pedido)));
+                            guardarSet(KEY_PUSHED, pushedSet);
+                        } else {
+                            const nuevas = notifs.filter(n => !pushedSet.has(Number(n.id_pedido)));
+                            if (nuevas.length > 0) {
+                                nuevas.forEach(item => {
+                                    pushedSet.add(Number(item.id_pedido));
+                                    if (!forzarAlerta) {
+                                        mostrarToastGlobal(item);
+                                    }
+                                    enviarNotificacionNavegador(item);
+                                });
+                                guardarSet(KEY_PUSHED, pushedSet);
+                            }
+                        }
+                        renderizarCampana(notifs);
+                    })
+                    .catch(() => { });
+            }
+
+            function notificarInmediato(item) {
+                if (!item || !item.id_pedido) return;
+                const pushedSet = leerSet(KEY_PUSHED) || new Set();
+                pushedSet.add(Number(item.id_pedido));
+                guardarSet(KEY_PUSHED, pushedSet);
+                enviarNotificacionNavegador(item);
+                refrescar(true);
+            }
+
+            window.ferdelNotifManager = { refrescar, notificarInmediato };
+
+            document.addEventListener('DOMContentLoaded', function () {
+                actualizarBotonPermiso();
+
+                const btnActivar = document.getElementById('btnActivarNotifBrowser');
+                if (btnActivar) {
+                    btnActivar.addEventListener('click', function () {
+                        if (typeof Notification === 'undefined') return;
+                        Notification.requestPermission().then(perm => {
+                            actualizarBotonPermiso();
+                            if (perm === 'granted') {
+                                const opts = {
+                                    body: 'Recibirás alertas cuando se creen pedidos con precios personalizados.',
+                                    icon: '/static/icon/icon-192.png',
+                                    tag: 'ferdel-notif-activadas',
+                                    data: { url: window.location.pathname }
+                                };
+                                if ('serviceWorker' in navigator) {
+                                    navigator.serviceWorker.ready
+                                        .then(reg => reg && reg.showNotification ? reg.showNotification('Notificaciones FerDel activadas', opts) : new Notification('Notificaciones FerDel activadas', opts))
+                                        .catch(() => { try { new Notification('Notificaciones FerDel activadas', opts); } catch (_) { } });
+                                } else {
+                                    try { new Notification('Notificaciones FerDel activadas', opts); } catch (_) { }
+                                }
+                            }
+                        });
+                    });
+                }
+
+                const btnMarcar = document.getElementById('btnMarcarNotifVistas');
+                if (btnMarcar) {
+                    btnMarcar.addEventListener('click', function () {
+                        const s = leerSet(KEY_SEEN) || new Set();
+                        ultimasNotifs.forEach(n => s.add(Number(n.id_pedido)));
+                        guardarSet(KEY_SEEN, s);
+                        renderizarCampana(ultimasNotifs);
+                    });
+                }
+
+                refrescar();
+                setInterval(() => {
+                    if (!document.hidden) refrescar();
+                }, POLL_MS);
+
+                document.addEventListener('visibilitychange', function () {
+                    if (!document.hidden) refrescar();
+                });
+            });
+        })();
+    </script>
+    {% endif %}
 
     {% block extra_js %}{% endblock %}
     {% block scripts %}{% endblock %}

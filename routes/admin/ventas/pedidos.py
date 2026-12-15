@@ -7,7 +7,8 @@ from flask_login import current_user
 from datetime import date, datetime, time, timedelta
 from config.database import get_db_cursor
 from auth.decorators import admin_required, admin_or_bodega_required
-from helpers.bitacora import bitacora_decorator
+from helpers.bitacora import bitacora_decorator, registrar_bitacora
+from helpers.notificaciones_pedidos import obtener_pedidos_precio_personalizado
 from .. import admin_bp
 from ..utils import get_empresa_id
 
@@ -116,24 +117,17 @@ def nuevo_pedido():
             # Obtener perfiles disponibles para mostrar en el selector si es necesario
             perfiles = ['Ruta', 'Mayorista', 'Mercado', 'Especial']
 
-            # Si se pasa un cliente específico, obtener sus datos dentro de la empresa
+            # Si se pasa un cliente específico, buscarlo en memoria sin repetir consulta a BD
             cliente_seleccionado = None
             if cliente_id:
-                sql_cliente = """
-                SELECT
-                    ID_Cliente,
-                    Nombre,
-                    Telefono,
-                    Direccion,
-                    RUC_CEDULA,
-                    tipo_cliente,
-                    perfil_cliente,
-                    ID_Ruta
-                FROM clientes
-                WHERE ID_Cliente = %s AND Estado = 'ACTIVO' AND ID_Empresa = %s
-                """
-                cursor.execute(sql_cliente, (cliente_id, id_empresa))
-                cliente_seleccionado = cursor.fetchone()
+                try:
+                    cliente_id_int = int(cliente_id)
+                    cliente_seleccionado = next(
+                        (c for c in clientes if int(c['ID_Cliente']) == cliente_id_int),
+                        None
+                    )
+                except (ValueError, TypeError):
+                    cliente_seleccionado = None
 
             # Definir opciones de prioridad
             prioridades = ['Urgente', 'Normal', 'Bajo']
@@ -182,10 +176,23 @@ def crear_pedido():
         except (ValueError, TypeError):
             return jsonify({'success': False, 'message': 'Identificador de cliente inválido'}), 400
 
-        fecha = data.get('fecha')
-        tipo_entrega = data.get('tipo_entrega', 'Retiro en local')
-        prioridad = data.get('prioridad', 'Normal')
-        observacion = data.get('observacion', '')
+        fecha_raw = (data.get('fecha') or '').strip()
+        if not fecha_raw:
+            return jsonify({'success': False, 'message': 'La fecha del pedido es requerida'}), 400
+        try:
+            fecha = datetime.strptime(fecha_raw, '%Y-%m-%d').strftime('%Y-%m-%d')
+        except (ValueError, TypeError):
+            return jsonify({'success': False, 'message': 'La fecha del pedido no tiene un formato válido (YYYY-MM-DD)'}), 400
+
+        tipo_entrega = (data.get('tipo_entrega') or 'Retiro en local').strip()
+        if tipo_entrega not in ('Retiro en local', 'Entrega a domicilio'):
+            tipo_entrega = 'Retiro en local'
+
+        prioridad = (data.get('prioridad') or 'Normal').strip()
+        if prioridad not in ('Urgente', 'Normal', 'Bajo'):
+            prioridad = 'Normal'
+
+        observacion = (data.get('observacion') or '').strip()
 
         # Validar formato, cantidades > 0 y precios de TODAS las líneas antes de cualquier INSERT
         lineas_parseadas = []
@@ -229,6 +236,7 @@ def crear_pedido():
             sql_cliente = """
             SELECT
                 ID_Cliente,
+                Nombre,
                 tipo_cliente,
                 perfil_cliente
             FROM clientes
@@ -247,58 +255,71 @@ def crear_pedido():
             if not cursor.fetchone():
                 return jsonify({'success': False, 'message': 'Empresa no encontrada'}), 400
 
-            # Validar TODOS los productos y stock agregado ANTES de insertar la cabecera del pedido
-            productos_info_map = {}
-            for prod_id, cantidad_agregada in totales_por_producto.items():
-                cursor.execute("""
-                    SELECT
-                        ID_Producto,
-                        Descripcion,
-                        Precio_Mercado,
-                        Precio_Mayorista,
-                        Precio_Ruta
-                    FROM productos
-                    WHERE ID_Producto = %s AND LOWER(Estado) = 'activo' AND ID_Empresa = %s
-                """, (prod_id, id_empresa))
-                producto_info = cursor.fetchone()
+            # Validar TODOS los productos y stock agregado en UNA SOLA consulta (elimina N+1)
+            prod_ids_unicos = sorted(totales_por_producto.keys())
+            placeholders_prod = ','.join(['%s'] * len(prod_ids_unicos))
+            cursor.execute(f"""
+                SELECT
+                    p.ID_Producto,
+                    p.Descripcion,
+                    p.Precio_Mercado,
+                    p.Precio_Mayorista,
+                    p.Precio_Ruta,
+                    COALESCE(SUM(CASE
+                        WHEN b.ID_Empresa = %s AND LOWER(b.Estado) = 'activa' THEN ib.Existencias
+                        ELSE 0
+                    END), 0) AS Stock_Total
+                FROM productos p
+                LEFT JOIN inventario_bodega ib ON p.ID_Producto = ib.ID_Producto
+                LEFT JOIN bodegas b ON ib.ID_Bodega = b.ID_Bodega
+                WHERE p.ID_Producto IN ({placeholders_prod})
+                  AND LOWER(p.Estado) = 'activo'
+                  AND p.ID_Empresa = %s
+                GROUP BY p.ID_Producto, p.Descripcion, p.Precio_Mercado, p.Precio_Mayorista, p.Precio_Ruta
+            """, (id_empresa, *prod_ids_unicos, id_empresa))
 
+            productos_info_map = {int(row['ID_Producto']): row for row in (cursor.fetchall() or [])}
+
+            for prod_id, cantidad_agregada in totales_por_producto.items():
+                producto_info = productos_info_map.get(prod_id)
                 if not producto_info:
                     return jsonify({
                         'success': False,
                         'message': f"Producto {nombres_por_producto[prod_id]} no encontrado o inactivo"
                     }), 400
 
-                stock_total = _obtener_stock_producto_empresa(cursor, prod_id, id_empresa)
+                stock_total = Decimal(str(producto_info['Stock_Total'] or 0))
                 if stock_total < cantidad_agregada:
                     return jsonify({
                         'success': False,
-                        'message': f"Stock insuficiente para {producto_info['Descripcion']}. Disponible: {float(stock_total):g}, solicitado: {float(cantidad_agregada):g}"
+                        'message': f"No hay disponibilidad suficiente para {producto_info['Descripcion']} con la cantidad solicitada ({float(cantidad_agregada):g})."
                     }), 400
-
-                productos_info_map[prod_id] = producto_info
 
             # Validar y calcular precios y subtotales para todas las líneas antes del INSERT
             detalles_validados = []
+            productos_precio_personalizado = []
             for linea in lineas_parseadas:
                 producto_info = productos_info_map[linea['id']]
+                if perfil_cliente == 'Ruta':
+                    precio_catalogo = Decimal(str(producto_info['Precio_Ruta'] or 0))
+                elif perfil_cliente == 'Mayorista':
+                    precio_catalogo = Decimal(str(producto_info['Precio_Mayorista'] or 0))
+                else:
+                    precio_catalogo = Decimal(str(producto_info['Precio_Mercado'] or 0))
+
                 if linea['precio_enviado'] > 0:
                     precio_unitario = linea['precio_enviado']
-                elif perfil_cliente == 'Ruta':
-                    precio_unitario = Decimal(str(producto_info['Precio_Ruta'] or 0))
-                elif perfil_cliente == 'Mayorista':
-                    precio_unitario = Decimal(str(producto_info['Precio_Mayorista'] or 0))
-                elif perfil_cliente == 'Mercado':
-                    precio_unitario = Decimal(str(producto_info['Precio_Mercado'] or 0))
-                elif perfil_cliente == 'Especial':
-                    precio_unitario = Decimal(str(producto_info['Precio_Mercado'] or 0))
                 else:
-                    precio_unitario = Decimal(str(producto_info['Precio_Mercado'] or 0))
+                    precio_unitario = precio_catalogo
 
                 if precio_unitario <= 0:
                     return jsonify({
                         'success': False,
                         'message': f"El producto {producto_info['Descripcion']} no tiene precio válido para el perfil {perfil_cliente}"
                     }), 400
+
+                if abs(precio_unitario - precio_catalogo) >= Decimal('0.01'):
+                    productos_precio_personalizado.append(producto_info['Descripcion'])
 
                 detalles_validados.append({
                     'id': linea['id'],
@@ -333,23 +354,34 @@ def crear_pedido():
             )
             VALUES (%s, %s, %s, %s, %s)
             """
-            for det in detalles_validados:
-                cursor.execute(sql_detalle, (
-                    pedido_id,
-                    det['id'],
-                    det['precio_unitario'],
-                    det['cantidad'],
-                    det['subtotal']
-                ))
+            cursor.executemany(sql_detalle, [
+                (pedido_id, det['id'], det['precio_unitario'], det['cantidad'], det['subtotal'])
+                for det in detalles_validados
+            ])
 
             redirect_url = url_for('admin.ver_pedido', id_pedido=pedido_id)
+            cliente_nombre = cliente.get('Nombre') or f'Cliente #{cliente_id}'
+            tiene_precio_personalizado = len(productos_precio_personalizado) > 0
+
+            if tiene_precio_personalizado:
+                try:
+                    registrar_bitacora(
+                        id_usuario=user,
+                        modulo='PEDIDOS_PRECIO_PERSONALIZADO',
+                        accion=f"Pedido #{pedido_id} ({cliente_nombre}): {len(productos_precio_personalizado)} prod. con precio personalizado"
+                    )
+                except Exception:
+                    logger.warning("No se pudo registrar alerta de precio personalizado en bitácora para pedido %s", pedido_id)
 
             return jsonify({
                 'success': True,
                 'message': 'Pedido creado exitosamente',
                 'pedido_id': pedido_id,
                 'redirect_url': redirect_url,
-                'perfil_cliente': perfil_cliente
+                'perfil_cliente': perfil_cliente,
+                'cliente_nombre': cliente_nombre,
+                'tiene_precio_personalizado': tiene_precio_personalizado,
+                'productos_precio_personalizado': len(productos_precio_personalizado)
             })
 
     except Exception:
@@ -2660,35 +2692,54 @@ def api_ultima_factura_productos(id_cliente):
                     df.ID_Producto AS id,
                     p.Descripcion AS nombre,
                     p.COD_Producto AS codigo,
-                    df.Cantidad AS cantidad,
-                    df.Costo AS precio,
+                    SUM(df.Cantidad) AS cantidad,
+                    MAX(df.Costo) AS precio,
+                    p.Precio_Mercado,
+                    p.Precio_Mayorista,
+                    p.Precio_Ruta,
                     COALESCE(um.Abreviatura, um.Descripcion, 'Unidad') AS unidad,
-                    COALESCE((
-                        SELECT SUM(ib.Existencias)
-                        FROM inventario_bodega ib
-                        INNER JOIN bodegas b ON ib.ID_Bodega = b.ID_Bodega
-                        WHERE ib.ID_Producto = p.ID_Producto
-                          AND b.ID_Empresa = %s
-                          AND (LOWER(b.Estado) IN ('activa', 'activo') OR b.Estado = 1)
-                    ), 0) AS stock
+                    COALESCE(stk.stock, 0) AS stock
                 FROM detalle_facturacion df
                 INNER JOIN productos p ON df.ID_Producto = p.ID_Producto
                 LEFT JOIN unidades_medida um ON p.Unidad_Medida = um.ID_Unidad
+                LEFT JOIN (
+                    SELECT ib.ID_Producto, SUM(ib.Existencias) AS stock
+                    FROM inventario_bodega ib
+                    INNER JOIN bodegas b ON ib.ID_Bodega = b.ID_Bodega
+                    WHERE b.ID_Empresa = %s
+                      AND LOWER(b.Estado) = 'activa'
+                    GROUP BY ib.ID_Producto
+                ) stk ON stk.ID_Producto = p.ID_Producto
                 WHERE df.ID_Factura = %s
                   AND p.ID_Empresa = %s
+                  AND LOWER(p.Estado) = 'activo'
+                GROUP BY
+                    df.ID_Producto, p.Descripcion, p.COD_Producto,
+                    p.Precio_Mercado, p.Precio_Mayorista, p.Precio_Ruta,
+                    um.Abreviatura, um.Descripcion, stk.stock
+                HAVING stock > 0
+                ORDER BY p.Descripcion
             """, (id_empresa, factura['ID_Factura'], id_empresa))
             productos = cursor.fetchall()
 
             productos_formateados = []
             for prod in productos:
+                stock_disp = float(prod['stock'] or 0)
+                cant_orig = float(prod['cantidad'] or 0)
+                cantidad_segura = round(min(cant_orig, stock_disp), 2) if cant_orig > 0 else min(1.0, stock_disp)
+                precio_fact = float(prod['precio'] or 0)
+                if precio_fact <= 0:
+                    precio_fact = float(prod['Precio_Mercado'] or prod['Precio_Mayorista'] or prod['Precio_Ruta'] or 0)
+                if cantidad_segura <= 0 or precio_fact <= 0:
+                    continue
                 productos_formateados.append({
                     'id': int(prod['id']),
                     'nombre': prod['nombre'],
                     'codigo': prod['codigo'] or '',
-                    'cantidad': float(prod['cantidad'] or 0),
-                    'precio': float(prod['precio'] or 0),
+                    'cantidad': cantidad_segura,
+                    'precio': precio_fact,
                     'unidad': prod['unidad'] or 'Unidad',
-                    'stock': float(prod['stock'] or 0)
+                    'stock': stock_disp
                 })
 
             return jsonify({
@@ -2706,6 +2757,33 @@ def api_ultima_factura_productos(id_cliente):
             'success': False,
             'message': 'Error al obtener productos de la última factura del cliente',
             'productos': []
+        }), 500
+
+
+@admin_bp.route('/api/notificaciones/precios-personalizados')
+@admin_or_bodega_required
+def api_notificaciones_precios_personalizados():
+    """Devuelve pedidos activos que contienen precios personalizados para la campanita y notificaciones PWA."""
+    try:
+        id_empresa = get_empresa_id()
+        pedidos_custom = obtener_pedidos_precio_personalizado(id_empresa, limit=15)
+        notificaciones = []
+        for item in pedidos_custom:
+            notificaciones.append({
+                **item,
+                'url': url_for('admin.ver_pedido', id_pedido=item['id_pedido'])
+            })
+        return jsonify({
+            'success': True,
+            'total': len(notificaciones),
+            'notificaciones': notificaciones
+        })
+    except Exception:
+        logger.exception("Error en api_notificaciones_precios_personalizados")
+        return jsonify({
+            'success': False,
+            'total': 0,
+            'notificaciones': []
         }), 500
 
 

@@ -664,12 +664,17 @@
         background-color: #cbd5e1;
         color: #000000;
     }
+
+    /* Ocultar precios por defecto hasta que el usuario active el interruptor */
+    .modo-sin-precios .col-precio {
+        display: none !important;
+    }
 </style>
 <link rel="stylesheet" href="{{ url_for('static', filename='css/pedidos_form.css') }}">
 {% endblock %}
 
 {% block content %}
-<div class="container-fluid py-3 py-md-4 px-2 px-md-3 fade-in-up">
+<div id="pedidoWrapper" class="container-fluid py-3 py-md-4 px-2 px-md-3 fade-in-up modo-sin-precios">
     <!-- Encabezado -->
     <div class="historial-header d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
         <div>
@@ -679,7 +684,7 @@
             <p class="text-muted small mb-0">Genere un nuevo pedido individual para un cliente específico</p>
             <div class="alert alert-primary mt-2 mb-0 bg-primary bg-opacity-10 text-primary border border-primary border-opacity-20">
                 <i class="fas fa-info-circle me-2"></i>
-                <strong>Pedido Individual:</strong> Asignado a un cliente específico. El precio se calcula según el perfil del cliente (Ruta, Mayorista, Mercado o Especial).
+                <strong>Pedido Individual:</strong> Asignado a un cliente específico. Los precios se aplican automáticamente según el perfil del cliente y permanecen ocultos salvo que actives <em>Mostrar / modificar precios</em>.
             </div>
         </div>
         <div class="d-flex gap-2 flex-wrap">
@@ -692,7 +697,7 @@
         </div>
     </div>
     
-    <form id="formPedido">
+    <form id="formPedido" data-no-prevent-double="true" novalidate>
         <div class="row g-4">
             <!-- PANEL IZQUIERDO: Datos del Cliente y del Pedido -->
             <div class="col-lg-4 col-md-5">
@@ -751,7 +756,7 @@
                             <div class="cliente-info-item">
                                 <span class="cliente-info-label"><i class="fas fa-chart-line me-1"></i> Perfil:</span>
                                 <span id="clientePerfil" class="badge bg-info"></span>
-                                <span id="tipoPrecio" class="badge bg-success ms-1"></span>
+                                <span id="tipoPrecio" class="badge bg-success ms-1 col-precio"></span>
                             </div>
                         </div>
                     </div>
@@ -769,15 +774,26 @@
                                    value="{{ now.strftime('%Y-%m-%d') }}">
                         </div>
                         <div class="mb-3">
-                            <label class="form-label fw-bold">Empresa <span class="text-danger">*</span></label>
-                            <select id="selectEmpresa" class="form-select" required>
-                                <option value="">Seleccione empresa...</option>
-                                {% for empresa in empresas %}
-                                <option value="{{ empresa.ID_Empresa }}">
-                                    {{ empresa.Nombre_Empresa }}
-                                </option>
-                                {% endfor %}
-                            </select>
+                            <label class="form-label fw-bold">Empresa</label>
+                            {% set empresa_default = empresas[0] if empresas else none %}
+                            <input type="hidden" id="selectEmpresa" value="{{ empresa_default.ID_Empresa if empresa_default else session.get('id_empresa', 1) }}">
+                            <div class="form-control bg-light d-flex align-items-center justify-content-between" style="background-color: #f8fafc !important;">
+                                <span id="empresaNombreTexto" class="fw-semibold text-dark">
+                                    <i class="fas fa-building text-success me-2"></i>{{ empresa_default.Nombre_Empresa if empresa_default else 'FerDel' }}
+                                </span>
+                                <span class="badge bg-success bg-opacity-10 text-success border border-success border-opacity-25">Predeterminada</span>
+                            </div>
+                        </div>
+                        <div class="mb-3 p-2 rounded border" style="background: #f8fafc; border-color: #cbd5e1 !important;">
+                            <div class="form-check form-switch mb-0">
+                                <input class="form-check-input" type="checkbox" id="toggleMostrarPrecios">
+                                <label class="form-check-label small fw-bold text-dark" for="toggleMostrarPrecios" style="cursor: pointer;">
+                                    <i class="fas fa-tag text-success me-1"></i>Mostrar / modificar precios
+                                </label>
+                            </div>
+                            <small class="text-muted d-block mt-1" style="font-size: 0.74rem;">
+                                Los precios están ocultos por defecto. Activa esta opción solo si necesitas visualizar o editar el precio de algún producto.
+                            </small>
                         </div>
                         <div class="row g-3 mb-3">
                             <div class="col-md-6 col-12">
@@ -812,7 +828,7 @@
                                         <i class="fas fa-exclamation-triangle"></i>
                                     </div>
                                     <div class="flex-grow-1 small">
-                                        <strong>Pedido Urgente:</strong> Tendrá prioridad en entrega. Asegúrese de contar con stock.
+                                        <strong>Pedido Urgente:</strong> Tendrá prioridad en entrega.
                                     </div>
                                 </div>
                             </div>
@@ -838,27 +854,8 @@
                 </div>
             </div>
 
-            <!-- PANEL DERECHO: Búsqueda y Selección de Productos -->
+            <!-- PANEL DERECHO: Catálogo y Selección de Productos -->
             <div class="col-lg-8 col-md-7">
-                <!-- Búsqueda rápida de productos -->
-                <div class="card-custom mb-4">
-                    <div class="card-header-custom">
-                        <h5><i class="fas fa-search me-2"></i>Búsqueda Rápida de Productos</h5>
-                    </div>
-                    <div class="card-body p-3">
-                        <div class="input-group">
-                            <input type="text" id="buscarProducto" class="form-control" 
-                                   placeholder="Buscar producto por nombre o código..."
-                                   disabled>
-                            <button class="btn btn-outline-secondary" type="button" 
-                                    id="btnBuscarProducto" disabled>
-                                <i class="fas fa-search me-1"></i> Buscar
-                            </button>
-                        </div>
-                        <div id="resultadosBusqueda" class="mt-2" style="display: none;"></div>
-                    </div>
-                </div>
-
                 <!-- Productos y Categorías -->
                 <div class="card-custom mb-4">
                     <div class="card-header-custom">
@@ -893,9 +890,14 @@
                 <div class="card-custom mb-4">
                     <div class="card-header-custom d-flex justify-content-between align-items-center flex-wrap gap-2">
                         <h5 class="mb-0"><i class="fas fa-shopping-basket me-2"></i>Productos Seleccionados</h5>
-                        <div>
-                            <span id="contadorProductos" class="badge bg-primary me-2">0 productos</span>
-                            <span id="indicadorTotal" class="badge bg-success">Total: C$ 0.00</span>
+                        <div class="d-flex align-items-center flex-wrap gap-2">
+                            <span id="contadorProductos" class="badge bg-primary">0 productos</span>
+                            <span id="indicadorTotal" class="badge bg-success col-precio">Total: C$ 0.00</span>
+                            <button type="button" class="btn btn-sm btn-outline-primary" id="btnPrecioPersonalizado"
+                                    onclick="abrirModalPrecioPersonalizado()" disabled
+                                    title="Implementar un precio definido manualmente">
+                                <i class="fas fa-tag me-1"></i> Precio personalizado
+                            </button>
                         </div>
                     </div>
                     <div class="card-body p-3">
@@ -905,10 +907,10 @@
                                     <tr>
                                         <th width="40">#</th>
                                         <th>Producto</th>
-                                        <th width="110">Tipo Precio</th>
-                                        <th width="130">Precio Unitario</th>
+                                        <th width="110" class="col-precio">Tipo Precio</th>
+                                        <th width="130" class="col-precio">Precio Unitario</th>
                                         <th width="150">Cantidad</th>
-                                        <th width="130">Subtotal</th>
+                                        <th width="130" class="col-precio">Subtotal</th>
                                         <th width="150">Acciones</th>
                                     </tr>
                                 </thead>
@@ -920,7 +922,7 @@
                                         </td>
                                     </tr>
                                 </tbody>
-                                <tfoot id="tfootTotales" style="display: none;">
+                                <tfoot id="tfootTotales" class="col-precio" style="display: none;">
                                     <tr style="background-color: #ecfdf5 !important; border-top: 2px solid #a7f3d0;">
                                         <td colspan="5" class="text-end fw-bold fs-6 text-dark py-3">TOTAL PEDIDO:</td>
                                         <td class="fw-bold fs-5 py-3" style="color: #065f46 !important; font-weight: 800;" id="totalPedido">C$ 0.00</td>
@@ -936,33 +938,81 @@
     </form>
 </div>
 
-<!-- Modal para ver stock detallado -->
-<div class="modal fade" id="modalStockDetalle" tabindex="-1">
-    <div class="modal-dialog modal-lg modal-dialog-centered">
+<!-- Modal para definir precio personalizado -->
+<div class="modal fade" id="modalPrecioPersonalizado" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
         <div class="modal-content">
             <div class="modal-header">
                 <h5 class="modal-title">
-                    <i class="fas fa-warehouse me-2"></i>Stock Disponible por Bodega
+                    <i class="fas fa-tag text-primary me-2"></i>Definir Precio Personalizado
                 </h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
             </div>
             <div class="modal-body">
-                <h6 id="modalProductoNombre" class="mb-3"></h6>
-                <div id="contenidoStock" class="text-center">
-                    <div class="spinner-border text-primary" role="status">
-                        <span class="visually-hidden">Cargando...</span>
+                <p class="text-muted small mb-3">
+                    Ingresa el precio unitario que deseas aplicar sin necesidad de mostrar los precios de catálogo.
+                </p>
+                <div class="mb-3">
+                    <label for="selectProductoPrecioPersonalizado" class="form-label fw-bold">Aplicar a:</label>
+                    <select id="selectProductoPrecioPersonalizado" class="form-select"></select>
+                </div>
+                <div class="mb-2">
+                    <label for="inputPrecioPersonalizado" class="form-label fw-bold">
+                        Nuevo precio unitario (C$) <span class="text-danger">*</span>
+                    </label>
+                    <div class="input-group">
+                        <span class="input-group-text fw-bold">C$</span>
+                        <input type="number" id="inputPrecioPersonalizado" class="form-control fw-bold"
+                               step="0.01" min="0.01" placeholder="Ej. 150.00">
                     </div>
+                </div>
+                <div id="bloqueRestaurarPrecio" class="mt-3" style="display: none;">
+                    <button type="button" class="btn btn-sm btn-outline-secondary" id="btnRestaurarPrecioOriginal">
+                        <i class="fas fa-undo me-1"></i> Restaurar precio predeterminado
+                    </button>
                 </div>
             </div>
             <div class="modal-footer">
-                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cerrar</button>
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">
+                    <i class="fas fa-times me-1"></i> Cancelar
+                </button>
+                <button type="button" class="btn btn-primary" id="btnAplicarPrecioPersonalizado">
+                    <i class="fas fa-check me-1"></i> Aplicar precio
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Modal para confirmar eliminación de producto -->
+<div class="modal fade" id="modalConfirmarEliminarProducto" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-sm">
+        <div class="modal-content border-0 shadow">
+            <div class="modal-header bg-danger bg-opacity-10 border-bottom-0">
+                <h6 class="modal-title fw-bold text-danger">
+                    <i class="fas fa-trash-alt me-2"></i>Quitar producto
+                </h6>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body py-3">
+                <p class="mb-0 small text-dark">
+                    ¿Deseas quitar <strong id="nombreProductoEliminar"></strong> del pedido?
+                </p>
+            </div>
+            <div class="modal-footer border-top-0 pt-0">
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-dismiss="modal">
+                    Cancelar
+                </button>
+                <button type="button" class="btn btn-sm btn-danger" id="btnConfirmarEliminarProducto">
+                    <i class="fas fa-trash me-1"></i>Sí, quitar
+                </button>
             </div>
         </div>
     </div>
 </div>
 
 <!-- Modal para confirmar -->
-<div class="modal fade" id="modalConfirmacion" tabindex="-1">
+<div class="modal fade modo-sin-precios" id="modalConfirmacion" tabindex="-1">
     <div class="modal-dialog modal-lg modal-dialog-centered">
         <div class="modal-content">
             <div class="modal-header">
@@ -994,15 +1044,15 @@
                                 <tr>
                                     <th>Producto</th>
                                     <th class="text-center">Cantidad</th>
-                                    <th class="text-end">Precio Unit.</th>
-                                    <th class="text-center">Tipo Precio</th>
-                                    <th class="text-end">Subtotal</th>
+                                    <th class="text-end col-precio">Precio Unit.</th>
+                                    <th class="text-center col-precio">Tipo Precio</th>
+                                    <th class="text-end col-precio">Subtotal</th>
                                 </tr>
                             </thead>
                             <tbody id="tbodyResumenProductos">
                                 <!-- Aquí se cargarán los productos -->
                             </tbody>
-                            <tfoot>
+                            <tfoot class="col-precio">
                                 <tr style="background-color: #ecfdf5 !important; border-top: 2px solid #a7f3d0;">
                                     <td colspan="4" class="text-end fw-bold text-dark py-2">TOTAL:</td>
                                     <td class="text-end fw-bold py-2 fs-6" style="color: #065f46 !important;" id="totalResumen">C$ 0.00</td>
@@ -1031,6 +1081,11 @@
 let productosSeleccionados = [];
 let tipoClienteActual = null;
 let perfilClienteActual = null;
+let mostrarPrecios = false;
+let ultimaFacturaReqId = 0;
+let indiceProductoAEliminar = null;
+const cacheProductosCategoria = new Map();
+const productosCatalogoMap = new Map();
 
 // ============================================
 // URLs DE API - Generadas con url_for
@@ -1038,11 +1093,32 @@ let perfilClienteActual = null;
 const API_URLS = {
     categoriasVisibles: "{{ url_for('admin.obtener_categorias_visibles') }}",
     productosCategoria: "{{ url_for('admin.obtener_productos_categoria') }}",
-    buscarProductos: "{{ url_for('admin.buscar_productos') }}",
-    stockProducto: "{{ url_for('admin.obtener_stock_producto', producto_id=999999) }}".replace('999999', ''),
+    ultimaFactura: "{{ url_for('admin.api_ultima_factura_productos', id_cliente=999999) }}",
     crearPedido: "{{ url_for('admin.crear_pedido') }}",
     verPedido: "{{ url_for('admin.ver_pedido', id_pedido=999999) }}".replace('999999', '')
 };
+
+function escapeHtml(str) {
+    return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function redondear2(num) {
+    return Math.round((Number(num) + Number.EPSILON) * 100) / 100;
+}
+
+function sincronizarModoPrecios() {
+    const toggle = document.getElementById('toggleMostrarPrecios');
+    mostrarPrecios = Boolean(toggle && toggle.checked);
+    ['pedidoWrapper', 'modalConfirmacion'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.classList.toggle('modo-sin-precios', !mostrarPrecios);
+    });
+}
 
 // ============================================
 // FUNCIONES DE UTILIDAD
@@ -1127,22 +1203,6 @@ document.addEventListener('DOMContentLoaded', function() {
         });
     }
     
-    const btnBuscar = document.getElementById('btnBuscarProducto');
-    const inputBuscar = document.getElementById('buscarProducto');
-    
-    if (btnBuscar) {
-        btnBuscar.addEventListener('click', buscarProductos);
-    }
-    
-    if (inputBuscar) {
-        inputBuscar.addEventListener('keypress', function(e) {
-            if (e.key === 'Enter') {
-                e.preventDefault();
-                buscarProductos();
-            }
-        });
-    }
-    
     const selectEmpresa = document.getElementById('selectEmpresa');
     const fechaPedido = document.getElementById('fechaPedido');
     const selectTipoEntrega = document.getElementById('selectTipoEntrega');
@@ -1150,14 +1210,6 @@ document.addEventListener('DOMContentLoaded', function() {
     if (selectEmpresa) selectEmpresa.addEventListener('change', validarFormulario);
     if (fechaPedido) fechaPedido.addEventListener('change', validarFormulario);
     if (selectTipoEntrega) selectTipoEntrega.addEventListener('change', validarFormulario);
-    
-    const modalStock = document.getElementById('modalStockDetalle');
-    if (modalStock) {
-        modalStock.addEventListener('hidden.bs.modal', function() {
-            document.getElementById('contenidoStock').innerHTML = 
-                '<div class="spinner-border text-primary" role="status"><span class="visually-hidden">Cargando...</span></div>';
-        });
-    }
     
     const modalConfirmacion = document.getElementById('modalConfirmacion');
     if (modalConfirmacion) {
@@ -1188,7 +1240,39 @@ document.addEventListener('DOMContentLoaded', function() {
             guardarPedido();
         });
     }
-    
+
+    const togglePrecios = document.getElementById('toggleMostrarPrecios');
+    if (togglePrecios) {
+        togglePrecios.addEventListener('change', sincronizarModoPrecios);
+    }
+    sincronizarModoPrecios();
+
+    const btnAplicarPrecio = document.getElementById('btnAplicarPrecioPersonalizado');
+    if (btnAplicarPrecio) {
+        btnAplicarPrecio.addEventListener('click', aplicarPrecioPersonalizadoDesdeModal);
+    }
+    const btnRestaurarPrecio = document.getElementById('btnRestaurarPrecioOriginal');
+    if (btnRestaurarPrecio) {
+        btnRestaurarPrecio.addEventListener('click', restaurarPrecioOriginalDesdeModal);
+    }
+    const btnConfirmarEliminar = document.getElementById('btnConfirmarEliminarProducto');
+    if (btnConfirmarEliminar) {
+        btnConfirmarEliminar.addEventListener('click', confirmarEliminarProducto);
+    }
+    const selectProdPrecio = document.getElementById('selectProductoPrecioPersonalizado');
+    if (selectProdPrecio) {
+        selectProdPrecio.addEventListener('change', actualizarEstadoModalPrecioPersonalizado);
+    }
+    const inputPrecioPers = document.getElementById('inputPrecioPersonalizado');
+    if (inputPrecioPers) {
+        inputPrecioPers.addEventListener('keydown', function(e) {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                aplicarPrecioPersonalizadoDesdeModal();
+            }
+        });
+    }
+
     actualizarContadorProductos();
     validarFormulario();
 });
@@ -1210,7 +1294,6 @@ function procesarClienteSeleccionado() {
     
     if (!option || !option.value) {
         ocultarInfoCliente();
-        deshabilitarBusquedaProductos();
         limpiarCategorias();
         productosSeleccionados = [];
         actualizarTablaProductos();
@@ -1225,7 +1308,6 @@ function procesarClienteSeleccionado() {
     perfilClienteActual = perfil;
     
     mostrarInfoCliente(option);
-    habilitarBusquedaProductos();
     cargarCategoriasDisponibles(tipoClienteActual);
     
     productosSeleccionados = [];
@@ -1237,36 +1319,49 @@ function procesarClienteSeleccionado() {
 
 function cargarProductosUltimaFactura(clienteId) {
     if (!clienteId) return;
-    fetch(`/admin/api/clientes/${clienteId}/ultima-factura-productos`)
-        .then(response => response.json())
+    const reqId = ++ultimaFacturaReqId;
+    const url = API_URLS.ultimaFactura.replace('999999', encodeURIComponent(clienteId));
+
+    fetch(url)
+        .then(response => response.ok ? response.json() : Promise.reject(new Error(`HTTP ${response.status}`)))
         .then(data => {
+            if (reqId !== ultimaFacturaReqId) return;
             if (!data.success || !data.productos || data.productos.length === 0) {
                 return;
             }
             const select = document.getElementById('selectCliente');
             if (!select || select.value !== String(clienteId)) return;
+            // No sobreescribir si el usuario ya agregó productos manualmente mientras cargaba
+            if (productosSeleccionados.length > 0) return;
 
             productosSeleccionados = data.productos.map(p => {
-                const cantidad = p.cantidad > 0 ? p.cantidad : 1;
-                const precio = p.precio > 0 ? p.precio : 0;
+                const stock = Number(p.stock) || 0;
+                const cantidad = redondear2(Math.min(p.cantidad > 0 ? Number(p.cantidad) : 1, stock));
+                const precio = redondear2(p.precio > 0 ? Number(p.precio) : 0);
                 return {
-                    id: p.id,
+                    id: Number(p.id),
                     nombre: p.nombre,
                     codigo: p.codigo || '',
                     precio: precio,
+                    precioOriginal: precio,
+                    precioPersonalizado: false,
                     cantidad: cantidad,
-                    stock: p.stock || 0,
+                    stock: stock,
                     unidad: p.unidad || 'Unidad',
-                    subtotal: precio * cantidad,
+                    subtotal: redondear2(precio * cantidad),
                     tipoPrecio: 'Última Factura',
-                    tipoPrecioClase: 'badge-info'
+                    tipoPrecioOriginal: 'Última Factura',
+                    tipoPrecioClase: 'badge-info',
+                    tipoPrecioClaseOriginal: 'badge-info'
                 };
-            });
+            }).filter(p => p.cantidad > 0 && p.stock > 0);
+
+            if (productosSeleccionados.length === 0) return;
 
             actualizarTablaProductos();
             validarFormulario();
             const numFactura = data.factura && data.factura.numero ? ` #${data.factura.numero}` : '';
-            showToast('info', 'Última factura cargada', `Se cargaron ${productosSeleccionados.length} productos de la factura${numFactura} con sus precios facturados.`);
+            showToast('info', 'Última factura cargada', `Se precargaron ${productosSeleccionados.length} productos de la factura${numFactura}.`);
         })
         .catch(err => {
             console.error('Error al cargar productos de la última factura:', err);
@@ -1307,7 +1402,7 @@ function mostrarInfoCliente(option) {
     const badgeInfo = getPerfilBadge(perfil);
     if (tipoPrecio) {
         tipoPrecio.textContent = badgeInfo.texto;
-        tipoPrecio.className = `badge ${badgeInfo.clase} ms-1`;
+        tipoPrecio.className = `badge ${badgeInfo.clase} ms-1 col-precio`;
     }
     
     infoDiv.style.display = 'block';
@@ -1337,22 +1432,6 @@ function mostrarIndicadorPrioridad(prioridad) {
     } else {
         indicador.style.display = 'none';
     }
-}
-
-function habilitarBusquedaProductos() {
-    const buscarInput = document.getElementById('buscarProducto');
-    const btnBuscar = document.getElementById('btnBuscarProducto');
-    
-    if (buscarInput) buscarInput.disabled = false;
-    if (btnBuscar) btnBuscar.disabled = false;
-}
-
-function deshabilitarBusquedaProductos() {
-    const buscarInput = document.getElementById('buscarProducto');
-    const btnBuscar = document.getElementById('btnBuscarProducto');
-    
-    if (buscarInput) buscarInput.disabled = true;
-    if (btnBuscar) btnBuscar.disabled = true;
 }
 
 // ============================================
@@ -1406,8 +1485,13 @@ function cargarCategoriasDisponibles(tipoCliente) {
                 const boton = document.createElement('button');
                 boton.type = 'button';
                 boton.className = 'categoria-pill';
-                boton.innerHTML = `<i class="fas fa-folder me-2"></i>${categoria.nombre}`;
-                boton.onclick = () => cargarProductosCategoria(categoria.id, categoria.nombre);
+                boton.dataset.categoriaId = String(categoria.id);
+                boton.innerHTML = `<i class="fas fa-folder me-2"></i>${escapeHtml(categoria.nombre)}`;
+                boton.onclick = () => {
+                    container.querySelectorAll('.categoria-pill').forEach(b => b.classList.remove('active'));
+                    boton.classList.add('active');
+                    cargarProductosCategoria(categoria.id, categoria.nombre);
+                };
                 container.appendChild(boton);
             });
             
@@ -1424,6 +1508,55 @@ function cargarCategoriasDisponibles(tipoCliente) {
 // FUNCIONES DE PRODUCTOS
 // ============================================
 
+function renderizarGridProductosCategoria(categoriaId, productos) {
+    const grid = document.getElementById(`productosGrid-${categoriaId}`);
+    if (!grid) return;
+
+    if (!productos || productos.length === 0) {
+        grid.innerHTML = `
+            <div class="col-12">
+                <div class="alert alert-info">
+                    <i class="fas fa-info-circle me-2"></i>
+                    No hay productos disponibles en esta categoría
+                </div>
+            </div>`;
+        return;
+    }
+
+    grid.innerHTML = '';
+    const badgeInfo = getPerfilBadge(perfilClienteActual);
+
+    productos.forEach(producto => {
+        productosCatalogoMap.set(Number(producto.id), producto);
+
+        const col = document.createElement('div');
+        col.className = 'col-md-6 col-lg-4 mb-4';
+        col.innerHTML = `
+            <div class="producto-card">
+                <div class="card-body">
+                    <div class="producto-nombre">${escapeHtml(producto.nombre)}</div>
+                    <div class="d-flex gap-2 mb-2">
+                        <span class="badge badge-secondary">${escapeHtml(producto.codigo || 'N/A')}</span>
+                        <span class="badge badge-info">${escapeHtml(producto.unidad_abreviatura || 'Und')}</span>
+                    </div>
+                    <div class="d-flex justify-content-between align-items-center mt-3 gap-2">
+                        <div class="col-precio">
+                            <span class="fw-bold text-success fs-5">${formatCurrency(producto.precio)}</span>
+                            <br><span class="badge ${badgeInfo.clase} mt-1">${badgeInfo.texto}</span>
+                        </div>
+                        <div class="ms-auto">
+                            <button type="button" class="btn btn-sm btn-success" 
+                                     onclick="agregarProductoPorId(${Number(producto.id)})">
+                                <i class="fas fa-plus me-1"></i> Agregar
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>`;
+        grid.appendChild(col);
+    });
+}
+
 function cargarProductosCategoria(categoriaId, categoriaNombre) {
     if (!categoriaId || !tipoClienteActual || !perfilClienteActual) {
         showAlert('warning', 'Seleccione un cliente válido primero');
@@ -1437,7 +1570,7 @@ function cargarProductosCategoria(categoriaId, categoriaNombre) {
         <div class="card-custom">
             <div class="card-header-custom">
                 <h6 class="mb-0">
-                    <i class="fas fa-folder me-2"></i>${categoriaNombre}
+                    <i class="fas fa-folder me-2"></i>${escapeHtml(categoriaNombre)}
                     <button type="button" class="btn btn-sm btn-outline-secondary float-end" 
                             onclick="cerrarProductosCategoria()">
                         <i class="fas fa-times me-1"></i> Cerrar
@@ -1454,6 +1587,12 @@ function cargarProductosCategoria(categoriaId, categoriaNombre) {
                 </div>
             </div>
         </div>`;
+
+    const cacheKey = `${categoriaId}|${tipoClienteActual}|${perfilClienteActual}`;
+    if (cacheProductosCategoria.has(cacheKey)) {
+        renderizarGridProductosCategoria(categoriaId, cacheProductosCategoria.get(cacheKey));
+        return;
+    }
     
     const url = `${API_URLS.productosCategoria}?categoria_id=${categoriaId}&tipo_cliente=${encodeURIComponent(tipoClienteActual)}&perfil_cliente=${encodeURIComponent(perfilClienteActual)}`;
     
@@ -1467,74 +1606,19 @@ function cargarProductosCategoria(categoriaId, categoriaNombre) {
             if (!grid) return;
             
             if (data.error) {
-                grid.innerHTML = `<div class="alert alert-danger">${data.error}</div>`;
+                grid.innerHTML = `<div class="alert alert-danger">${escapeHtml(data.error)}</div>`;
                 return;
             }
             
             const productos = data.productos || [];
-            
-            if (productos.length === 0) {
-                grid.innerHTML = `
-                    <div class="col-12">
-                        <div class="alert alert-info">
-                            <i class="fas fa-info-circle me-2"></i>
-                            No hay productos disponibles en esta categoría
-                        </div>
-                    </div>`;
-                return;
-            }
-            
-            grid.innerHTML = '';
-            productos.forEach(producto => {
-                const badgeInfo = getPerfilBadge(perfilClienteActual);
-                const productoJSON = JSON.stringify(producto).replace(/'/g, "&#39;").replace(/"/g, '&quot;');
-                const productoNombreEscapado = producto.nombre.replace(/'/g, "\\'").replace(/"/g, '&quot;');
-                
-                // Calcular porcentaje de stock para la barra
-                const stockPorcentaje = Math.min((producto.stock / 100) * 100, 100);
-                let stockBarClass = '';
-                if (producto.stock <= 5) stockBarClass = 'critical';
-                else if (producto.stock <= 15) stockBarClass = 'low';
-                
-                const col = document.createElement('div');
-                col.className = 'col-md-6 col-lg-4 mb-4';
-                col.innerHTML = `
-                    <div class="producto-card">
-                        <div class="card-body">
-                            <div class="producto-nombre">${producto.nombre}</div>
-                            <div class="d-flex gap-2 mb-2">
-                                <span class="badge badge-secondary">${producto.codigo || 'N/A'}</span>
-                                <span class="badge badge-info">${producto.unidad_abreviatura || 'Und'}</span>
-                            </div>
-                            <div class="stock-indicator">
-                                <i class="fas fa-box"></i>
-                                <span class="small">Stock: <strong>${formatNumber(producto.stock)}</strong></span>
-                            </div>
-                            <div class="stock-bar">
-                                <div class="stock-bar-fill ${stockBarClass}" style="width: ${stockPorcentaje}%"></div>
-                            </div>
-                            <div class="d-flex justify-content-between align-items-center mt-3">
-                                <div>
-                                    <span class="fw-bold text-success fs-5">${formatCurrency(producto.precio)}</span>
-                                    <br><span class="badge ${badgeInfo.clase} mt-1">${badgeInfo.texto}</span>
-                                </div>
-                                <div>
-                                    <button type="button" class="btn btn-sm btn-success" 
-                                             onclick="agregarProducto(${productoJSON})">
-                                        <i class="fas fa-plus me-1"></i> Agregar
-                                    </button>
-                                </div>
-                            </div>
-                        </div>
-                    </div>`;
-                grid.appendChild(col);
-            });
+            cacheProductosCategoria.set(cacheKey, productos);
+            renderizarGridProductosCategoria(categoriaId, productos);
         })
         .catch(error => {
             console.error('Error:', error);
             const grid = document.getElementById(`productosGrid-${categoriaId}`);
             if (grid) {
-                grid.innerHTML = `<div class="alert alert-danger">Error: ${error.message}</div>`;
+                grid.innerHTML = `<div class="alert alert-danger">Error: ${escapeHtml(error.message)}</div>`;
             }
         });
 }
@@ -1542,241 +1626,97 @@ function cargarProductosCategoria(categoriaId, categoriaNombre) {
 function cerrarProductosCategoria() {
     const container = document.getElementById('productosCategoriaContainer');
     if (container) container.innerHTML = '';
-}
-
-// ============================================
-// BÚSQUEDA DE PRODUCTOS
-// ============================================
-
-function buscarProductos() {
-    const inputBuscar = document.getElementById('buscarProducto');
-    if (!inputBuscar) return;
-    
-    const termino = inputBuscar.value.trim();
-    if (termino.length < 2) {
-        showAlert('warning', 'Ingrese al menos 2 caracteres para buscar');
-        return;
-    }
-    
-    if (!tipoClienteActual || !perfilClienteActual) {
-        showAlert('warning', 'Seleccione un cliente primero');
-        return;
-    }
-    
-    const resultadosDiv = document.getElementById('resultadosBusqueda');
-    if (!resultadosDiv) return;
-    
-    resultadosDiv.innerHTML = '<div class="text-center py-3"><div class="spinner-border text-primary" role="status"><span class="visually-hidden">Buscando...</span></div></div>';
-    resultadosDiv.style.display = 'block';
-    
-    const url = `${API_URLS.buscarProductos}?q=${encodeURIComponent(termino)}&tipo_cliente=${encodeURIComponent(tipoClienteActual)}&perfil_cliente=${encodeURIComponent(perfilClienteActual)}`;
-    
-    fetch(url)
-        .then(response => {
-            if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
-            return response.json();
-        })
-        .then(productos => {
-            if (productos.error) {
-                resultadosDiv.innerHTML = `<div class="alert alert-danger">${productos.error}</div>`;
-                return;
-            }
-            
-            if (productos.length === 0) {
-                resultadosDiv.innerHTML = `
-                    <div class="alert alert-warning">
-                        <i class="fas fa-search me-2"></i>
-                        No se encontraron productos
-                    </div>`;
-                return;
-            }
-            
-            const badgeInfo = getPerfilBadge(perfilClienteActual);
-            
-            let html = '<div class="list-group">';
-            productos.forEach(producto => {
-                const productoJSON = JSON.stringify(producto).replace(/'/g, "&#39;").replace(/"/g, '&quot;');
-                const productoNombreEscapado = producto.nombre.replace(/'/g, "\\'").replace(/"/g, '&quot;');
-                
-                html += `
-                    <div class="list-group-item list-group-item-action">
-                        <div class="d-flex w-100 justify-content-between align-items-start flex-wrap gap-2">
-                            <div class="flex-grow-1">
-                                <h6 class="mb-1">${producto.nombre}</h6>
-                                <small class="text-muted">
-                                    Código: ${producto.codigo || 'N/A'} | 
-                                    Stock: <span class="badge badge-info">${formatNumber(producto.stock)}</span> |
-                                    Categoría: ${producto.categoria || 'N/A'}
-                                </small>
-                            </div>
-                            <div class="text-end">
-                                <span class="fw-bold text-success me-2">${formatCurrency(producto.precio)}</span>
-                                <span class="badge ${badgeInfo.clase} me-2">${badgeInfo.texto}</span>
-                                <button type="button" class="btn btn-sm btn-outline-info me-1" 
-                                        onclick="verStockProducto(${producto.id}, '${productoNombreEscapado}')"
-                                        title="Ver stock por bodega">
-                                    <i class="fas fa-warehouse me-1"></i> Stock
-                                </button>
-                                <button type="button" class="btn btn-sm btn-success" 
-                                        onclick="agregarProducto(${productoJSON})">
-                                    <i class="fas fa-plus me-1"></i> Agregar
-                                </button>
-                            </div>
-                        </div>
-                    </div>`;
-            });
-            html += '</div>';
-            resultadosDiv.innerHTML = html;
-        })
-        .catch(error => {
-            console.error('Error:', error);
-            resultadosDiv.innerHTML = `<div class="alert alert-danger">Error al buscar productos: ${error.message}</div>`;
-        });
-}
-
-// ============================================
-// STOCK
-// ============================================
-
-function verStockProducto(productoId, productoNombre) {
-    const modalElement = document.getElementById('modalStockDetalle');
-    if (!modalElement) return;
-    
-    const modal = new bootstrap.Modal(modalElement);
-    const modalProducto = document.getElementById('modalProductoNombre');
-    if (modalProducto) modalProducto.textContent = productoNombre;
-    
-    const url = `${API_URLS.stockProducto}${productoId}`;
-    
-    fetch(url)
-        .then(response => {
-            if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
-            return response.json();
-        })
-        .then(data => {
-            const contenidoStock = document.getElementById('contenidoStock');
-            if (!contenidoStock) return;
-            
-            if (data.error) {
-                contenidoStock.innerHTML = `<div class="alert alert-danger">${data.error}</div>`;
-                return;
-            }
-            
-            let html = `
-                <div class="mb-3">
-                    <p><strong>Código:</strong> ${data.codigo || 'N/A'}</p>
-                    <p><strong>Stock Total:</strong> <span class="badge badge-success fs-6">${formatNumber(data.stock_total)}</span></p>
-                    <p><strong>Precio ${perfilClienteActual || 'Actual'}:</strong> <span class="badge badge-primary fs-6">${formatCurrency(data.precios?.[perfilClienteActual?.toLowerCase()] || 0)}</span></p>
-                </div>`;
-            
-            if (data.bodegas && data.bodegas.length > 0) {
-                html += `
-                    <h6 class="mb-3">Stock por Bodega:</h6>
-                    <div class="table-responsive">
-                        <table class="table table-sm table-pedido">
-                            <thead>
-                                <tr>
-                                    <th>Bodega</th>
-                                    <th class="text-end">Existencias</th>
-                                </tr>
-                            </thead>
-                            <tbody>`;
-                
-                data.bodegas.forEach(bodega => {
-                    html += `
-                        <tr>
-                            <td>${bodega.Nombre_Bodega || `Bodega ${bodega.ID_Bodega}`}</td>
-                            <td class="text-end"><span class="badge badge-primary">${formatNumber(bodega.Existencias)}</span></td>
-                        </tr>`;
-                });
-                
-                html += `
-                            </tbody>
-                        </table>
-                    </div>`;
-            } else {
-                html += `<div class="alert alert-warning">No hay stock registrado en bodegas para este producto</div>`;
-            }
-            
-            contenidoStock.innerHTML = html;
-        })
-        .catch(error => {
-            console.error('Error:', error);
-            const contenidoStock = document.getElementById('contenidoStock');
-            if (contenidoStock) {
-                contenidoStock.innerHTML = `<div class="alert alert-danger">Error al cargar el stock: ${error.message}</div>`;
-            }
-        });
-    
-    modal.show();
+    document.querySelectorAll('#categoriasContainer .categoria-pill.active').forEach(b => b.classList.remove('active'));
 }
 
 // ============================================
 // GESTIÓN DE PRODUCTOS SELECCIONADOS
 // ============================================
 
+function agregarProductoPorId(productoId) {
+    const producto = productosCatalogoMap.get(Number(productoId));
+    if (!producto) return;
+    agregarProducto(producto);
+}
+
 function agregarProducto(producto) {
-    if (!producto.precio || producto.precio <= 0) {
-        showAlert('warning', `El producto "${producto.nombre}" no tiene precio válido para el perfil ${perfilClienteActual}`);
-        return;
-    }
-    
-    const index = productosSeleccionados.findIndex(p => p.id === producto.id);
+    const precioCatalogo = redondear2(Number(producto.precio) || 0);
+    const index = productosSeleccionados.findIndex(p => p.id === Number(producto.id));
     
     if (index !== -1) {
-        const cantidadActual = productosSeleccionados[index].cantidad;
-        const nuevaCantidad = cantidadActual + 1;
+        const cantidadActual = Number(productosSeleccionados[index].cantidad) || 0;
+        const nuevaCantidad = redondear2(cantidadActual + 1);
         
         if (nuevaCantidad > producto.stock) {
-            showAlert('warning', `Stock insuficiente para "${producto.nombre}". Disponible: ${formatNumber(producto.stock)}`);
+            showAlert('warning', `No hay disponibilidad suficiente para "${escapeHtml(producto.nombre)}".`);
             return;
         }
         
         productosSeleccionados[index].cantidad = nuevaCantidad;
-        productosSeleccionados[index].subtotal = producto.precio * nuevaCantidad;
+        // Conservar el precio actual (aunque el usuario lo haya editado)
+        productosSeleccionados[index].subtotal = redondear2(productosSeleccionados[index].precio * nuevaCantidad);
         actualizarTablaProductos();
         showToast('info', 'Cantidad actualizada', `Cantidad de "${producto.nombre}" aumentada a ${formatNumber(nuevaCantidad)}`);
         return;
     }
     
     if (1 > producto.stock) {
-        showAlert('warning', `Stock insuficiente para "${producto.nombre}". Disponible: ${formatNumber(producto.stock)}`);
+        showAlert('warning', `No hay disponibilidad suficiente para "${escapeHtml(producto.nombre)}".`);
         return;
     }
     
     const badgeInfo = getPerfilBadge(perfilClienteActual);
     
     productosSeleccionados.push({
-        id: producto.id,
+        id: Number(producto.id),
         nombre: producto.nombre,
         codigo: producto.codigo,
-        precio: producto.precio,
+        precio: precioCatalogo,
+        precioOriginal: precioCatalogo,
+        precioPersonalizado: false,
         cantidad: 1,
-        stock: producto.stock,
+        stock: Number(producto.stock) || 0,
         unidad: producto.unidad_abreviatura || producto.unidad_descripcion || 'Unidad',
-        subtotal: producto.precio * 1,
+        subtotal: redondear2(precioCatalogo * 1),
         tipoPrecio: badgeInfo.texto,
-        tipoPrecioClase: badgeInfo.clase
+        tipoPrecioOriginal: badgeInfo.texto,
+        tipoPrecioClase: badgeInfo.clase,
+        tipoPrecioClaseOriginal: badgeInfo.clase
     });
     
     actualizarTablaProductos();
-    showToast('success', 'Producto agregado', `${producto.nombre} agregado al pedido`);
+    if (precioCatalogo <= 0) {
+        const nuevoIdx = productosSeleccionados.findIndex(p => p.id === Number(producto.id));
+        showToast('warning', 'Precio requerido', `Define un precio personalizado para "${producto.nombre}".`);
+        if (nuevoIdx !== -1) abrirModalPrecioPersonalizado(nuevoIdx);
+    } else {
+        showToast('success', 'Producto agregado', `${producto.nombre} agregado al pedido`);
+    }
 }
 
 function actualizarTablaProductos() {
     const tbody = document.getElementById('tbodyProductos');
     const tfoot = document.getElementById('tfootTotales');
-    const filaVacia = document.getElementById('filaVacia');
+    const totalPedido = document.getElementById('totalPedido');
+    const indicadorTotal = document.getElementById('indicadorTotal');
     
     if (productosSeleccionados.length === 0) {
-        if (filaVacia) filaVacia.style.display = '';
+        if (tbody) {
+            tbody.innerHTML = `
+                <tr id="filaVacia">
+                    <td colspan="7" class="text-center text-muted py-5">
+                        <i class="fas fa-box-open fa-3x mb-3 d-block" style="opacity: 0.5;"></i>
+                        No hay productos seleccionados
+                    </td>
+                </tr>`;
+        }
         if (tfoot) tfoot.style.display = 'none';
+        if (totalPedido) totalPedido.textContent = formatCurrency(0);
+        if (indicadorTotal) indicadorTotal.textContent = `Total: ${formatCurrency(0)}`;
         actualizarContadorProductos();
         validarFormulario();
         return;
     }
-    
-    if (filaVacia) filaVacia.style.display = 'none';
     
     productosSeleccionados.sort((a, b) => a.nombre.localeCompare(b.nombre));
     
@@ -1784,25 +1724,29 @@ function actualizarTablaProductos() {
     let total = 0;
     
     productosSeleccionados.forEach((producto, index) => {
-        total += producto.subtotal;
+        total = redondear2(total + producto.subtotal);
         
+        const badgePersonalizado = producto.precioPersonalizado
+            ? `<div class="mt-1"><span class="badge bg-primary bg-opacity-10 text-primary border border-primary border-opacity-25"><i class="fas fa-tag me-1"></i>Precio definido: ${formatCurrency(producto.precio)}</span></div>`
+            : '';
+
         const row = document.createElement('tr');
         row.innerHTML = `
             <td>${index + 1}</td>
             <td>
-                <div class="fw-bold">${producto.nombre}</div>
+                <div class="fw-bold">${escapeHtml(producto.nombre)}</div>
                 <small class="text-muted">
-                    Código: ${producto.codigo || 'N/A'} | 
-                    Unidad: ${producto.unidad} |
-                    Stock: <span class="badge badge-secondary">${formatNumber(producto.stock)}</span>
+                    Código: ${escapeHtml(producto.codigo || 'N/A')} | 
+                    Unidad: ${escapeHtml(producto.unidad)}
                 </small>
+                ${badgePersonalizado}
             </td>
-            <td><span class="badge ${producto.tipoPrecioClase}">${producto.tipoPrecio}</span></td>
-            <td>
+            <td class="col-precio"><span class="badge ${producto.tipoPrecioClase}">${escapeHtml(producto.tipoPrecio)}</span></td>
+            <td class="col-precio">
                 <div class="precio-input-container">
                     <span class="precio-simbolo">C$</span>
                     <input type="number" class="precio-input" 
-                           value="${producto.precio.toFixed(2)}" step="0.01" min="0.01"
+                           value="${Number(producto.precio).toFixed(2)}" step="0.01" min="0.01"
                            data-index="${index}" onchange="actualizarPrecio(${index}, this.value)">
                 </div>
             </td>
@@ -1812,22 +1756,20 @@ function actualizarTablaProductos() {
                         <i class="fas fa-minus"></i>
                     </button>
                     <input type="number" class="cantidad-input" 
-                           value="${producto.cantidad}" step="0.01" min="0.01" max="${producto.stock}"
+                           value="${producto.cantidad}" step="0.01" min="0.01"
                            data-index="${index}" onchange="actualizarCantidad(${index}, this.value)">
                     <button type="button" class="btn-cantidad" onclick="modificarCantidad(${index}, 1)">
                         <i class="fas fa-plus"></i>
                     </button>
                 </div>
-                <div class="text-center mt-1">
-                    <small class="text-muted extra-small">Disponible: ${formatNumber(producto.stock)}</small>
-                </div>
             </td>
-            <td class="fw-bold text-success">${formatCurrency(producto.subtotal)}</td>
+            <td class="fw-bold text-success col-precio">${formatCurrency(producto.subtotal)}</td>
             <td>
                 <div class="d-flex gap-1">
-                    <button type="button" class="btn btn-sm btn-outline-info flex-fill" 
-                            onclick="verStockProducto(${producto.id}, '${producto.nombre.replace(/'/g, "\\'")}')">
-                        <i class="fas fa-warehouse me-1"></i> Stock
+                    <button type="button" class="btn btn-sm btn-outline-primary flex-fill" 
+                            onclick="abrirModalPrecioPersonalizado(${index})"
+                            title="Definir precio personalizado">
+                        <i class="fas fa-tag me-1"></i> Precio
                     </button>
                     <button type="button" class="btn btn-sm btn-outline-danger flex-fill" 
                             onclick="eliminarProducto(${index})">
@@ -1840,9 +1782,6 @@ function actualizarTablaProductos() {
     });
     
     const totalFormateado = formatCurrency(total);
-    const totalPedido = document.getElementById('totalPedido');
-    const indicadorTotal = document.getElementById('indicadorTotal');
-    
     if (totalPedido) totalPedido.textContent = totalFormateado;
     if (indicadorTotal) indicadorTotal.textContent = `Total: ${totalFormateado}`;
     if (tfoot) tfoot.style.display = '';
@@ -1853,69 +1792,232 @@ function actualizarTablaProductos() {
 
 function actualizarContadorProductos() {
     const contador = document.getElementById('contadorProductos');
+    const btnPrecioPers = document.getElementById('btnPrecioPersonalizado');
+    if (btnPrecioPers) {
+        btnPrecioPers.disabled = productosSeleccionados.length === 0;
+    }
     if (!contador) return;
     
     contador.textContent = `${productosSeleccionados.length} producto${productosSeleccionados.length !== 1 ? 's' : ''}`;
     contador.className = `badge ${productosSeleccionados.length > 0 ? 'badge-success' : 'badge-primary'}`;
 }
 
+function abrirModalPrecioPersonalizado(indexInicial = null) {
+    if (productosSeleccionados.length === 0) {
+        showAlert('warning', 'Agrega al menos un producto antes de definir un precio personalizado.');
+        return;
+    }
+    const select = document.getElementById('selectProductoPrecioPersonalizado');
+    const input = document.getElementById('inputPrecioPersonalizado');
+    const modalEl = document.getElementById('modalPrecioPersonalizado');
+    if (!select || !input || !modalEl) return;
+
+    select.innerHTML = '';
+    productosSeleccionados.forEach((p, idx) => {
+        const opt = document.createElement('option');
+        opt.value = String(idx);
+        opt.textContent = `${idx + 1}. ${p.nombre}${p.precioPersonalizado ? ` (Definido: ${formatCurrency(p.precio)})` : ''}`;
+        select.appendChild(opt);
+    });
+    if (productosSeleccionados.length > 1) {
+        const optTodos = document.createElement('option');
+        optTodos.value = '__TODOS__';
+        optTodos.textContent = `Todos los productos seleccionados (${productosSeleccionados.length})`;
+        select.appendChild(optTodos);
+    }
+
+    if (indexInicial !== null && indexInicial >= 0 && indexInicial < productosSeleccionados.length) {
+        select.value = String(indexInicial);
+    } else {
+        select.value = '0';
+    }
+
+    actualizarEstadoModalPrecioPersonalizado();
+    const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+    modal.show();
+    setTimeout(() => {
+        input.focus();
+        input.select();
+    }, 200);
+}
+
+function actualizarEstadoModalPrecioPersonalizado() {
+    const select = document.getElementById('selectProductoPrecioPersonalizado');
+    const input = document.getElementById('inputPrecioPersonalizado');
+    const bloqueRestaurar = document.getElementById('bloqueRestaurarPrecio');
+    if (!select || !input) return;
+
+    if (select.value === '__TODOS__') {
+        input.value = '';
+        if (bloqueRestaurar) bloqueRestaurar.style.display = 'none';
+        return;
+    }
+    const idx = parseInt(select.value, 10);
+    const prod = productosSeleccionados[idx];
+    if (!prod) return;
+
+    // Mostrar el precio en el input solo si ya fue definido por el usuario o si el modo de precios está activo
+    if (prod.precioPersonalizado || mostrarPrecios) {
+        input.value = prod.precio > 0 ? Number(prod.precio).toFixed(2) : '';
+    } else {
+        input.value = '';
+    }
+
+    if (bloqueRestaurar) {
+        const puedeRestaurar = prod.precioPersonalizado && Number(prod.precioOriginal) > 0;
+        bloqueRestaurar.style.display = puedeRestaurar ? 'block' : 'none';
+    }
+}
+
+function aplicarPrecioPersonalizadoDesdeModal() {
+    const select = document.getElementById('selectProductoPrecioPersonalizado');
+    const input = document.getElementById('inputPrecioPersonalizado');
+    const modalEl = document.getElementById('modalPrecioPersonalizado');
+    if (!select || !input || !modalEl) return;
+
+    const nuevoPrecio = redondear2(parseFloat(input.value));
+    if (isNaN(nuevoPrecio) || nuevoPrecio < 0.01) {
+        showAlert('warning', 'Ingresa un precio válido mayor a 0.');
+        input.focus();
+        return;
+    }
+
+    if (select.value === '__TODOS__') {
+        productosSeleccionados.forEach(p => {
+            p.precio = nuevoPrecio;
+            p.precioPersonalizado = true;
+            p.tipoPrecio = 'Personalizado';
+            p.tipoPrecioClase = 'badge-primary';
+            p.subtotal = redondear2(nuevoPrecio * p.cantidad);
+        });
+        actualizarTablaProductos();
+        const modal = bootstrap.Modal.getInstance(modalEl);
+        if (modal) modal.hide();
+        showToast('success', 'Precio aplicado', `Se aplicó ${formatCurrency(nuevoPrecio)} a todos los productos del pedido.`);
+        return;
+    }
+
+    const idx = parseInt(select.value, 10);
+    if (isNaN(idx) || idx < 0 || idx >= productosSeleccionados.length) return;
+
+    const prod = productosSeleccionados[idx];
+    prod.precio = nuevoPrecio;
+    prod.precioPersonalizado = true;
+    prod.tipoPrecio = 'Personalizado';
+    prod.tipoPrecioClase = 'badge-primary';
+    prod.subtotal = redondear2(nuevoPrecio * prod.cantidad);
+
+    actualizarTablaProductos();
+    const modal = bootstrap.Modal.getInstance(modalEl);
+    if (modal) modal.hide();
+    showToast('success', 'Precio aplicado', `"${prod.nombre}" actualizado a ${formatCurrency(nuevoPrecio)}.`);
+}
+
+function restaurarPrecioOriginalDesdeModal() {
+    const select = document.getElementById('selectProductoPrecioPersonalizado');
+    const modalEl = document.getElementById('modalPrecioPersonalizado');
+    if (!select || select.value === '__TODOS__') return;
+
+    const idx = parseInt(select.value, 10);
+    const prod = productosSeleccionados[idx];
+    if (!prod || !(Number(prod.precioOriginal) > 0)) return;
+
+    prod.precio = redondear2(prod.precioOriginal);
+    prod.precioPersonalizado = false;
+    prod.tipoPrecio = prod.tipoPrecioOriginal || getPerfilBadge(perfilClienteActual).texto;
+    prod.tipoPrecioClase = prod.tipoPrecioClaseOriginal || getPerfilBadge(perfilClienteActual).clase;
+    prod.subtotal = redondear2(prod.precio * prod.cantidad);
+
+    actualizarTablaProductos();
+    const modal = bootstrap.Modal.getInstance(modalEl);
+    if (modal) modal.hide();
+    showToast('info', 'Precio restaurado', `Se restauró el precio predeterminado para "${prod.nombre}".`);
+}
+
 function modificarCantidad(index, cambio) {
     if (index < 0 || index >= productosSeleccionados.length) return;
     
     const producto = productosSeleccionados[index];
-    const nuevaCantidad = producto.cantidad + cambio;
+    const nuevaCantidad = redondear2(Number(producto.cantidad) + cambio);
     
     if (nuevaCantidad < 0.01) return;
     
     if (nuevaCantidad > producto.stock) {
-        showAlert('warning', `Stock insuficiente. Disponible: ${formatNumber(producto.stock)}`);
+        showAlert('warning', `No hay disponibilidad suficiente para "${escapeHtml(producto.nombre)}".`);
         return;
     }
     
     productosSeleccionados[index].cantidad = nuevaCantidad;
-    productosSeleccionados[index].subtotal = producto.precio * nuevaCantidad;
+    productosSeleccionados[index].subtotal = redondear2(producto.precio * nuevaCantidad);
     actualizarTablaProductos();
 }
 
 function actualizarPrecio(index, nuevoPrecio) {
     if (index < 0 || index >= productosSeleccionados.length) return;
     
-    nuevoPrecio = parseFloat(nuevoPrecio);
+    nuevoPrecio = redondear2(parseFloat(nuevoPrecio));
     if (isNaN(nuevoPrecio) || nuevoPrecio < 0.01) {
         nuevoPrecio = productosSeleccionados[index].precio;
+    } else if (nuevoPrecio !== productosSeleccionados[index].precio) {
+        productosSeleccionados[index].precioPersonalizado = true;
+        productosSeleccionados[index].tipoPrecio = 'Personalizado';
+        productosSeleccionados[index].tipoPrecioClase = 'badge-primary';
     }
     
     productosSeleccionados[index].precio = nuevoPrecio;
-    productosSeleccionados[index].subtotal = nuevoPrecio * productosSeleccionados[index].cantidad;
+    productosSeleccionados[index].subtotal = redondear2(nuevoPrecio * productosSeleccionados[index].cantidad);
     actualizarTablaProductos();
 }
 
 function actualizarCantidad(index, nuevaCantidad) {
     if (index < 0 || index >= productosSeleccionados.length) return;
     
-    nuevaCantidad = parseFloat(nuevaCantidad);
+    nuevaCantidad = redondear2(parseFloat(nuevaCantidad));
     if (isNaN(nuevaCantidad) || nuevaCantidad < 0.01) {
         nuevaCantidad = productosSeleccionados[index].cantidad;
     }
     
     if (nuevaCantidad > productosSeleccionados[index].stock) {
-        showAlert('warning', `Stock insuficiente. Disponible: ${formatNumber(productosSeleccionados[index].stock)}`);
+        showAlert('warning', `No hay disponibilidad suficiente para "${escapeHtml(productosSeleccionados[index].nombre)}".`);
         nuevaCantidad = productosSeleccionados[index].cantidad;
     }
     
     productosSeleccionados[index].cantidad = nuevaCantidad;
-    productosSeleccionados[index].subtotal = productosSeleccionados[index].precio * nuevaCantidad;
+    productosSeleccionados[index].subtotal = redondear2(productosSeleccionados[index].precio * nuevaCantidad);
     actualizarTablaProductos();
 }
 
 function eliminarProducto(index) {
     if (index < 0 || index >= productosSeleccionados.length) return;
-    
-    if (confirm(`¿Eliminar "${productosSeleccionados[index].nombre}" del pedido?`)) {
-        productosSeleccionados.splice(index, 1);
-        actualizarTablaProductos();
-        showToast('info', 'Producto eliminado', 'El producto ha sido removido del pedido');
+    indiceProductoAEliminar = index;
+    const nombreEl = document.getElementById('nombreProductoEliminar');
+    if (nombreEl) {
+        nombreEl.textContent = productosSeleccionados[index].nombre || 'este producto';
     }
+    const modalEl = document.getElementById('modalConfirmarEliminarProducto');
+    if (modalEl && typeof bootstrap !== 'undefined') {
+        bootstrap.Modal.getOrCreateInstance(modalEl).show();
+    } else {
+        confirmarEliminarProducto();
+    }
+}
+
+function confirmarEliminarProducto() {
+    if (indiceProductoAEliminar === null || indiceProductoAEliminar < 0 || indiceProductoAEliminar >= productosSeleccionados.length) {
+        return;
+    }
+    const nombre = productosSeleccionados[indiceProductoAEliminar].nombre;
+    productosSeleccionados.splice(indiceProductoAEliminar, 1);
+    indiceProductoAEliminar = null;
+
+    const modalEl = document.getElementById('modalConfirmarEliminarProducto');
+    if (modalEl && typeof bootstrap !== 'undefined') {
+        const modal = bootstrap.Modal.getInstance(modalEl);
+        if (modal) modal.hide();
+    }
+
+    actualizarTablaProductos();
+    showToast('info', 'Producto eliminado', `"${nombre}" fue removido del pedido.`);
 }
 
 // ============================================
@@ -1950,7 +2052,7 @@ function validarFormulario() {
 function validarPreciosProductos() {
     const productosSinPrecio = productosSeleccionados.filter(p => p.precio <= 0);
     if (productosSinPrecio.length > 0) {
-        showAlert('warning', `Los siguientes productos no tienen precio válido para el perfil ${perfilClienteActual}: ${productosSinPrecio.map(p => p.nombre).join(', ')}`);
+        showAlert('warning', `Los siguientes productos no tienen precio válido para el perfil ${escapeHtml(perfilClienteActual)}: ${productosSinPrecio.map(p => escapeHtml(p.nombre)).join(', ')}`);
         return false;
     }
     return true;
@@ -1973,6 +2075,7 @@ function validarYConfirmarPedido() {
     const resumen = document.getElementById('resumenPedido');
     if (!resumen) return;
     
+    const empresaNombre = (document.getElementById('empresaNombreTexto')?.textContent || 'FerDel').trim();
     let html = `
         <div class="row g-3 mb-4">
             <div class="col-md-6">
@@ -1981,12 +2084,12 @@ function validarYConfirmarPedido() {
                         <h6 class="mb-0"><i class="fas fa-user me-2"></i>Datos del Cliente</h6>
                     </div>
                     <div class="card-body p-3">
-                        <p class="mb-2"><strong>Cliente:</strong> ${document.getElementById('clienteNombre')?.textContent || ''}</p>
-                        <p class="mb-2"><strong>Documento:</strong> ${document.getElementById('clienteRUC')?.textContent || ''}</p>
-                        <p class="mb-2"><strong>Teléfono:</strong> ${document.getElementById('clienteTelefono')?.textContent || ''}</p>
-                        <p class="mb-2"><strong>Dirección:</strong> ${document.getElementById('clienteDireccion')?.textContent || ''}</p>
-                        <p class="mb-2"><strong>Perfil:</strong> <span class="badge ${document.getElementById('clientePerfil')?.className || ''}">${document.getElementById('clientePerfil')?.textContent || ''}</span></p>
-                        <p class="mb-2"><strong>Tipo Precio:</strong> <span class="badge ${document.getElementById('tipoPrecio')?.className || ''}">${document.getElementById('tipoPrecio')?.textContent || ''}</span></p>
+                        <p class="mb-2"><strong>Cliente:</strong> ${escapeHtml(document.getElementById('clienteNombre')?.textContent || '')}</p>
+                        <p class="mb-2"><strong>Documento:</strong> ${escapeHtml(document.getElementById('clienteRUC')?.textContent || '')}</p>
+                        <p class="mb-2"><strong>Teléfono:</strong> ${escapeHtml(document.getElementById('clienteTelefono')?.textContent || '')}</p>
+                        <p class="mb-2"><strong>Dirección:</strong> ${escapeHtml(document.getElementById('clienteDireccion')?.textContent || '')}</p>
+                        <p class="mb-2"><strong>Perfil:</strong> <span class="${document.getElementById('clientePerfil')?.className || 'badge bg-info'}">${escapeHtml(document.getElementById('clientePerfil')?.textContent || '')}</span></p>
+                        <p class="mb-2 col-precio"><strong>Tipo Precio:</strong> <span class="${document.getElementById('tipoPrecio')?.className || 'badge bg-success'}">${escapeHtml(document.getElementById('tipoPrecio')?.textContent || '')}</span></p>
                     </div>
                 </div>
             </div>
@@ -1996,11 +2099,11 @@ function validarYConfirmarPedido() {
                         <h6 class="mb-0"><i class="fas fa-info-circle me-2"></i>Información del Pedido</h6>
                     </div>
                     <div class="card-body p-3">
-                        <p class="mb-2"><strong>Fecha:</strong> ${document.getElementById('fechaPedido')?.value || ''}</p>
-                        <p class="mb-2"><strong>Empresa:</strong> ${document.getElementById('selectEmpresa')?.options[document.getElementById('selectEmpresa')?.selectedIndex]?.text || ''}</p>
-                        <p class="mb-2"><strong>Prioridad:</strong> <span class="badge ${prioridadBadgeClass}"><i class="${prioridadIcono} me-1"></i>${prioridad}</span></p>
-                        <p class="mb-2"><strong>Tipo entrega:</strong> ${document.getElementById('selectTipoEntrega')?.value || ''}</p>
-                        <p class="mb-2"><strong>Observaciones:</strong> ${document.getElementById('observacionPedido')?.value || 'Ninguna'}</p>
+                        <p class="mb-2"><strong>Fecha:</strong> ${escapeHtml(document.getElementById('fechaPedido')?.value || '')}</p>
+                        <p class="mb-2"><strong>Empresa:</strong> ${escapeHtml(empresaNombre)}</p>
+                        <p class="mb-2"><strong>Prioridad:</strong> <span class="badge ${prioridadBadgeClass}"><i class="${prioridadIcono} me-1"></i>${escapeHtml(prioridad)}</span></p>
+                        <p class="mb-2"><strong>Tipo entrega:</strong> ${escapeHtml(document.getElementById('selectTipoEntrega')?.value || '')}</p>
+                        <p class="mb-2"><strong>Observaciones:</strong> ${escapeHtml(document.getElementById('observacionPedido')?.value || 'Ninguna')}</p>
                     </div>
                 </div>
             </div>
@@ -2014,19 +2117,20 @@ function validarYConfirmarPedido() {
     let total = 0;
     
     productosSeleccionados.forEach((producto, index) => {
-        total += producto.subtotal;
+        total = redondear2(total + producto.subtotal);
         htmlResumen += `
             <tr>
-                <td>${index + 1}. ${producto.nombre}<br><small class="text-muted">Código: ${producto.codigo || 'N/A'} | Unidad: ${producto.unidad}</small></td>
+                <td>${index + 1}. ${escapeHtml(producto.nombre)}<br><small class="text-muted">Código: ${escapeHtml(producto.codigo || 'N/A')} | Unidad: ${escapeHtml(producto.unidad)}</small></td>
                 <td class="text-center">${formatNumber(producto.cantidad)}</td>
-                <td class="text-end">${formatCurrency(producto.precio)}</td>
-                <td class="text-center"><span class="badge ${producto.tipoPrecioClase}">${producto.tipoPrecio}</span></td>
-                <td class="text-end fw-bold">${formatCurrency(producto.subtotal)}</td>
+                <td class="text-end col-precio">${formatCurrency(producto.precio)}</td>
+                <td class="text-center col-precio"><span class="badge ${producto.tipoPrecioClase}">${escapeHtml(producto.tipoPrecio)}</span></td>
+                <td class="text-end fw-bold col-precio">${formatCurrency(producto.subtotal)}</td>
             </tr>`;
     });
     
     if (tbodyResumen) tbodyResumen.innerHTML = htmlResumen;
     if (totalResumen) totalResumen.textContent = formatCurrency(total);
+    sincronizarModoPrecios();
     
     const modalElement = document.getElementById('modalConfirmacion');
     if (modalElement) {
@@ -2078,22 +2182,34 @@ function guardarPedido() {
         },
         body: JSON.stringify(datosPedido)
     })
-    .then(response => {
+    .then(async response => {
+        const data = await response.json().catch(() => ({}));
         if (!response.ok) {
-            throw new Error(`HTTP error! status: ${response.status}`);
+            throw new Error(data.message || `Error HTTP ${response.status}`);
         }
-        return response.json();
+        return data;
     })
     .then(data => {
         if (modal) modal.hide();
         
         if (data.success) {
-            showToast('success', 'Pedido creado', `Pedido #${data.pedido_id} creado exitosamente`);
+            const urlDestino = data.redirect_url || (API_URLS.verPedido + data.pedido_id);
+            if (data.tiene_precio_personalizado && window.ferdelNotifManager) {
+                window.ferdelNotifManager.notificarInmediato({
+                    id_pedido: data.pedido_id,
+                    cliente: data.cliente_nombre || '',
+                    productos_modificados: data.productos_precio_personalizado || 1,
+                    url: urlDestino
+                });
+                showToast('info', 'Pedido con precio personalizado', `Pedido #${data.pedido_id} creado y notificado en el dashboard.`);
+            } else {
+                showToast('success', 'Pedido creado', `Pedido #${data.pedido_id} creado exitosamente`);
+            }
             setTimeout(() => {
-                window.location.href = API_URLS.verPedido + data.pedido_id;
-            }, 1500);
+                window.location.href = urlDestino;
+            }, 1200);
         } else {
-            showAlert('error', data.message || 'Error al crear el pedido');
+            showAlert('danger', data.message || 'Error al crear el pedido');
             btnGuardar.disabled = false;
             btnGuardar.innerHTML = '<i class="fas fa-save me-1"></i> Confirmar y Guardar';
         }
@@ -2101,7 +2217,7 @@ function guardarPedido() {
     .catch(error => {
         console.error('Error:', error);
         if (modal) modal.hide();
-        showAlert('error', 'Error al conectar con el servidor: ' + error.message);
+        showAlert('danger', error.message || 'Error al conectar con el servidor');
         btnGuardar.disabled = false;
         btnGuardar.innerHTML = '<i class="fas fa-save me-1"></i> Confirmar y Guardar';
     });
@@ -2111,15 +2227,28 @@ function guardarPedido() {
 // NOTIFICACIONES MEJORADAS
 // ============================================
 
+function obtenerContenedorNotificaciones() {
+    let container = document.getElementById('notificacionesTopContainer');
+    if (!container) {
+        container = document.createElement('div');
+        container.id = 'notificacionesTopContainer';
+        container.style.cssText = 'position: fixed; top: calc(var(--navbar-height, 60px) + 12px); right: 20px; z-index: 1080; display: flex; flex-direction: column; gap: 10px; width: min(380px, calc(100vw - 24px)); pointer-events: none;';
+        document.body.appendChild(container);
+    }
+    return container;
+}
+
 function showAlert(type, message) {
+    const bsType = (type === 'error') ? 'danger' : type;
+    const container = obtenerContenedorNotificaciones();
     const alertDiv = document.createElement('div');
-    alertDiv.className = `alert alert-${type} alert-dismissible fade show position-fixed`;
-    alertDiv.style.cssText = 'top: calc(var(--navbar-height, 60px) + 12px); right: 20px; z-index: 1025; max-width: min(400px, calc(100vw - 24px)); border-radius: 8px; box-shadow: 0 4px 15px rgba(0,0,0,0.15);';
+    alertDiv.className = `alert alert-${bsType} alert-dismissible fade show mb-0`;
+    alertDiv.style.cssText = 'pointer-events: auto; border-radius: 8px; box-shadow: 0 4px 15px rgba(0,0,0,0.15);';
     
     let icon = 'fa-info-circle';
-    if (type === 'success') icon = 'fa-check-circle';
-    else if (type === 'warning') icon = 'fa-exclamation-triangle';
-    else if (type === 'error' || type === 'danger') icon = 'fa-exclamation-circle';
+    if (bsType === 'success') icon = 'fa-check-circle';
+    else if (bsType === 'warning') icon = 'fa-exclamation-triangle';
+    else if (bsType === 'danger') icon = 'fa-exclamation-circle';
     
     alertDiv.innerHTML = `
         <div class="d-flex align-items-center">
@@ -2129,7 +2258,7 @@ function showAlert(type, message) {
         </div>
     `;
     
-    document.body.appendChild(alertDiv);
+    container.prepend(alertDiv);
     
     setTimeout(() => {
         if (alertDiv.parentNode) {
@@ -2140,25 +2269,30 @@ function showAlert(type, message) {
 }
 
 function showToast(type, title, message) {
+    const bsType = (type === 'error') ? 'danger' : type;
+    const container = obtenerContenedorNotificaciones();
     const toast = document.createElement('div');
-    toast.className = `toast align-items-center text-white bg-${type} border-0 position-fixed`;
-    toast.style.cssText = 'bottom: 20px; right: 20px; z-index: 1025; border-radius: 10px; min-width: 300px;';
+    toast.className = `toast align-items-center text-white bg-${bsType} border-0 w-100`;
+    toast.style.cssText = 'pointer-events: auto; border-radius: 10px; box-shadow: 0 6px 18px rgba(0,0,0,0.18);';
     toast.setAttribute('role', 'alert');
     toast.innerHTML = `
         <div class="d-flex">
             <div class="toast-body">
-                <strong>${title}</strong><br>
-                <small>${message}</small>
+                <strong>${escapeHtml(title)}</strong><br>
+                <small>${escapeHtml(message)}</small>
             </div>
             <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast"></button>
         </div>
     `;
     
-    document.body.appendChild(toast);
+    container.prepend(toast);
     
     if (typeof bootstrap !== 'undefined') {
         const bsToast = new bootstrap.Toast(toast, { delay: 3000 });
         bsToast.show();
+    } else {
+        toast.classList.add('show');
+        setTimeout(() => toast.remove(), 3000);
     }
     
     toast.addEventListener('hidden.bs.toast', function() {

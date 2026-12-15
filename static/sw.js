@@ -1,4 +1,4 @@
-const CACHE_NAME = 'vendedor-cache-v13'; // v13: bypass instantáneo en /dashboard y prevención de recargas
+const CACHE_NAME = 'vendedor-cache-v14'; // v14: soporte de clic en notificaciones PWA de precios personalizados
 
 // Recursos estáticos públicos que no requieren autenticación y garantizan status 200
 const urlsToCache = [
@@ -245,4 +245,25 @@ self.addEventListener('message', event => {
 
 self.addEventListener('updatefound', () => {
   console.log('[Service Worker] Nueva versión encontrada');
+});
+
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  const targetUrl = (event.notification && event.notification.data && event.notification.data.url) || '/admin/dashboard';
+  event.waitUntil(
+    clients.matchAll({ type: 'window', includeUncontrolled: true }).then(windowClients => {
+      for (const client of windowClients) {
+        if ('focus' in client) {
+          client.focus();
+          if ('navigate' in client) {
+            return client.navigate(targetUrl);
+          }
+          return client;
+        }
+      }
+      if (clients.openWindow) {
+        return clients.openWindow(targetUrl);
+      }
+    })
+  );
 });

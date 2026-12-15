@@ -3395,16 +3395,6 @@ def obtener_productos_categoria():
             return jsonify({'error': 'Parámetros incompletos'}), 400
         
         with get_db_cursor(commit=False) as cursor:
-            sql_visibilidad = """
-            SELECT visible FROM config_visibilidad_categorias 
-            WHERE ID_Categoria = %s AND tipo_cliente = %s
-            """
-            cursor.execute(sql_visibilidad, (categoria_id, tipo_cliente))
-            config = cursor.fetchone()
-            
-            if not config or not config['visible']:
-                return jsonify({'productos': []})
-            
             sql_productos = """
             SELECT 
                 p.ID_Producto,
@@ -3420,6 +3410,10 @@ def obtener_productos_categoria():
                 c.Descripcion as Categoria_Descripcion,
                 COALESCE(SUM(ib.Existencias), 0) as Stock_Total
             FROM productos p
+            INNER JOIN config_visibilidad_categorias cv
+                ON p.ID_Categoria = cv.ID_Categoria
+               AND cv.tipo_cliente = %s
+               AND cv.visible = 1
             LEFT JOIN unidades_medida u ON p.Unidad_Medida = u.ID_Unidad
             LEFT JOIN categorias_producto c ON p.ID_Categoria = c.ID_Categoria
             INNER JOIN inventario_bodega ib ON p.ID_Producto = ib.ID_Producto
@@ -3437,7 +3431,7 @@ def obtener_productos_categoria():
             ORDER BY p.Descripcion
             """
             
-            cursor.execute(sql_productos, (categoria_id, id_empresa, id_empresa))
+            cursor.execute(sql_productos, (tipo_cliente, categoria_id, id_empresa, id_empresa))
             productos = cursor.fetchall()
             
             productos_lista = []

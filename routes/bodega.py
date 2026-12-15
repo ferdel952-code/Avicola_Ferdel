@@ -13,6 +13,7 @@ from flask_login import login_required, current_user
 from config.database import get_db_cursor
 from auth.decorators import bodega_required, admin_or_bodega_required
 from helpers.bitacora import bitacora_decorator
+from helpers.notificaciones_pedidos import obtener_pedidos_precio_personalizado
 from helpers.movimientos_catalogo import (
     TipoMovimientoCatalogo,
     sql_es_entrada,
@@ -830,8 +831,12 @@ def bodega_dashboard():
             }
 
             fecha_hoy = datetime.now().strftime("%d/%m/%Y")
+            pedidos_precio_personalizado = obtener_pedidos_precio_personalizado(
+                id_empresa, limit=10, cursor=cursor
+            )
 
             return render_template('bodega/dashboard.html',
+                                 pedidos_precio_personalizado=pedidos_precio_personalizado,
                                  productos_salidas_hoy=productos_salidas_hoy,
                                  kardex_hoy=kardex_hoy,
                                  resumen_por_bodega=resumen_por_bodega,
@@ -883,6 +888,7 @@ def bodega_dashboard():
         print(f"ERROR en bodega_dashboard: {str(e)}")
         traceback.print_exc()
         return render_template('bodega/dashboard.html',
+                             pedidos_precio_personalizado=[],
                              productos_salidas_hoy=[],
                              kardex_hoy=[],
                              resumen_por_bodega=[],
