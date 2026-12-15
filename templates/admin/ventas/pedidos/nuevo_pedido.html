@@ -669,6 +669,27 @@
     .modo-sin-precios .col-precio {
         display: none !important;
     }
+
+    #notificacionesTopContainer {
+        position: fixed;
+        top: calc(var(--navbar-height, 60px) + 12px);
+        right: 20px;
+        z-index: 1080;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        width: min(380px, calc(100vw - 24px));
+        pointer-events: none;
+    }
+
+    @media (max-width: 576px) {
+        #notificacionesTopContainer {
+            top: calc(var(--navbar-height, 60px) + 8px) !important;
+            left: 10px !important;
+            right: 10px !important;
+            width: auto !important;
+        }
+    }
 </style>
 <link rel="stylesheet" href="{{ url_for('static', filename='css/pedidos_form.css') }}">
 {% endblock %}
@@ -2194,16 +2215,20 @@ function guardarPedido() {
         
         if (data.success) {
             const urlDestino = data.redirect_url || (API_URLS.verPedido + data.pedido_id);
-            if (data.tiene_precio_personalizado && window.ferdelNotifManager) {
+            if (window.ferdelNotifManager) {
                 window.ferdelNotifManager.notificarInmediato({
                     id_pedido: data.pedido_id,
                     cliente: data.cliente_nombre || '',
-                    productos_modificados: data.productos_precio_personalizado || 1,
+                    total_productos: data.total_productos || productosSeleccionados.length,
+                    tiene_precio_personalizado: Boolean(data.tiene_precio_personalizado),
+                    productos_modificados: data.productos_precio_personalizado || 0,
                     url: urlDestino
                 });
+            }
+            if (data.tiene_precio_personalizado) {
                 showToast('info', 'Pedido con precio personalizado', `Pedido #${data.pedido_id} creado y notificado en el dashboard.`);
             } else {
-                showToast('success', 'Pedido creado', `Pedido #${data.pedido_id} creado exitosamente`);
+                showToast('success', 'Pedido creado', `Pedido #${data.pedido_id} creado y notificado hasta ser facturado.`);
             }
             setTimeout(() => {
                 window.location.href = urlDestino;
@@ -2232,7 +2257,6 @@ function obtenerContenedorNotificaciones() {
     if (!container) {
         container = document.createElement('div');
         container.id = 'notificacionesTopContainer';
-        container.style.cssText = 'position: fixed; top: calc(var(--navbar-height, 60px) + 12px); right: 20px; z-index: 1080; display: flex; flex-direction: column; gap: 10px; width: min(380px, calc(100vw - 24px)); pointer-events: none;';
         document.body.appendChild(container);
     }
     return container;

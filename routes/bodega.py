@@ -13,7 +13,7 @@ from flask_login import login_required, current_user
 from config.database import get_db_cursor
 from auth.decorators import bodega_required, admin_or_bodega_required
 from helpers.bitacora import bitacora_decorator
-from helpers.notificaciones_pedidos import obtener_pedidos_precio_personalizado
+from helpers.notificaciones_pedidos import obtener_notificaciones_pedidos_pendientes
 from helpers.movimientos_catalogo import (
     TipoMovimientoCatalogo,
     sql_es_entrada,
@@ -831,7 +831,7 @@ def bodega_dashboard():
             }
 
             fecha_hoy = datetime.now().strftime("%d/%m/%Y")
-            pedidos_precio_personalizado = obtener_pedidos_precio_personalizado(
+            pedidos_precio_personalizado = obtener_notificaciones_pedidos_pendientes(
                 id_empresa, limit=10, cursor=cursor
             )
 

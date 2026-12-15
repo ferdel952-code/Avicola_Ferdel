@@ -3,7 +3,7 @@ from flask import render_template, url_for
 from datetime import datetime
 from . import admin_bp
 from auth.decorators import admin_required
-from helpers.notificaciones_pedidos import obtener_pedidos_precio_personalizado
+from helpers.notificaciones_pedidos import obtener_notificaciones_pedidos_pendientes
 from .utils import (
     get_empresa_id,
     obtener_metricas_kpis,
@@ -51,20 +51,25 @@ def admin_dashboard():
         
         # Calcular alertas
         alertas = []
-        # Alertas de pedidos pendientes/aprobados creados con precio personalizado
+        # Alertas de todos los pedidos pendientes de facturar (se eliminan automáticamente al facturarse)
         try:
-            pedidos_precio_custom = obtener_pedidos_precio_personalizado(id_empresa, limit=5)
-            for ped in pedidos_precio_custom:
-                detalle_prod = f" ({ped['productos_resumen']})" if ped.get('productos_resumen') else ""
+            pedidos_por_facturar = obtener_notificaciones_pedidos_pendientes(id_empresa, limit=6)
+            for ped in pedidos_por_facturar:
+                etiqueta_precio = f" · {ped['productos_modificados']} con precio personalizado" if ped.get('tiene_precio_personalizado') else ""
+                etiqueta_urgente = " · URGENTE" if ped.get('prioridad') == 'Urgente' else ""
                 alertas.append({
-                    'tipo': 'info',
-                    'titulo': f"Pedido #{ped['id_pedido']} con Precio Personalizado",
-                    'mensaje': f"Cliente {ped['cliente']} · {ped['productos_modificados']} producto(s) con precio modificado{detalle_prod} · Por {ped['usuario']}.",
-                    'icono': 'bi-tag-fill',
+                    'tipo': 'warning' if ped.get('tiene_precio_personalizado') else 'info',
+                    'titulo': (
+                        f"Pedido #{ped['id_pedido']} · Precio Personalizado"
+                        if ped.get('tiene_precio_personalizado')
+                        else f"Pedido #{ped['id_pedido']} por Facturar ({ped['estado']})"
+                    ),
+                    'mensaje': f"Cliente {ped['cliente']} · {ped['total_productos']} prod.{etiqueta_precio}{etiqueta_urgente} · Por {ped['usuario']}.",
+                    'icono': 'bi-tag-fill' if ped.get('tiene_precio_personalizado') else 'bi-cart-check-fill',
                     'enlace': url_for('admin.ver_pedido', id_pedido=ped['id_pedido'])
                 })
         except Exception:
-            logger.exception("Error al consultar alertas de pedidos con precio personalizado")
+            logger.exception("Error al consultar alertas de pedidos pendientes de facturar")
 
         if kpis['productos_bajo_stock'] > 0:
             alertas.append({

@@ -8,7 +8,7 @@ from datetime import date, datetime, time, timedelta
 from config.database import get_db_cursor
 from auth.decorators import admin_required, admin_or_bodega_required
 from helpers.bitacora import bitacora_decorator, registrar_bitacora
-from helpers.notificaciones_pedidos import obtener_pedidos_precio_personalizado
+from helpers.notificaciones_pedidos import obtener_notificaciones_pedidos_pendientes
 from .. import admin_bp
 from ..utils import get_empresa_id
 
@@ -380,6 +380,7 @@ def crear_pedido():
                 'redirect_url': redirect_url,
                 'perfil_cliente': perfil_cliente,
                 'cliente_nombre': cliente_nombre,
+                'total_productos': len(detalles_validados),
                 'tiene_precio_personalizado': tiene_precio_personalizado,
                 'productos_precio_personalizado': len(productos_precio_personalizado)
             })
@@ -2688,15 +2689,16 @@ def api_ultima_factura_productos(id_cliente):
         }), 500
 
 
+@admin_bp.route('/api/notificaciones/pedidos')
 @admin_bp.route('/api/notificaciones/precios-personalizados')
 @admin_or_bodega_required
 def api_notificaciones_precios_personalizados():
-    """Devuelve pedidos activos que contienen precios personalizados para la campanita y notificaciones PWA."""
+    """Devuelve todos los pedidos pendientes de facturar para la campanita y notificaciones PWA (se eliminan al facturarse)."""
     try:
         id_empresa = get_empresa_id()
-        pedidos_custom = obtener_pedidos_precio_personalizado(id_empresa, limit=15)
+        pedidos_pendientes = obtener_notificaciones_pedidos_pendientes(id_empresa, limit=20)
         notificaciones = []
-        for item in pedidos_custom:
+        for item in pedidos_pendientes:
             notificaciones.append({
                 **item,
                 'url': url_for('admin.ver_pedido', id_pedido=item['id_pedido'])

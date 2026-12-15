@@ -1121,6 +1121,63 @@
                 word-break: break-word !important;
             }
         }
+
+        /* Notificaciones globales responsivas (desktop + celular) */
+        #notifBellDropdown {
+            min-width: 40px;
+            min-height: 40px;
+            justify-content: center;
+        }
+
+        #notifBellMenu {
+            width: 370px;
+            max-width: calc(100vw - 20px);
+            border-radius: 12px;
+            overflow: hidden;
+        }
+
+        #notifBellList {
+            max-height: 360px;
+            overflow-y: auto;
+            -webkit-overflow-scrolling: touch;
+        }
+
+        #ferdelGlobalNotifStack {
+            position: fixed;
+            top: calc(var(--navbar-height, 60px) + 12px);
+            right: 20px;
+            z-index: 1090;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            width: min(370px, calc(100vw - 24px));
+            pointer-events: none;
+        }
+
+        @media (max-width: 576px) {
+            #notifBellMenu {
+                position: fixed !important;
+                top: calc(var(--navbar-height, 60px) + 6px) !important;
+                left: 10px !important;
+                right: 10px !important;
+                width: auto !important;
+                max-width: none !important;
+                transform: none !important;
+                z-index: 1085 !important;
+            }
+
+            #notifBellList {
+                max-height: 62vh !important;
+            }
+
+            #ferdelGlobalNotifStack {
+                top: calc(var(--navbar-height, 60px) + 8px) !important;
+                left: 10px !important;
+                right: 10px !important;
+                width: auto !important;
+                max-width: none !important;
+            }
+        }
     </style>
     <!-- Hojas de estilo unificadas para formularios -->
     <link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css') }}?v=2.2">
@@ -1168,35 +1225,32 @@
                 <li class="nav-item dropdown" id="notifBellWrapper">
                     <a class="nav-link position-relative px-2 px-md-3 d-flex align-items-center" href="#"
                         id="notifBellDropdown" role="button" data-bs-toggle="dropdown" data-bs-auto-close="outside"
-                        aria-expanded="false" title="Notificaciones de precios personalizados">
+                        aria-expanded="false" title="Pedidos pendientes por facturar">
                         <i class="bi bi-bell-fill fs-5"></i>
                         <span id="notifBellBadge"
                             class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger"
                             style="display: none; font-size: 0.68rem; margin-top: 8px; margin-left: -10px;">0</span>
                     </a>
                     <div class="dropdown-menu dropdown-menu-end shadow-lg border-0 p-0" aria-labelledby="notifBellDropdown"
-                        id="notifBellMenu" style="width: min(360px, 92vw); border-radius: 12px; overflow: hidden;">
-                        <div class="px-3 py-2 bg-light border-bottom d-flex justify-content-between align-items-center gap-2">
+                        id="notifBellMenu">
+                        <div class="px-3 py-2 bg-light border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2">
                             <span class="fw-bold small text-dark">
-                                <i class="bi bi-tag-fill text-primary me-1"></i>Precios Personalizados
+                                <i class="bi bi-cart-check-fill text-primary me-1"></i>Pedidos por Facturar
                             </span>
-                            <div class="d-flex align-items-center gap-1">
+                            <div class="d-flex align-items-center gap-2">
                                 <button type="button" id="btnActivarNotifBrowser"
                                     class="btn btn-xs btn-outline-success py-0 px-2"
                                     style="font-size: 0.72rem; display: none;"
                                     title="Activar notificaciones del navegador/dispositivo">
                                     <i class="bi bi-bell me-1"></i>Activar alertas
                                 </button>
-                                <button type="button" id="btnMarcarNotifVistas"
-                                    class="btn btn-xs btn-link text-decoration-none p-0 small text-muted"
-                                    style="font-size: 0.72rem; display: none;">
-                                    Marcar vistas
-                                </button>
+                                <span id="notifBellCountLabel" class="badge bg-secondary bg-opacity-10 text-secondary"
+                                    style="font-size: 0.7rem;">0</span>
                             </div>
                         </div>
-                        <div id="notifBellList" style="max-height: 340px; overflow-y: auto;">
+                        <div id="notifBellList">
                             <div class="p-3 text-center text-muted small">
-                                Cargando notificaciones...
+                                Cargando pedidos...
                             </div>
                         </div>
                     </div>
@@ -2379,9 +2433,9 @@
     <script>
         (function () {
             const API_URL = "{{ url_for('admin.api_notificaciones_precios_personalizados') }}";
-            const KEY_SEEN = 'ferdel_pp_seen_v1';
-            const KEY_PUSHED = 'ferdel_pp_pushed_v1';
-            const POLL_MS = 30000;
+            const KEY_SEEN = 'ferdel_ped_seen_v2';
+            const KEY_PUSHED = 'ferdel_ped_pushed_v2';
+            const POLL_MS = 25000;
             let ultimasNotifs = [];
 
             function escapeNotifHtml(str) {
@@ -2406,7 +2460,7 @@
 
             function guardarSet(key, setObj) {
                 try {
-                    const arr = Array.from(setObj).slice(-100);
+                    const arr = Array.from(setObj).slice(-120);
                     localStorage.setItem(key, JSON.stringify(arr));
                 } catch (_) { }
             }
@@ -2418,11 +2472,7 @@
                     btn.style.display = 'none';
                     return;
                 }
-                if (Notification.permission === 'default') {
-                    btn.style.display = 'inline-block';
-                } else {
-                    btn.style.display = 'none';
-                }
+                btn.style.display = (Notification.permission === 'default') ? 'inline-block' : 'none';
             }
 
             function mostrarToastGlobal(item) {
@@ -2430,22 +2480,27 @@
                 if (!wrap) {
                     wrap = document.createElement('div');
                     wrap.id = 'ferdelGlobalNotifStack';
-                    wrap.style.cssText = 'position: fixed; top: calc(var(--navbar-height, 60px) + 12px); right: 20px; z-index: 1090; display: flex; flex-direction: column; gap: 10px; width: min(370px, calc(100vw - 24px)); pointer-events: none;';
                     document.body.appendChild(wrap);
                 }
+                const esCustom = Boolean(item.tiene_precio_personalizado);
+                const borderColor = esCustom ? '#f59e0b' : '#0284c7';
+                const iconClass = esCustom ? 'bi-tag-fill text-warning' : 'bi-cart-check-fill text-primary';
+                const titulo = esCustom
+                    ? `Pedido #${Number(item.id_pedido)} · Precio personalizado`
+                    : `Nuevo Pedido #${Number(item.id_pedido)}`;
+                const totalProd = Number(item.total_productos || item.productos_modificados || 1);
                 const card = document.createElement('div');
-                card.className = 'alert alert-info alert-dismissible fade show mb-0 border-0';
-                card.style.cssText = 'pointer-events: auto; border-left: 4px solid #0284c7 !important; background: #ffffff; color: #0f172a; border-radius: 10px; box-shadow: 0 8px 24px rgba(15,23,42,0.16);';
-                const resumen = item.productos_resumen ? ` (${escapeNotifHtml(item.productos_resumen)})` : '';
+                card.className = 'alert alert-light alert-dismissible fade show mb-0 border-0';
+                card.style.cssText = `pointer-events: auto; border-left: 4px solid ${borderColor} !important; background: #ffffff; color: #0f172a; border-radius: 10px; box-shadow: 0 8px 24px rgba(15,23,42,0.18);`;
                 card.innerHTML = `
                     <div class="d-flex align-items-start gap-2">
-                        <i class="bi bi-tag-fill text-primary fs-5 mt-1"></i>
-                        <div class="flex-grow-1 small">
-                            <div class="fw-bold">Pedido #${Number(item.id_pedido)} con precio personalizado</div>
-                            <div class="text-muted">${escapeNotifHtml(item.cliente || 'Cliente')} · ${Number(item.productos_modificados || 1)} prod.${resumen}</div>
+                        <i class="bi ${iconClass} fs-5 mt-1 flex-shrink-0"></i>
+                        <div class="flex-grow-1 small" style="min-width: 0;">
+                            <div class="fw-bold text-dark">${titulo}</div>
+                            <div class="text-muted text-truncate">${escapeNotifHtml(item.cliente || 'Cliente')} · ${totalProd} prod.</div>
                             ${item.url ? `<a href="${escapeNotifHtml(item.url)}" class="fw-semibold text-primary text-decoration-none d-inline-block mt-1">Ver pedido &rarr;</a>` : ''}
                         </div>
-                        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Cerrar"></button>
+                        <button type="button" class="btn-close flex-shrink-0" data-bs-dismiss="alert" aria-label="Cerrar"></button>
                     </div>
                 `;
                 wrap.prepend(card);
@@ -2459,13 +2514,17 @@
 
             function enviarNotificacionNavegador(item) {
                 if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
-                const titulo = `Pedido #${item.id_pedido} con precio personalizado`;
-                const cuerpo = `${item.cliente || 'Cliente'} · ${item.productos_modificados || 1} producto(s) con precio modificado`;
+                const esCustom = Boolean(item.tiene_precio_personalizado);
+                const titulo = esCustom
+                    ? `Pedido #${item.id_pedido} con precio personalizado`
+                    : `Nuevo Pedido #${item.id_pedido}`;
+                const totalProd = Number(item.total_productos || item.productos_modificados || 1);
+                const cuerpo = `${item.cliente || 'Cliente'} · ${totalProd} producto(s) pendiente(s) de facturar`;
                 const opciones = {
                     body: cuerpo,
                     icon: '/static/icon/icon-192.png',
                     badge: '/static/icon/icon-192.png',
-                    tag: `ferdel-pp-${item.id_pedido}`,
+                    tag: `ferdel-ped-${item.id_pedido}`,
                     data: { url: item.url || '/admin/dashboard' }
                 };
 
@@ -2495,51 +2554,64 @@
             function renderizarCampana(notifs) {
                 ultimasNotifs = notifs || [];
                 const badge = document.getElementById('notifBellBadge');
+                const countLabel = document.getElementById('notifBellCountLabel');
                 const lista = document.getElementById('notifBellList');
-                const btnMarcar = document.getElementById('btnMarcarNotifVistas');
                 const seenSet = leerSet(KEY_SEEN) || new Set();
 
-                const noVistas = ultimasNotifs.filter(n => !seenSet.has(Number(n.id_pedido)));
-
+                // La insignia muestra todos los pedidos pendientes por facturar (desaparecen al facturarse)
+                const totalActivos = ultimasNotifs.length;
                 if (badge) {
-                    if (noVistas.length > 0) {
-                        badge.textContent = noVistas.length > 99 ? '99+' : String(noVistas.length);
+                    if (totalActivos > 0) {
+                        badge.textContent = totalActivos > 99 ? '99+' : String(totalActivos);
                         badge.style.display = 'inline-block';
                     } else {
                         badge.style.display = 'none';
                     }
                 }
-                if (btnMarcar) {
-                    btnMarcar.style.display = noVistas.length > 0 ? 'inline-block' : 'none';
+                if (countLabel) {
+                    countLabel.textContent = `${totalActivos} pendiente${totalActivos !== 1 ? 's' : ''}`;
                 }
 
                 if (!lista) return;
-                if (ultimasNotifs.length === 0) {
+                if (totalActivos === 0) {
                     lista.innerHTML = `
                         <div class="p-4 text-center text-muted small">
                             <i class="bi bi-check-circle fs-4 d-block mb-1 text-success"></i>
-                            Sin pedidos pendientes con precio personalizado
+                            Todos los pedidos están facturados
                         </div>`;
                     return;
                 }
 
                 lista.innerHTML = ultimasNotifs.map(item => {
-                    const esNueva = !seenSet.has(Number(item.id_pedido));
-                    const resumen = item.productos_resumen ? ` · ${escapeNotifHtml(item.productos_resumen)}` : '';
+                    const esNuevo = !seenSet.has(Number(item.id_pedido));
+                    const esCustom = Boolean(item.tiene_precio_personalizado);
+                    const esUrgente = item.prioridad === 'Urgente';
+                    const badgeEstado = item.estado === 'Aprobado'
+                        ? '<span class="badge bg-success bg-opacity-10 text-success" style="font-size:0.65rem;">Aprobado</span>'
+                        : '<span class="badge bg-warning bg-opacity-10 text-dark" style="font-size:0.65rem;">Pendiente</span>';
+                    const badgeCustom = esCustom
+                        ? '<span class="badge bg-primary bg-opacity-10 text-primary" style="font-size:0.65rem;"><i class="bi bi-tag-fill me-1"></i>Precio pers.</span>'
+                        : '';
+                    const badgeUrg = esUrgente
+                        ? '<span class="badge bg-danger" style="font-size:0.65rem;">Urgente</span>'
+                        : '';
+                    const totalProd = Number(item.total_productos || 0);
                     return `
                         <a href="${escapeNotifHtml(item.url || '#')}"
-                           class="dropdown-item py-2 px-3 border-bottom text-wrap ${esNueva ? 'bg-primary bg-opacity-10' : ''}"
+                           class="dropdown-item py-2 px-3 border-bottom text-wrap ${esNuevo ? 'bg-primary bg-opacity-10' : ''}"
                            data-notif-pedido="${Number(item.id_pedido)}">
                             <div class="d-flex justify-content-between align-items-center gap-2">
                                 <span class="fw-bold small text-dark">
-                                    ${esNueva ? '<span class="badge bg-primary me-1" style="font-size:0.65rem;">Nuevo</span>' : ''}
                                     Pedido #${Number(item.id_pedido)}
                                 </span>
-                                <small class="text-muted" style="font-size:0.7rem;">${escapeNotifHtml(item.fecha_creacion || item.fecha || '')}</small>
+                                <small class="text-muted text-nowrap" style="font-size:0.7rem;">${escapeNotifHtml(item.fecha_creacion || item.fecha || '')}</small>
                             </div>
-                            <div class="small text-dark">${escapeNotifHtml(item.cliente || 'Cliente')}</div>
-                            <div class="text-muted" style="font-size:0.75rem;">
-                                ${Number(item.productos_modificados || 1)} prod. modificado(s)${resumen}
+                            <div class="small text-dark fw-medium text-truncate">${escapeNotifHtml(item.cliente || 'Cliente')}</div>
+                            <div class="d-flex flex-wrap align-items-center gap-1 mt-1">
+                                ${badgeEstado}
+                                ${badgeCustom}
+                                ${badgeUrg}
+                                <span class="text-muted ms-auto" style="font-size:0.72rem;">${totalProd} prod.</span>
                             </div>
                         </a>`;
                 }).join('');
@@ -2605,7 +2677,7 @@
                             actualizarBotonPermiso();
                             if (perm === 'granted') {
                                 const opts = {
-                                    body: 'Recibirás alertas cuando se creen pedidos con precios personalizados.',
+                                    body: 'Recibirás alertas cada vez que se registre un nuevo pedido por facturar.',
                                     icon: '/static/icon/icon-192.png',
                                     tag: 'ferdel-notif-activadas',
                                     data: { url: window.location.pathname }
@@ -2619,16 +2691,6 @@
                                 }
                             }
                         });
-                    });
-                }
-
-                const btnMarcar = document.getElementById('btnMarcarNotifVistas');
-                if (btnMarcar) {
-                    btnMarcar.addEventListener('click', function () {
-                        const s = leerSet(KEY_SEEN) || new Set();
-                        ultimasNotifs.forEach(n => s.add(Number(n.id_pedido)));
-                        guardarSet(KEY_SEEN, s);
-                        renderizarCampana(ultimasNotifs);
                     });
                 }
 
