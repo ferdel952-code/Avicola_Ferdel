@@ -1,4 +1,4 @@
-const CACHE_NAME = 'vendedor-cache-v14'; // v14: soporte de clic en notificaciones PWA de precios personalizados
+const CACHE_NAME = 'vendedor-cache-v15'; // v15: soporte Web Push real (evento push + notificationclick)
 
 // Recursos estáticos públicos que no requieren autenticación y garantizan status 200
 const urlsToCache = [
@@ -245,6 +245,41 @@ self.addEventListener('message', event => {
 
 self.addEventListener('updatefound', () => {
   console.log('[Service Worker] Nueva versión encontrada');
+});
+
+self.addEventListener('push', event => {
+  let payload = {
+    title: 'FerDel Sistema',
+    body: 'Tienes un nuevo pedido pendiente por facturar.',
+    url: '/admin/dashboard',
+    tag: 'ferdel-pedido'
+  };
+
+  if (event.data) {
+    try {
+      const parsed = event.data.json();
+      if (parsed && typeof parsed === 'object') {
+        payload = Object.assign(payload, parsed);
+      }
+    } catch (_) {
+      const txt = event.data.text();
+      if (txt) payload.body = txt;
+    }
+  }
+
+  const options = {
+    body: payload.body,
+    icon: '/static/icon/icon-192.png',
+    badge: '/static/icon/icon-192.png',
+    vibrate: [200, 100, 200],
+    tag: payload.tag || 'ferdel-pedido',
+    renotify: true,
+    data: { url: payload.url || '/admin/dashboard' }
+  };
+
+  event.waitUntil(
+    self.registration.showNotification(payload.title || 'FerDel Sistema', options)
+  );
 });
 
 self.addEventListener('notificationclick', event => {

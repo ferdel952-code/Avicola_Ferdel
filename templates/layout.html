@@ -1237,15 +1237,26 @@
                             <span class="fw-bold small text-dark">
                                 <i class="bi bi-cart-check-fill text-primary me-1"></i>Pedidos por Facturar
                             </span>
-                            <div class="d-flex align-items-center gap-2">
+                            <span id="notifBellCountLabel" class="badge bg-secondary bg-opacity-10 text-secondary"
+                                style="font-size: 0.7rem;">0</span>
+                        </div>
+                        <div id="notifPushStatusBar" class="px-3 py-2 border-bottom bg-white d-flex flex-wrap justify-content-between align-items-center gap-2" style="font-size: 0.76rem;">
+                            <span id="notifPushStatusText" class="text-muted">
+                                <i class="bi bi-bell-slash me-1"></i>Alertas externas inactivas
+                            </span>
+                            <div class="d-flex align-items-center gap-1">
                                 <button type="button" id="btnActivarNotifBrowser"
-                                    class="btn btn-xs btn-outline-success py-0 px-2"
+                                    class="btn btn-sm btn-success py-0 px-2"
                                     style="font-size: 0.72rem; display: none;"
-                                    title="Activar notificaciones del navegador/dispositivo">
-                                    <i class="bi bi-bell me-1"></i>Activar alertas
+                                    title="Activar notificaciones fuera de la app (PC y celular)">
+                                    <i class="bi bi-bell-fill me-1"></i>Activar externas
                                 </button>
-                                <span id="notifBellCountLabel" class="badge bg-secondary bg-opacity-10 text-secondary"
-                                    style="font-size: 0.7rem;">0</span>
+                                <button type="button" id="btnProbarNotifBrowser"
+                                    class="btn btn-sm btn-outline-primary py-0 px-2"
+                                    style="font-size: 0.72rem; display: none;"
+                                    title="Enviar una notificación externa de prueba">
+                                    <i class="bi bi-send me-1"></i>Probar
+                                </button>
                             </div>
                         </div>
                         <div id="notifBellList">
@@ -2433,10 +2444,78 @@
     <script>
         (function () {
             const API_URL = "{{ url_for('admin.api_notificaciones_precios_personalizados') }}";
+            const PUSH_KEY_URL = "{{ url_for('admin.api_push_vapid_public_key') }}";
+            const PUSH_SUB_URL = "{{ url_for('admin.api_push_subscribe') }}";
+            const PUSH_TEST_URL = "{{ url_for('admin.api_push_test') }}";
             const KEY_SEEN = 'ferdel_ped_seen_v2';
             const KEY_PUSHED = 'ferdel_ped_pushed_v2';
-            const POLL_MS = 25000;
+            const POLL_MS = 20000;
             let ultimasNotifs = [];
+            let suscripcionPushActual = null;
+
+            function urlBase64ToUint8Array(base64String) {
+                const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+                const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+                const rawData = window.atob(base64);
+                const outputArray = new Uint8Array(rawData.length);
+                for (let i = 0; i < rawData.length; ++i) {
+                    outputArray[i] = rawData.charCodeAt(i);
+                }
+                return outputArray;
+            }
+
+            async function asegurarServiceWorker() {
+                if (!('serviceWorker' in navigator)) return null;
+                try {
+                    let reg = await navigator.serviceWorker.getRegistration('/');
+                    if (!reg) {
+                        reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+                    }
+                    return await navigator.serviceWorker.ready;
+                } catch (_) {
+                    return null;
+                }
+            }
+
+            async function suscribirWebPush() {
+                if (typeof Notification === 'undefined' || Notification.permission !== 'granted') {
+                    return null;
+                }
+                if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+                    return null;
+                }
+                try {
+                    const reg = await asegurarServiceWorker();
+                    if (!reg || !reg.pushManager) return null;
+
+                    const respKey = await fetch(PUSH_KEY_URL, { credentials: 'same-origin' });
+                    if (!respKey.ok) return null;
+                    const keyData = await respKey.json();
+                    if (!keyData || !keyData.available || !keyData.public_key) return null;
+
+                    let sub = await reg.pushManager.getSubscription();
+                    if (!sub) {
+                        sub = await reg.pushManager.subscribe({
+                            userVisibleOnly: true,
+                            applicationServerKey: urlBase64ToUint8Array(keyData.public_key)
+                        });
+                    }
+                    const subJson = sub.toJSON ? sub.toJSON() : JSON.parse(JSON.stringify(sub));
+                    const respSub = await fetch(PUSH_SUB_URL, {
+                        method: 'POST',
+                        credentials: 'same-origin',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ subscription: subJson })
+                    });
+                    if (respSub.ok) {
+                        suscripcionPushActual = subJson;
+                        return subJson;
+                    }
+                } catch (err) {
+                    console.warn('Web Push no disponible en este contexto:', err);
+                }
+                return null;
+            }
 
             function escapeNotifHtml(str) {
                 return String(str ?? '')
@@ -2465,14 +2544,39 @@
                 } catch (_) { }
             }
 
-            function actualizarBotonPermiso() {
-                const btn = document.getElementById('btnActivarNotifBrowser');
-                if (!btn) return;
-                if (typeof Notification === 'undefined') {
-                    btn.style.display = 'none';
+            function actualizarEstadoPermisoUI() {
+                const btnActivar = document.getElementById('btnActivarNotifBrowser');
+                const btnProbar = document.getElementById('btnProbarNotifBrowser');
+                const statusTxt = document.getElementById('notifPushStatusText');
+                if (!statusTxt) return;
+
+                if (!window.isSecureContext) {
+                    statusTxt.innerHTML = '<i class="bi bi-shield-exclamation text-warning me-1"></i>Requiere HTTPS para alertas externas en celular';
+                    if (btnActivar) btnActivar.style.display = 'none';
+                    if (btnProbar) btnProbar.style.display = 'none';
                     return;
                 }
-                btn.style.display = (Notification.permission === 'default') ? 'inline-block' : 'none';
+                if (typeof Notification === 'undefined') {
+                    statusTxt.innerHTML = '<i class="bi bi-info-circle text-muted me-1"></i>Este navegador no soporta alertas externas';
+                    if (btnActivar) btnActivar.style.display = 'none';
+                    if (btnProbar) btnProbar.style.display = 'none';
+                    return;
+                }
+                if (Notification.permission === 'granted') {
+                    statusTxt.innerHTML = suscripcionPushActual
+                        ? '<i class="bi bi-check-circle-fill text-success me-1"></i>Alertas externas activas (2º plano)'
+                        : '<i class="bi bi-check-circle-fill text-success me-1"></i>Alertas del navegador activas';
+                    if (btnActivar) btnActivar.style.display = 'none';
+                    if (btnProbar) btnProbar.style.display = 'inline-block';
+                } else if (Notification.permission === 'denied') {
+                    statusTxt.innerHTML = '<i class="bi bi-x-circle-fill text-danger me-1"></i>Bloqueadas en el navegador (permite en ajustes del sitio)';
+                    if (btnActivar) btnActivar.style.display = 'none';
+                    if (btnProbar) btnProbar.style.display = 'none';
+                } else {
+                    statusTxt.innerHTML = '<i class="bi bi-bell text-warning me-1"></i>Activa alertas para recibirlas fuera de la app';
+                    if (btnActivar) btnActivar.style.display = 'inline-block';
+                    if (btnProbar) btnProbar.style.display = 'none';
+                }
             }
 
             function mostrarToastGlobal(item) {
@@ -2524,7 +2628,9 @@
                     body: cuerpo,
                     icon: '/static/icon/icon-192.png',
                     badge: '/static/icon/icon-192.png',
+                    vibrate: [200, 100, 200],
                     tag: `ferdel-ped-${item.id_pedido}`,
+                    renotify: true,
                     data: { url: item.url || '/admin/dashboard' }
                 };
 
@@ -2667,36 +2773,90 @@
             window.ferdelNotifManager = { refrescar, notificarInmediato };
 
             document.addEventListener('DOMContentLoaded', function () {
-                actualizarBotonPermiso();
+                actualizarEstadoPermisoUI();
+
+                if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+                    suscribirWebPush().then(() => actualizarEstadoPermisoUI());
+                }
 
                 const btnActivar = document.getElementById('btnActivarNotifBrowser');
                 if (btnActivar) {
                     btnActivar.addEventListener('click', function () {
                         if (typeof Notification === 'undefined') return;
-                        Notification.requestPermission().then(perm => {
-                            actualizarBotonPermiso();
+                        Notification.requestPermission().then(async perm => {
                             if (perm === 'granted') {
-                                const opts = {
-                                    body: 'Recibirás alertas cada vez que se registre un nuevo pedido por facturar.',
-                                    icon: '/static/icon/icon-192.png',
-                                    tag: 'ferdel-notif-activadas',
-                                    data: { url: window.location.pathname }
-                                };
-                                if ('serviceWorker' in navigator) {
-                                    navigator.serviceWorker.ready
-                                        .then(reg => reg && reg.showNotification ? reg.showNotification('Notificaciones FerDel activadas', opts) : new Notification('Notificaciones FerDel activadas', opts))
-                                        .catch(() => { try { new Notification('Notificaciones FerDel activadas', opts); } catch (_) { } });
+                                const sub = await suscribirWebPush();
+                                actualizarEstadoPermisoUI();
+                                if (sub) {
+                                    fetch(PUSH_TEST_URL, {
+                                        method: 'POST',
+                                        credentials: 'same-origin',
+                                        headers: { 'Content-Type': 'application/json' },
+                                        body: JSON.stringify({ subscription: sub })
+                                    }).catch(() => { });
                                 } else {
-                                    try { new Notification('Notificaciones FerDel activadas', opts); } catch (_) { }
+                                    const opts = {
+                                        body: 'Recibirás alertas cada vez que se registre un nuevo pedido por facturar.',
+                                        icon: '/static/icon/icon-192.png',
+                                        vibrate: [200, 100, 200],
+                                        tag: 'ferdel-notif-activadas',
+                                        data: { url: window.location.pathname }
+                                    };
+                                    const reg = await asegurarServiceWorker();
+                                    if (reg && reg.showNotification) {
+                                        reg.showNotification('Notificaciones FerDel activadas', opts);
+                                    } else {
+                                        try { new Notification('Notificaciones FerDel activadas', opts); } catch (_) { }
+                                    }
                                 }
+                            } else {
+                                actualizarEstadoPermisoUI();
                             }
                         });
                     });
                 }
 
+                const btnProbar = document.getElementById('btnProbarNotifBrowser');
+                if (btnProbar) {
+                    btnProbar.addEventListener('click', async function () {
+                        btnProbar.disabled = true;
+                        try {
+                            const sub = suscripcionPushActual || await suscribirWebPush();
+                            actualizarEstadoPermisoUI();
+                            if (sub) {
+                                const r = await fetch(PUSH_TEST_URL, {
+                                    method: 'POST',
+                                    credentials: 'same-origin',
+                                    headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify({ subscription: sub })
+                                });
+                                if (r.ok) return;
+                            }
+                            const opts = {
+                                body: 'Prueba de alerta externa: recibirás avisos cuando se registre un nuevo pedido.',
+                                icon: '/static/icon/icon-192.png',
+                                vibrate: [200, 100, 200],
+                                tag: 'ferdel-push-test',
+                                renotify: true,
+                                data: { url: window.location.pathname }
+                            };
+                            const reg = await asegurarServiceWorker();
+                            if (reg && reg.showNotification) {
+                                await reg.showNotification('Notificaciones FerDel activas', opts);
+                            } else {
+                                new Notification('Notificaciones FerDel activas', opts);
+                            }
+                        } catch (_) {
+                        } finally {
+                            setTimeout(() => { btnProbar.disabled = false; }, 1500);
+                        }
+                    });
+                }
+
                 refrescar();
+                // Mantener sondeo también en segundo plano (cuando se minimiza o se cambia de pestaña/app)
                 setInterval(() => {
-                    if (!document.hidden) refrescar();
+                    refrescar();
                 }, POLL_MS);
 
                 document.addEventListener('visibilitychange', function () {

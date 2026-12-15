@@ -9,6 +9,14 @@ from config.database import get_db_cursor
 from auth.decorators import admin_required, admin_or_bodega_required
 from helpers.bitacora import bitacora_decorator, registrar_bitacora
 from helpers.notificaciones_pedidos import obtener_notificaciones_pedidos_pendientes
+from helpers.webpush_service import (
+    WEBPUSH_DISPONIBLE,
+    obtener_llaves_vapid,
+    guardar_suscripcion_push,
+    eliminar_suscripcion_push,
+    enviar_push_nuevo_pedido_async,
+    enviar_push_a_suscripcion,
+)
 from .. import admin_bp
 from ..utils import get_empresa_id
 
@@ -372,6 +380,18 @@ def crear_pedido():
                     )
                 except Exception:
                     logger.warning("No se pudo registrar alerta de precio personalizado en bitácora para pedido %s", pedido_id)
+
+            try:
+                enviar_push_nuevo_pedido_async(
+                    id_empresa=id_empresa,
+                    id_pedido=pedido_id,
+                    cliente=cliente_nombre,
+                    total_productos=len(detalles_validados),
+                    tiene_precio_personalizado=tiene_precio_personalizado,
+                    url=redirect_url,
+                )
+            except Exception:
+                logger.warning("No se pudo disparar Web Push para pedido %s", pedido_id)
 
             return jsonify({
                 'success': True,
@@ -815,11 +835,24 @@ def nuevo_pedido_consolidado():
                         user
                     ))
 
+                redirect_url_cons = url_for('admin.ver_pedido', id_pedido=pedido_id)
+                try:
+                    enviar_push_nuevo_pedido_async(
+                        id_empresa=id_empresa,
+                        id_pedido=pedido_id,
+                        cliente=f"Ruta {ruta['Nombre_Ruta']}",
+                        total_productos=len(totales_por_producto),
+                        tiene_precio_personalizado=False,
+                        url=redirect_url_cons,
+                    )
+                except Exception:
+                    logger.warning("No se pudo disparar Web Push para pedido consolidado %s", pedido_id)
+
                 return jsonify({
                     'success': True,
                     'message': f'Pedido consolidado creado para ruta: {ruta["Nombre_Ruta"]}',
                     'pedido_id': pedido_id,
-                    'redirect_url': url_for('admin.ver_pedido', id_pedido=pedido_id)
+                    'redirect_url': redirect_url_cons
                 })
 
         # GET: Mostrar formulario
@@ -2715,5 +2748,83 @@ def api_notificaciones_precios_personalizados():
             'total': 0,
             'notificaciones': []
         }), 500
+
+
+@admin_bp.route('/api/push/vapid-public-key')
+@admin_or_bodega_required
+def api_push_vapid_public_key():
+    """Devuelve la llave pública VAPID para suscribir navegadores/celulares a notificaciones Web Push."""
+    try:
+        if not WEBPUSH_DISPONIBLE:
+            return jsonify({'success': False, 'available': False, 'public_key': None})
+        pub, _ = obtener_llaves_vapid()
+        return jsonify({
+            'success': bool(pub),
+            'available': bool(pub),
+            'public_key': pub,
+        })
+    except Exception:
+        logger.exception("Error en api_push_vapid_public_key")
+        return jsonify({'success': False, 'available': False, 'public_key': None}), 500
+
+
+@admin_bp.route('/api/push/subscribe', methods=['POST'])
+@admin_or_bodega_required
+def api_push_subscribe():
+    """Registra la suscripción Web Push del dispositivo actual."""
+    try:
+        data = request.get_json(silent=True) or {}
+        subscription = data.get('subscription') or data
+        id_empresa = get_empresa_id()
+        rol = getattr(current_user, 'rol', '')
+        ok = guardar_suscripcion_push(subscription, current_user.id, rol, id_empresa)
+        if not ok:
+            return jsonify({'success': False, 'message': 'Suscripción Web Push inválida'}), 400
+        return jsonify({'success': True, 'message': 'Dispositivo suscrito a notificaciones externas'})
+    except Exception:
+        logger.exception("Error en api_push_subscribe")
+        return jsonify({'success': False, 'message': 'No se pudo guardar la suscripción push'}), 500
+
+
+@admin_bp.route('/api/push/unsubscribe', methods=['POST'])
+@admin_or_bodega_required
+def api_push_unsubscribe():
+    """Elimina la suscripción Web Push del dispositivo actual."""
+    try:
+        data = request.get_json(silent=True) or {}
+        endpoint = (data.get('endpoint') or '').strip()
+        if not endpoint:
+            return jsonify({'success': False, 'message': 'Endpoint requerido'}), 400
+        eliminar_suscripcion_push(endpoint)
+        return jsonify({'success': True})
+    except Exception:
+        logger.exception("Error en api_push_unsubscribe")
+        return jsonify({'success': False}), 500
+
+
+@admin_bp.route('/api/push/test', methods=['POST'])
+@admin_or_bodega_required
+def api_push_test():
+    """Envía una notificación Web Push de prueba al dispositivo actual."""
+    try:
+        data = request.get_json(silent=True) or {}
+        subscription = data.get('subscription') or data
+        if not subscription.get('endpoint') or not subscription.get('keys'):
+            return jsonify({'success': False, 'message': 'Suscripción no disponible en este dispositivo'}), 400
+        ok, status = enviar_push_a_suscripcion(
+            subscription,
+            {
+                'title': 'Notificaciones FerDel activas',
+                'body': 'Recibirás alertas fuera de la app cuando se registre un nuevo pedido.',
+                'url': url_for('admin.admin_dashboard') if getattr(current_user, 'rol', '') == 'Administrador' else url_for('bodega.bodega_dashboard'),
+                'tag': 'ferdel-push-test',
+            },
+        )
+        if ok:
+            return jsonify({'success': True, 'status': status})
+        return jsonify({'success': False, 'status': status, 'message': 'El servicio push no aceptó la prueba'}), 502
+    except Exception:
+        logger.exception("Error en api_push_test")
+        return jsonify({'success': False, 'message': 'Error enviando notificación de prueba'}), 500
 
 
