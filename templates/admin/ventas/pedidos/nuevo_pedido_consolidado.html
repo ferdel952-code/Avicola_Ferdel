@@ -1375,10 +1375,20 @@ function actualizarCantidad(index, nuevaCantidad) {
     actualizarTablaProductos();
 }
 
-function eliminarProducto(index) {
-    if (confirm(`¿Eliminar "${productosSeleccionados[index].nombre}" del pedido consolidado?`)) {
+async function eliminarProducto(index) {
+    if (index < 0 || index >= productosSeleccionados.length) return;
+    const nombre = productosSeleccionados[index].nombre;
+    const confirmado = await window.ferdelConfirm({
+        title: 'Quitar producto',
+        message: `¿Deseas eliminar "${nombre}" del pedido consolidado?`,
+        variant: 'danger',
+        confirmText: 'Sí, quitar',
+        cancelText: 'Cancelar'
+    });
+    if (confirmado) {
         productosSeleccionados.splice(index, 1);
         actualizarTablaProductos();
+        showToast('info', 'Producto eliminado', `"${nombre}" fue removido del pedido consolidado.`);
     }
 }
 
@@ -1500,24 +1510,17 @@ function guardarPedido() {
 // NOTIFICACIONES
 // ============================================
 function showAlert(type, message) {
-    const alertDiv = document.createElement('div');
-    alertDiv.className = `alert alert-${type} alert-dismissible fade show position-fixed`;
-    alertDiv.style.cssText = 'top: calc(var(--navbar-height, 60px) + 12px); right: 20px; z-index: 1025; max-width: min(400px, calc(100vw - 24px)); border-radius: 8px; box-shadow: 0 4px 15px rgba(0,0,0,0.15);';
-    alertDiv.innerHTML = `<div class="d-flex align-items-center"><i class="fas fa-${type === 'success' ? 'check-circle' : type === 'warning' ? 'exclamation-triangle' : 'exclamation-circle'} me-2"></i><div class="flex-grow-1">${message.replace(/\n/g, '<br>')}</div><button type="button" class="btn-close" data-bs-dismiss="alert"></button></div>`;
-    document.body.appendChild(alertDiv);
-    setTimeout(() => { if (alertDiv.parentNode) alertDiv.remove(); }, 5000);
+    if (window.ferdelToast) {
+        const titulo = type === 'success' ? 'Éxito' : type === 'warning' ? 'Atención' : 'Aviso';
+        window.ferdelToast(type, titulo, message);
+        return;
+    }
 }
 
 function showToast(type, title, message) {
-    const toast = document.createElement('div');
-    toast.className = `toast align-items-center text-white bg-${type} border-0 position-fixed`;
-    toast.style.cssText = 'bottom: 20px; right: 20px; z-index: 1025; border-radius: 8px; min-width: 300px;';
-    toast.setAttribute('role', 'alert');
-    toast.innerHTML = `<div class="d-flex"><div class="toast-body"><strong>${title}</strong><br><small>${message}</small></div><button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast"></button></div>`;
-    document.body.appendChild(toast);
-    const bsToast = new bootstrap.Toast(toast, { delay: 3000 });
-    bsToast.show();
-    toast.addEventListener('hidden.bs.toast', () => toast.remove());
+    if (window.ferdelToast) {
+        window.ferdelToast(type, title, message);
+    }
 }
 </script>
 {% endblock %}

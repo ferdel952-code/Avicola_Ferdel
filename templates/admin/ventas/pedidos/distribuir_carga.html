@@ -811,8 +811,15 @@ function distribuirTodo() {
     showToast('info', 'Distribución completada', 'Stock distribuido equitativamente entre los vendedores');
 }
 
-function limpiarTodo() {
-    if (!confirm('¿Está seguro de limpiar todas las asignaciones?')) return;
+async function limpiarTodo() {
+    const confirmado = await window.ferdelConfirm({
+        title: 'Limpiar asignaciones',
+        message: '¿Está seguro de limpiar todas las asignaciones de carga?',
+        variant: 'warning',
+        confirmText: 'Sí, limpiar todo',
+        cancelText: 'Cancelar'
+    });
+    if (!confirmado) return;
     
     const inputs = document.querySelectorAll('.input-cantidad');
     inputs.forEach(input => {
@@ -878,7 +885,9 @@ function verificarStock() {
 // ============================================
 // VALIDACIÓN ANTES DE ENVIAR
 // ============================================
-document.getElementById('formDistribucion').addEventListener('submit', function(e) {
+document.getElementById('formDistribucion').addEventListener('submit', async function(e) {
+    e.preventDefault();
+    const form = this;
     const inputs = document.querySelectorAll('.input-cantidad');
     const container = document.getElementById('inputsContainer');
     container.innerHTML = '';
@@ -886,6 +895,7 @@ document.getElementById('formDistribucion').addEventListener('submit', function(
     let index = 0;
     let hayAsignacion = false;
     let errores = [];
+    let pendientes = [];
     let productosSuma = {};
     
     // Primera pasada: validar y recolectar sumas
@@ -900,7 +910,7 @@ document.getElementById('formDistribucion').addEventListener('submit', function(
         productosSuma[idProducto] += cantidad;
         
         if (cantidad > max) {
-            errores.push(`❌ Producto "${input.dataset.nombreProducto}": cantidad (${cantidad.toFixed(2)}) excede el stock (${max.toFixed(2)})`);
+            errores.push(`• Producto "${input.dataset.nombreProducto}": cantidad (${cantidad.toFixed(2)}) excede el stock (${max.toFixed(2)})`);
         }
         
         if (cantidad > 0) {
@@ -908,34 +918,57 @@ document.getElementById('formDistribucion').addEventListener('submit', function(
         }
     });
     
-    // Segunda pasada: verificar que las sumas totales sean correctas
+    if (errores.length > 0) {
+        await window.ferdelAlert({
+            title: 'Errores encontrados',
+            message: errores.join('\n'),
+            variant: 'danger'
+        });
+        return;
+    }
+    
+    if (!hayAsignacion) {
+        await window.ferdelAlert({
+            title: 'Sin asignaciones',
+            message: 'Debe asignar al menos un producto a algún vendedor.',
+            variant: 'warning'
+        });
+        return;
+    }
+
+    // Segunda pasada: detectar unidades sin distribuir
     for (const [idProducto, suma] of Object.entries(productosSuma)) {
         const input = document.querySelector(`.input-cantidad[data-producto="${idProducto}"]`);
         if (input) {
             const stockTotal = parseFloat(input.dataset.max);
             const nombreProducto = input.dataset.nombreProducto;
-            
             if (Math.abs(suma - stockTotal) > 0.01 && suma < stockTotal) {
-                if (!confirm(`⚠️ El producto "${nombreProducto}" tiene ${(stockTotal - suma).toFixed(2)} unidades sin distribuir.\n¿Desea continuar de todas formas?`)) {
-                    e.preventDefault();
-                    return;
-                }
+                pendientes.push(`• ${nombreProducto}: faltan ${(stockTotal - suma).toFixed(2)} unidades por distribuir`);
             }
         }
     }
-    
-    if (errores.length > 0) {
-        e.preventDefault();
-        Swal.fire('❌ Errores encontrados', errores.join('\n'), 'error');
-        return;
+
+    if (pendientes.length > 0) {
+        const seguir = await window.ferdelConfirm({
+            title: 'Unidades sin distribuir',
+            message: `Los siguientes productos tienen unidades sin asignar:\n\n${pendientes.join('\n')}\n\n¿Desea continuar de todas formas?`,
+            variant: 'warning',
+            confirmText: 'Continuar de todas formas',
+            cancelText: 'Revisar'
+        });
+        if (!seguir) return;
     }
     
-    if (!hayAsignacion) {
-        e.preventDefault();
-        Swal.fire('⚠️ Debe asignar al menos un producto a algún vendedor', '', 'info');
-        return;
-    }
-    
+    // Confirmación final
+    const confirmarFinal = await window.ferdelConfirm({
+        title: 'Procesar distribución de carga',
+        message: '¿Está seguro de procesar esta distribución? Se descontará el stock de bodega y se asignará a los vendedores.',
+        variant: 'success',
+        confirmText: 'Sí, procesar distribución',
+        cancelText: 'Cancelar'
+    });
+    if (!confirmarFinal) return;
+
     // Crear inputs ocultos para enviar
     inputs.forEach(input => {
         const cantidad = parseFloat(input.value) || 0;
@@ -948,34 +981,22 @@ document.getElementById('formDistribucion').addEventListener('submit', function(
             index++;
         }
     });
-    
-    // Confirmación final
-    if (!confirm('¿Está seguro de procesar esta distribución? Se descontará el stock de bodega y se asignará a los vendedores.')) {
-        e.preventDefault();
+
+    const submitBtn = form.querySelector('button[type="submit"]');
+    if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Procesando...';
     }
+    form.submit();
 });
 
 // ============================================
 // NOTIFICACIONES
 // ============================================
 function showToast(type, title, message) {
-    const toast = document.createElement('div');
-    toast.className = `toast align-items-center text-white bg-${type === 'success' ? 'success' : 'info'} border-0 position-fixed`;
-    toast.style.cssText = 'bottom: 20px; right: 20px; z-index: 1025; border-radius: 8px; min-width: 300px;';
-    toast.setAttribute('role', 'alert');
-    toast.innerHTML = `
-        <div class="d-flex">
-            <div class="toast-body">
-                <strong>${title}</strong><br>
-                <small>${message}</small>
-            </div>
-            <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast"></button>
-        </div>
-    `;
-    document.body.appendChild(toast);
-    const bsToast = new bootstrap.Toast(toast, { delay: 3000 });
-    bsToast.show();
-    toast.addEventListener('hidden.bs.toast', () => toast.remove());
+    if (window.ferdelToast) {
+        window.ferdelToast(type, title, message);
+    }
 }
 </script>
 {% endblock %}

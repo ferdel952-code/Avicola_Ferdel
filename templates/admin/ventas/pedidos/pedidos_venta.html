@@ -1213,18 +1213,37 @@
         }
     }
 
-    function confirmarCambioEstadoDirecto(idPedido, nuevoEstado) {
-        if (confirm(`¿Está seguro de cambiar el estado del pedido #${idPedido} a "${nuevoEstado}"?`)) {
+    async function confirmarCambioEstadoDirecto(idPedido, nuevoEstado) {
+        const esCancelacion = nuevoEstado === 'Cancelado';
+        const confirmado = await window.ferdelConfirm({
+            title: `Cambiar estado del pedido #${idPedido}`,
+            message: `¿Está seguro de cambiar el estado del pedido #${idPedido} a "${nuevoEstado}"?`,
+            variant: esCancelacion ? 'danger' : 'success',
+            confirmText: `Sí, marcar ${nuevoEstado}`,
+            cancelText: 'Cancelar'
+        });
+        if (confirmado) {
             realizarCambioEstado(idPedido, nuevoEstado, '');
         }
     }
 
-    function confirmarCambioEstado() {
+    async function confirmarCambioEstado() {
         const nuevoEstado = document.getElementById('selectEstado').value;
         const observacion = document.getElementById('observacionEstado').value;
 
         if (pedidoActual) {
-            if (confirm(`¿Está seguro de cambiar el estado del pedido #${pedidoActual} a "${nuevoEstado}"?`)) {
+            const esCancelacion = nuevoEstado === 'Cancelado';
+            const confirmado = await window.ferdelConfirm({
+                title: `Cambiar estado del pedido #${pedidoActual}`,
+                message: `¿Está seguro de cambiar el estado del pedido #${pedidoActual} a "${nuevoEstado}"?`,
+                variant: esCancelacion ? 'danger' : 'primary',
+                confirmText: 'Confirmar cambio',
+                cancelText: 'Cancelar'
+            });
+            if (confirmado) {
+                const modalEl = document.getElementById('modalEstado');
+                const modalInst = modalEl ? bootstrap.Modal.getInstance(modalEl) : null;
+                if (modalInst) modalInst.hide();
                 realizarCambioEstado(pedidoActual, nuevoEstado, observacion);
             }
         }
@@ -1266,67 +1285,57 @@
             });
     }
 
-    function cancelarPedido(idPedido) {
-        const razon = prompt('Ingrese la razón de la cancelación:');
-        if (razon !== null && razon.trim() !== '') {
-            if (confirm(`¿Está seguro de cancelar el pedido #${idPedido}?`)) {
-                const url = API_URLS.cancelarPedido.replace('/0', '/' + idPedido);
-                console.log('❌ Cancelando pedido URL:', url);
-                
-                fetch(url, {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                    },
-                    body: JSON.stringify({
-                        accion: 'cancelar',
-                        razon: razon
-                    })
-                })
-                    .then(response => {
-                        if (!response.ok) {
-                            throw new Error(`HTTP error! status: ${response.status}`);
-                        }
-                        return response.json();
-                    })
-                    .then(data => {
-                        if (data.success) {
-                            showToast('success', 'Pedido cancelado', 'El pedido ha sido cancelado correctamente.');
-                            setTimeout(() => {
-                                location.reload();
-                            }, 1500);
-                        } else {
-                            showToast('error', 'Error', data.message || 'Error al cancelar el pedido');
-                        }
-                    })
-                    .catch(error => {
-                        console.error('Error:', error);
-                        showToast('error', 'Error', 'Error al conectar con el servidor: ' + error.message);
-                    });
-            }
-        } else if (razon !== null) {
-            Swal.fire('Debe ingresar una razón para cancelar el pedido.', '', 'info');
-        }
+    async function cancelarPedido(idPedido) {
+        const razon = await window.ferdelPrompt({
+            title: `Cancelar pedido #${idPedido}`,
+            message: `Ingresa la razón de la cancelación del pedido #${idPedido}. Esta acción marcará el pedido como Cancelado.`,
+            placeholder: 'Escribe el motivo de la cancelación...',
+            confirmText: 'Sí, cancelar pedido',
+            cancelText: 'Volver',
+            variant: 'danger',
+            required: true,
+            requiredMessage: 'Debe ingresar una razón para cancelar el pedido.'
+        });
+        if (!razon) return;
+
+        const url = API_URLS.cancelarPedido.replace('/0', '/' + idPedido);
+        
+        fetch(url, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+                accion: 'cancelar',
+                razon: razon
+            })
+        })
+            .then(response => {
+                if (!response.ok) {
+                    throw new Error(`HTTP error! status: ${response.status}`);
+                }
+                return response.json();
+            })
+            .then(data => {
+                if (data.success) {
+                    showToast('success', 'Pedido cancelado', 'El pedido ha sido cancelado correctamente.');
+                    setTimeout(() => {
+                        location.reload();
+                    }, 1500);
+                } else {
+                    showToast('error', 'Error', data.message || 'Error al cancelar el pedido');
+                }
+            })
+            .catch(error => {
+                console.error('Error:', error);
+                showToast('error', 'Error', 'Error al conectar con el servidor: ' + error.message);
+            });
     }
 
     function showToast(type, title, message) {
-        const toastEl = document.createElement('div');
-        toastEl.className = `alert alert-${type === 'success' ? 'success' : type === 'warning' ? 'warning' : 'danger'} alert-dismissible fade show position-fixed`;
-        toastEl.style.cssText = 'bottom: 20px; right: 20px; z-index: 1025; min-width: 300px; max-width: calc(100vw - 24px); border-radius: 8px; box-shadow: 0 4px 6px rgba(0,0,0,0.1);';
-        toastEl.innerHTML = `
-            <div class="d-flex align-items-center">
-                <i class="fas fa-${type === 'success' ? 'check-circle' : type === 'warning' ? 'exclamation-triangle' : 'exclamation-circle'} me-2"></i>
-                <div>
-                    <strong>${title}:</strong> ${message}
-                </div>
-                <button type="button" class="btn-close ms-auto" data-bs-dismiss="alert"></button>
-            </div>
-        `;
-        document.body.appendChild(toastEl);
-        
-        setTimeout(() => {
-            if (toastEl) toastEl.remove();
-        }, 3000);
+        if (window.ferdelToast) {
+            window.ferdelToast(type, title, message);
+        }
     }
 </script>
 {% endblock %}

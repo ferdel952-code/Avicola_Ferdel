@@ -489,7 +489,7 @@
         const btnProcesar = document.getElementById('btnProcesar');
         
         if (formProcesarVenta && btnProcesar) {
-            formProcesarVenta.addEventListener('submit', function(e) {
+            formProcesarVenta.addEventListener('submit', async function(e) {
                 e.preventDefault();
                 
                 const tipoVenta = document.querySelector('input[name="tipo_venta"]:checked').value;
@@ -500,13 +500,21 @@
                 // Obtener información del perfil para mostrar en confirmación
                 const perfilInfo = document.querySelector('.alert-info, .alert-primary, .alert-success, .alert-warning, .alert-secondary')?.querySelector('strong')?.textContent || 'desconocido';
                 
-                if (confirm(`¿Está seguro de procesar esta venta como ${tipoVentaTexto}?\n\nTipo de precio aplicado: ${perfilInfo}\n\nEsta acción:\n• Creará una factura\n• Descontará el inventario\n• Actualizará el pedido a "Entregado"\n• Registrará el movimiento de inventario`)) {
+                const confirmado = await window.ferdelConfirm({
+                    title: `Procesar venta (${tipoVentaTexto})`,
+                    message: `¿Está seguro de procesar esta venta como ${tipoVentaTexto}?\n\nTipo de precio aplicado: ${perfilInfo}\n\nEsta acción:\n• Creará una factura\n• Descontará el inventario\n• Actualizará el pedido a "Entregado"\n• Registrará el movimiento de inventario`,
+                    variant: 'success',
+                    confirmText: 'Sí, confirmar y procesar',
+                    cancelText: 'Cancelar'
+                });
+
+                if (confirmado) {
                     // Mostrar indicador de carga
                     btnProcesar.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i> Procesando...';
                     btnProcesar.disabled = true;
                     
                     // Enviar formulario (POST normal)
-                    this.submit();
+                    formProcesarVenta.submit();
                 }
             });
         }

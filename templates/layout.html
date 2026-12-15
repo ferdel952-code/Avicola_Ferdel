@@ -1154,6 +1154,25 @@
             pointer-events: none;
         }
 
+        #ferdelGlobalDialogModal {
+            z-index: 1095;
+        }
+
+        .ferdel-dialog-backdrop {
+            z-index: 1092 !important;
+        }
+
+        .ferdel-dialog-icon {
+            width: 44px;
+            height: 44px;
+            border-radius: 12px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.25rem;
+            flex-shrink: 0;
+        }
+
         @media (max-width: 576px) {
             #notifBellMenu {
                 position: fixed !important;
@@ -2436,6 +2455,216 @@
                 }, true);
             })();
         });
+    </script>
+
+    <!-- Modal global reutilizable para confirmaciones y entradas (reemplaza confirm/alert/prompt del navegador) -->
+    <div class="modal fade" id="ferdelGlobalDialogModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content border-0 shadow-lg" style="border-radius: 14px; overflow: hidden;">
+                <div class="modal-header border-bottom-0 pb-2" id="ferdelDialogHeader">
+                    <div class="d-flex align-items-center gap-3">
+                        <span class="ferdel-dialog-icon bg-primary bg-opacity-10 text-primary" id="ferdelDialogIconWrap">
+                            <i class="bi bi-question-circle-fill" id="ferdelDialogIcon"></i>
+                        </span>
+                        <h5 class="modal-title fw-bold mb-0 fs-6 text-dark" id="ferdelDialogTitle">Confirmar acción</h5>
+                    </div>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+                </div>
+                <div class="modal-body pt-1 pb-3">
+                    <div id="ferdelDialogMessage" class="text-secondary small" style="white-space: pre-line; line-height: 1.55;"></div>
+                    <div id="ferdelDialogPromptWrap" class="mt-3" style="display: none;">
+                        <textarea id="ferdelDialogPromptInput" class="form-control" rows="3" placeholder=""></textarea>
+                        <div id="ferdelDialogPromptError" class="text-danger small mt-1" style="display: none;"></div>
+                    </div>
+                </div>
+                <div class="modal-footer border-top-0 pt-0 flex-wrap gap-2">
+                    <button type="button" class="btn btn-outline-secondary btn-sm px-3" id="ferdelDialogCancelBtn" data-bs-dismiss="modal">
+                        Cancelar
+                    </button>
+                    <button type="button" class="btn btn-primary btn-sm px-3 fw-semibold" id="ferdelDialogConfirmBtn">
+                        Confirmar
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        (function () {
+            const VARIANT_CONFIG = {
+                primary: { icon: 'bi-question-circle-fill', wrap: 'bg-primary bg-opacity-10 text-primary', btn: 'btn-primary' },
+                success: { icon: 'bi-check-circle-fill', wrap: 'bg-success bg-opacity-10 text-success', btn: 'btn-success' },
+                warning: { icon: 'bi-exclamation-triangle-fill', wrap: 'bg-warning bg-opacity-15 text-warning', btn: 'btn-warning text-dark' },
+                danger:  { icon: 'bi-exclamation-octagon-fill', wrap: 'bg-danger bg-opacity-10 text-danger', btn: 'btn-danger' },
+                info:    { icon: 'bi-info-circle-fill', wrap: 'bg-info bg-opacity-10 text-info', btn: 'btn-info text-dark' }
+            };
+
+            function abrirDialogo(opts) {
+                return new Promise(resolve => {
+                    const modalEl = document.getElementById('ferdelGlobalDialogModal');
+                    if (!modalEl || typeof bootstrap === 'undefined') {
+                        resolve(opts.mode === 'prompt' ? null : false);
+                        return;
+                    }
+
+                    const cfg = VARIANT_CONFIG[opts.variant] || VARIANT_CONFIG.primary;
+                    const titleEl = document.getElementById('ferdelDialogTitle');
+                    const msgEl = document.getElementById('ferdelDialogMessage');
+                    const iconWrap = document.getElementById('ferdelDialogIconWrap');
+                    const iconEl = document.getElementById('ferdelDialogIcon');
+                    const promptWrap = document.getElementById('ferdelDialogPromptWrap');
+                    const promptInput = document.getElementById('ferdelDialogPromptInput');
+                    const promptErr = document.getElementById('ferdelDialogPromptError');
+                    const cancelBtn = document.getElementById('ferdelDialogCancelBtn');
+                    const confirmBtn = document.getElementById('ferdelDialogConfirmBtn');
+
+                    titleEl.textContent = opts.title || 'Confirmar acción';
+                    msgEl.textContent = opts.message || '';
+                    iconWrap.className = `ferdel-dialog-icon ${cfg.wrap}`;
+                    iconEl.className = `bi ${cfg.icon}`;
+
+                    confirmBtn.className = `btn btn-sm px-3 fw-semibold ${cfg.btn}`;
+                    confirmBtn.textContent = opts.confirmText || 'Confirmar';
+                    cancelBtn.textContent = opts.cancelText || 'Cancelar';
+                    cancelBtn.style.display = opts.mode === 'alert' ? 'none' : '';
+
+                    const isPrompt = opts.mode === 'prompt';
+                    promptWrap.style.display = isPrompt ? 'block' : 'none';
+                    promptErr.style.display = 'none';
+                    promptErr.textContent = '';
+                    if (isPrompt) {
+                        promptInput.value = opts.defaultValue || '';
+                        promptInput.placeholder = opts.placeholder || 'Escribe aquí...';
+                    }
+
+                    let settled = false;
+                    const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+
+                    function cleanup() {
+                        confirmBtn.removeEventListener('click', onConfirm);
+                        modalEl.removeEventListener('hidden.bs.modal', onHidden);
+                        modalEl.removeEventListener('shown.bs.modal', onShown);
+                        promptInput.removeEventListener('input', onPromptInput);
+                    }
+
+                    function finish(value) {
+                        if (settled) return;
+                        settled = true;
+                        cleanup();
+                        resolve(value);
+                    }
+
+                    function onPromptInput() {
+                        promptErr.style.display = 'none';
+                        promptInput.classList.remove('is-invalid');
+                    }
+
+                    function onConfirm() {
+                        if (isPrompt) {
+                            const val = promptInput.value.trim();
+                            if (opts.required !== false && !val) {
+                                promptErr.textContent = opts.requiredMessage || 'Este campo es obligatorio.';
+                                promptErr.style.display = 'block';
+                                promptInput.classList.add('is-invalid');
+                                promptInput.focus();
+                                return;
+                            }
+                            modal.hide();
+                            finish(val);
+                        } else {
+                            modal.hide();
+                            finish(true);
+                        }
+                    }
+
+                    function onHidden() {
+                        document.querySelectorAll('.ferdel-dialog-backdrop').forEach(b => b.classList.remove('ferdel-dialog-backdrop'));
+                        if (opts.mode === 'prompt') finish(null);
+                        else if (opts.mode === 'alert') finish(undefined);
+                        else finish(false);
+                    }
+
+                    function onShown() {
+                        const backdrops = document.querySelectorAll('.modal-backdrop');
+                        if (backdrops.length > 1) {
+                            backdrops[backdrops.length - 1].classList.add('ferdel-dialog-backdrop');
+                        }
+                        if (isPrompt) {
+                            promptInput.focus();
+                        } else {
+                            confirmBtn.focus();
+                        }
+                    }
+
+                    confirmBtn.addEventListener('click', onConfirm);
+                    modalEl.addEventListener('hidden.bs.modal', onHidden);
+                    modalEl.addEventListener('shown.bs.modal', onShown);
+                    if (isPrompt) promptInput.addEventListener('input', onPromptInput);
+
+                    modal.show();
+                });
+            }
+
+            window.ferdelConfirm = function (options) {
+                const opts = typeof options === 'string' ? { message: options } : (options || {});
+                return abrirDialogo(Object.assign({ mode: 'confirm', variant: 'primary' }, opts));
+            };
+
+            window.ferdelPrompt = function (options) {
+                const opts = typeof options === 'string' ? { message: options } : (options || {});
+                return abrirDialogo(Object.assign({ mode: 'prompt', variant: 'warning', required: true }, opts));
+            };
+
+            window.ferdelAlert = function (options) {
+                const opts = typeof options === 'string' ? { message: options } : (options || {});
+                return abrirDialogo(Object.assign({ mode: 'alert', variant: 'info', confirmText: 'Entendido' }, opts));
+            };
+
+            window.ferdelToast = function (type, title, message) {
+                let wrap = document.getElementById('ferdelGlobalNotifStack');
+                if (!wrap) {
+                    wrap = document.createElement('div');
+                    wrap.id = 'ferdelGlobalNotifStack';
+                    document.body.appendChild(wrap);
+                }
+                const bsType = (type === 'error') ? 'danger' : (type || 'info');
+                const borderColors = {
+                    success: '#10b981',
+                    danger: '#ef4444',
+                    warning: '#f59e0b',
+                    info: '#0284c7',
+                    primary: '#2c5e2e'
+                };
+                const icons = {
+                    success: 'bi-check-circle-fill text-success',
+                    danger: 'bi-exclamation-octagon-fill text-danger',
+                    warning: 'bi-exclamation-triangle-fill text-warning',
+                    info: 'bi-info-circle-fill text-info',
+                    primary: 'bi-bell-fill text-primary'
+                };
+                const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+                const card = document.createElement('div');
+                card.className = 'alert alert-light alert-dismissible fade show mb-0 border-0';
+                card.style.cssText = `pointer-events: auto; border-left: 4px solid ${borderColors[bsType] || '#0284c7'} !important; background: #ffffff; color: #0f172a; border-radius: 10px; box-shadow: 0 8px 24px rgba(15,23,42,0.16);`;
+                card.innerHTML = `
+                    <div class="d-flex align-items-start gap-2">
+                        <i class="bi ${icons[bsType] || icons.info} fs-5 flex-shrink-0"></i>
+                        <div class="flex-grow-1 small" style="min-width: 0;">
+                            ${title ? `<div class="fw-bold text-dark">${esc(title)}</div>` : ''}
+                            <div class="text-secondary" style="white-space: pre-line;">${esc(message)}</div>
+                        </div>
+                        <button type="button" class="btn-close flex-shrink-0" data-bs-dismiss="alert" aria-label="Cerrar"></button>
+                    </div>
+                `;
+                wrap.prepend(card);
+                setTimeout(() => {
+                    if (card.parentNode) {
+                        card.classList.remove('show');
+                        setTimeout(() => card.remove(), 300);
+                    }
+                }, 4000);
+            };
+        })();
     </script>
 
     <!-- PWA Registration loaded inline above -->

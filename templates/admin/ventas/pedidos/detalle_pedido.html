@@ -860,80 +860,61 @@
 // FUNCIONES DEL SISTEMA
 // ============================================
 
-function cambiarEstado(nuevoEstado) {
-    if (confirm(`¿Está seguro de cambiar el estado del pedido a "${nuevoEstado}"?`)) {
-        const btn = event.target.closest('button');
-        if (btn) {
-            btn.disabled = true;
-            btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Procesando...';
-        }
-        
-        fetch(`{{ url_for('admin.cambiar_estado_pedido', id_pedido=pedido.ID_Pedido) }}`, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({
-                estado: nuevoEstado
-            })
+async function cambiarEstado(nuevoEstado) {
+    const btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : null;
+    const esCancelacion = nuevoEstado === 'Cancelado';
+    const confirmado = await window.ferdelConfirm({
+        title: esCancelacion ? 'Cancelar pedido' : `Cambiar estado a "${nuevoEstado}"`,
+        message: `¿Está seguro de cambiar el estado del pedido a "${nuevoEstado}"?`,
+        variant: esCancelacion ? 'danger' : 'success',
+        confirmText: esCancelacion ? 'Sí, cancelar' : `Sí, marcar ${nuevoEstado}`,
+        cancelText: 'Volver'
+    });
+    if (!confirmado) return;
+
+    if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Procesando...';
+    }
+    
+    fetch(`{{ url_for('admin.cambiar_estado_pedido', id_pedido=pedido.ID_Pedido) }}`, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+            estado: nuevoEstado
         })
-        .then(response => response.json())
-        .then(data => {
-            if (data.success) {
-                showToast('success', 'Estado actualizado', 'El estado del pedido ha sido actualizado correctamente.');
-                setTimeout(() => {
-                    location.reload();
-                }, 1500);
-            } else {
-                showToast('error', 'Error', data.message || 'No se pudo cambiar el estado');
-                if (btn) {
-                    btn.disabled = false;
-                    btn.innerHTML = nuevoEstado === 'Aprobado' ? '<i class="fas fa-check me-1"></i> Aprobar' : '<i class="fas fa-times me-1"></i> Cancelar';
-                }
-            }
-        })
-        .catch(error => {
-            console.error('Error:', error);
-            showToast('error', 'Error', 'Error al conectar con el servidor');
+    })
+    .then(response => response.json())
+    .then(data => {
+        if (data.success) {
+            showToast('success', 'Estado actualizado', 'El estado del pedido ha sido actualizado correctamente.');
+            setTimeout(() => {
+                location.reload();
+            }, 1500);
+        } else {
+            showToast('error', 'Error', data.message || 'No se pudo cambiar el estado');
             if (btn) {
                 btn.disabled = false;
                 btn.innerHTML = nuevoEstado === 'Aprobado' ? '<i class="fas fa-check me-1"></i> Aprobar' : '<i class="fas fa-times me-1"></i> Cancelar';
             }
-        });
-    }
+        }
+    })
+    .catch(error => {
+        console.error('Error:', error);
+        showToast('error', 'Error', 'Error al conectar con el servidor');
+        if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = nuevoEstado === 'Aprobado' ? '<i class="fas fa-check me-1"></i> Aprobar' : '<i class="fas fa-times me-1"></i> Cancelar';
+        }
+    });
 }
 
 function showToast(type, title, message) {
-    // Remover toasts existentes
-    const existingToasts = document.querySelectorAll('.toast-custom');
-    existingToasts.forEach(toast => toast.remove());
-    
-    const toastEl = document.createElement('div');
-    toastEl.className = `toast-custom align-items-center text-white bg-${type === 'success' ? 'success' : 'danger'} border-0`;
-    toastEl.setAttribute('role', 'alert');
-    toastEl.innerHTML = `
-        <div class="d-flex">
-            <div class="toast-body">
-                <strong>${title}</strong><br>
-                <small>${message}</small>
-            </div>
-            <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast"></button>
-        </div>
-    `;
-    
-    document.body.appendChild(toastEl);
-    
-    if (typeof bootstrap !== 'undefined') {
-        const toast = new bootstrap.Toast(toastEl, { delay: 3000 });
-        toast.show();
-        
-        toastEl.addEventListener('hidden.bs.toast', function () {
-            toastEl.remove();
-        });
-    } else {
-        setTimeout(() => {
-            toastEl.remove();
-        }, 3000);
+    if (window.ferdelToast) {
+        window.ferdelToast(type, title, message);
+        return;
     }
 }
 
