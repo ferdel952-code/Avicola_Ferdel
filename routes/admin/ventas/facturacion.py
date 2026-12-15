@@ -3908,10 +3908,6 @@ def admin_confirmar_entrega(id_factura):
     id_empresa = get_empresa_id()
     id_usuario = current_user.id
 
-    ID_SEPARADOR = 11
-    ID_CATEGORIA_HUEVOS = 1
-    ID_BODEGA_EMPAQUE = 1
-
     # GET request: solo lectura
     if request.method == 'GET':
         try:
@@ -3954,8 +3950,7 @@ def admin_confirmar_entrega(id_factura):
                 factura=factura,
                 detalles=detalles,
                 metodos_pago=metodos_pago,
-                total_productos=len(detalles),
-                total_cajillas_huevos=sum(float(d['Cantidad']) for d in detalles if d['ID_Categoria'] == ID_CATEGORIA_HUEVOS)
+                total_productos=len(detalles)
             )
         except Exception:
             logger.exception("Error al cargar pantalla de confirmación para factura %s", id_factura)
@@ -4046,14 +4041,11 @@ def admin_confirmar_entrega(id_factura):
             indice_por_producto = {}
 
             subtotal_venta_final = Decimal('0.00')
-            total_cajillas_huevos_final = 0.0
             devoluciones_a_realizar = []
 
             for det in detalles:
                 id_detalle = det['ID_Detalle']
                 id_producto = det['ID_Producto']
-                if id_producto == ID_SEPARADOR:
-                    continue
 
                 cant_original = Decimal(str(det['Cantidad']))
                 precio = Decimal(str(det['Costo']))
@@ -4109,9 +4101,6 @@ def admin_confirmar_entrega(id_factura):
                         ON DUPLICATE KEY UPDATE Existencias = Existencias + VALUES(Existencias)
                     """, (id_bodega_principal, id_producto, float(cant_devuelta)))
 
-                if det['ID_Categoria'] == ID_CATEGORIA_HUEVOS:
-                    total_cajillas_huevos_final += float(cant_entregada)
-
             # Aplicar descuento de la factura al total final
             descuento_factura = Decimal(str(factura.get('Descuento') or 0))
             if descuento_factura < Decimal('0'):
@@ -4119,36 +4108,6 @@ def admin_confirmar_entrega(id_factura):
             if descuento_factura > subtotal_venta_final:
                 descuento_factura = subtotal_venta_final
             total_venta_final = max(Decimal('0.00'), subtotal_venta_final - descuento_factura)
-
-            # Procesar separadores si corresponde
-            separadores_detalle = next((d for d in detalles if d['ID_Producto'] == ID_SEPARADOR), None)
-            if separadores_detalle:
-                cant_separadores_original = Decimal(str(separadores_detalle['Cantidad']))
-                separadores_entre_cajillas = total_cajillas_huevos_final
-                separadores_base_extra = (total_cajillas_huevos_final // 10) * 2
-                new_separadores_qty = Decimal(str(separadores_entre_cajillas + separadores_base_extra))
-
-                if new_separadores_qty < cant_separadores_original:
-                    separadores_devueltos = cant_separadores_original - new_separadores_qty
-
-                    cursor.execute("""
-                        UPDATE detalle_facturacion 
-                        SET Cantidad = %s, Total = 0
-                        WHERE ID_Detalle = %s AND ID_Factura = %s
-                    """, (float(new_separadores_qty), separadores_detalle['ID_Detalle'], id_factura))
-
-                    cursor.execute("""
-                        INSERT INTO inventario_bodega (ID_Bodega, ID_Producto, Existencias)
-                        VALUES (%s, %s, %s)
-                        ON DUPLICATE KEY UPDATE Existencias = Existencias + VALUES(Existencias)
-                    """, (ID_BODEGA_EMPAQUE, ID_SEPARADOR, float(separadores_devueltos)))
-
-                    devoluciones_a_realizar.append({
-                        'id_producto': ID_SEPARADOR,
-                        'cantidad': separadores_devueltos,
-                        'precio': Decimal('0.00'),
-                        'subtotal': Decimal('0.00')
-                    })
 
             # Registrar movimiento de inventario por devolución si hubo cambios (Estado = 'Activa')
             if devoluciones_a_realizar:

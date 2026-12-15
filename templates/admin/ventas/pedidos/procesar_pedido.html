@@ -398,17 +398,6 @@
                                     </div>
                                 </div>
                                 
-                                {% if total_cajillas_huevos > 0 %}
-                                <div class="mb-3 d-flex justify-content-between">
-                                    <label class="mb-0"><i class="fas fa-egg me-1"></i>Cajillas de Huevos:</label>
-                                    <div><strong>{{ total_cajillas_huevos }} unid.</strong></div>
-                                </div>
-                                <div class="mb-3 d-flex justify-content-between">
-                                    <label class="mb-0"><i class="fas fa-layer-group me-1"></i>Separadores necesarios:</label>
-                                    <div><strong>{{ total_cajillas_huevos + (total_cajillas_huevos // 10) }}</strong></div>
-                                </div>
-                                {% endif %}
-                                
                                 <hr class="my-2">
                                 <div class="d-flex justify-content-between align-items-center">
                                     <span class="fw-bold">Total Factura:</span>
@@ -417,8 +406,6 @@
 
                                 <!-- Hidden inputs to include summary values in the POST -->
                                 <input type="hidden" name="total_pedido" value="{{ total_pedido | cantidad }}">
-                                <input type="hidden" name="total_cajillas_huevos" value="{{ total_cajillas_huevos }}">
-                                <input type="hidden" name="separadores_necesarios" value="{{ total_cajillas_huevos + (total_cajillas_huevos // 10) }}">
                                 <input type="hidden" name="perfil_cliente" value="{{ pedido.Perfil_Cliente or 'Mercado' }}">
                                 <input type="hidden" name="tipo_pedido" value="{{ pedido.Tipo_Pedido }}">
                             </div>

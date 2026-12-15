@@ -2107,8 +2107,6 @@ def admin_procesar_venta_pedido(id_pedido):
             productos_sin_registro = []
             productos_sin_stock_ids = set()
             total_pedido = 0.0
-            total_cajillas_huevos = 0.0
-            ID_CATEGORIA_HUEVOS = 1
 
             for detalle in detalles_pedido:
                 id_producto = detalle['ID_Producto']
@@ -2171,14 +2169,6 @@ def admin_procesar_venta_pedido(id_pedido):
 
                 total_pedido += cantidad * precio
 
-                cat_id = detalle.get('ID_Categoria')
-                if cat_id is None:
-                    cursor.execute("SELECT ID_Categoria FROM productos WHERE ID_Producto = %s AND ID_Empresa = %s", (id_producto, id_empresa))
-                    prod_cat = cursor.fetchone()
-                    cat_id = prod_cat['ID_Categoria'] if prod_cat else None
-                if cat_id == ID_CATEGORIA_HUEVOS:
-                    total_cajillas_huevos += cantidad
-
             if productos_sin_stock:
                 error_detalles = [f"{ps['producto']}: {ps['motivo']}" for ps in productos_sin_stock]
                 error_msg = "No se puede procesar el pedido. Problemas de inventario:\n" + "\n".join(error_detalles)
@@ -2190,7 +2180,6 @@ def admin_procesar_venta_pedido(id_pedido):
                                         productos_sin_stock=productos_sin_stock,
                                         productos_sin_registro=productos_sin_registro,
                                         total_pedido=total_pedido,
-                                        total_cajillas_huevos=total_cajillas_huevos,
                                         bodega_principal=bodega_principal,
                                         bodegas_activas=bodegas_activas,
                                         perfil_cliente=perfil_cliente,
@@ -2207,7 +2196,6 @@ def admin_procesar_venta_pedido(id_pedido):
                                 detalles_pedido=detalles_pedido,
                                 productos_sin_stock=productos_sin_stock,
                                 total_pedido=total_pedido,
-                                total_cajillas_huevos=total_cajillas_huevos,
                                 bodega_principal=bodega_principal,
                                 bodegas_activas=bodegas_activas,
                                 perfil_cliente=perfil_cliente,
@@ -2390,9 +2378,6 @@ def admin_procesar_venta_pedido(id_pedido):
 
                 id_factura = cursor.lastrowid
 
-                # CONSTANTES
-                ID_SEPARADOR = 11
-
                 total_venta = Decimal('0')
                 movimientos_por_bodega = {}  # { id_bodega: [items] }
 
@@ -2427,64 +2412,7 @@ def admin_procesar_venta_pedido(id_pedido):
                         'subtotal': item['total_linea']
                     })
 
-                # 3. CALCULAR Y DESCONTAR SEPARADORES SI HAY HUEVOS
-                separadores_totales = 0
-                if total_cajillas_huevos > 0:
-                    separadores_entre_cajillas = total_cajillas_huevos
-                    separadores_base_extra = (total_cajillas_huevos // 10) * 2
-                    separadores_totales = separadores_entre_cajillas + separadores_base_extra
-
-                if separadores_totales > 0:
-                    cursor.execute("""
-                        SELECT ib.ID_Bodega, b.Nombre as Nombre_Bodega, COALESCE(ib.Existencias, 0) as Stock
-                        FROM inventario_bodega ib
-                        INNER JOIN bodegas b ON ib.ID_Bodega = b.ID_Bodega
-                        WHERE ib.ID_Producto = %s
-                          AND (LOWER(b.Estado) IN ('activa', 'activo') OR b.Estado = 1)
-                          AND b.ID_Empresa = %s
-                        ORDER BY (ib.ID_Bodega = 1) DESC, ib.Existencias DESC
-                        LIMIT 1
-                        FOR UPDATE
-                    """, (ID_SEPARADOR, id_empresa))
-                    bodega_sep = cursor.fetchone()
-                    stock_actual_separadores = float(bodega_sep['Stock']) if bodega_sep else 0.0
-
-                    if bodega_sep and stock_actual_separadores >= separadores_totales:
-                        id_bodega_sep = bodega_sep['ID_Bodega']
-                        cursor.execute("""
-                            UPDATE inventario_bodega
-                            SET Existencias = Existencias - %s
-                            WHERE ID_Bodega = %s AND ID_Producto = %s AND Existencias >= %s
-                        """, (separadores_totales, id_bodega_sep, ID_SEPARADOR, separadores_totales))
-
-                        if cursor.rowcount == 1:
-                            costo_sep = _obtener_costo_compra_unitario(cursor, ID_SEPARADOR, id_empresa)
-                            cursor.execute("""
-                                INSERT INTO detalle_facturacion (
-                                    ID_Factura, ID_Producto, Cantidad, Costo, Total
-                                )
-                                VALUES (%s, %s, %s, 0, 0)
-                            """, (id_factura, ID_SEPARADOR, separadores_totales))
-
-                            if id_bodega_sep not in movimientos_por_bodega:
-                                movimientos_por_bodega[id_bodega_sep] = []
-                            movimientos_por_bodega[id_bodega_sep].append({
-                                'id_producto': ID_SEPARADOR,
-                                'cantidad': separadores_totales,
-                                'costo': costo_sep,
-                                'precio': Decimal('0'),
-                                'subtotal': Decimal('0')
-                            })
-                    else:
-                        warning_msg = f'Stock insuficiente de separadores. Necesarios: {separadores_totales}, Disponibles: {stock_actual_separadores}'
-                        observacion_completa += f" | [ADVERTENCIA: {warning_msg}]"
-                        cursor.execute("""
-                            UPDATE facturacion
-                            SET Observacion = %s
-                            WHERE ID_Factura = %s AND ID_Empresa = %s
-                        """, (observacion_completa, id_factura, id_empresa))
-
-                # 4. Registrar movimientos de inventario por cada bodega despachada
+                # 3. Registrar movimientos de inventario por cada bodega despachada
                 tipo_compra_mov = 'CREDITO' if tipo_venta in ('reparto', 'credito') else 'CONTADO'
                 for id_bodega_mov, items_mov in movimientos_por_bodega.items():
                     cursor.execute("""

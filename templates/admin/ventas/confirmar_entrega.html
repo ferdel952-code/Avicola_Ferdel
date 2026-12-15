@@ -71,22 +71,14 @@
                                         </span>
                                     </td>
                                     <td class="text-center">
-                                        {% if det.ID_Producto == 11 %}
-                                        <!-- Separadores se calculan automáticamente -->
-                                        <span class="badge bg-light text-dark border font-monospace" id="span_separadores" data-original-qty="{{ det.Cantidad }}">
-                                            {{ det.Cantidad }}
-                                        </span>
-                                        <input type="hidden" name="cantidad_11" id="input_separadores" value="{{ det.Cantidad }}">
-                                        {% else %}
                                         <input type="number" 
-                                               name="cantidad_{{ det.ID_Producto }}" 
+                                               name="cantidad_detalle_{{ det.ID_Detalle }}" 
                                                class="form-control form-control-premium text-center cant-entregada-input mx-auto" 
                                                value="{{ det.Cantidad }}" 
                                                min="0" 
                                                max="{{ det.Cantidad }}" 
                                                step="any"
                                                style="max-width: 100px;">
-                                        {% endif %}
                                     </td>
                                     <td class="text-center">
                                         <span class="badge bg-light text-dark border cant-devuelta-badge">0</span>
@@ -256,10 +248,8 @@ document.addEventListener('DOMContentLoaded', function() {
         let totalFinal = 0;
         let totalDevolucion = 0;
         let totalOriginal = 0;
-        let totalCajillasHuevos = 0;
 
         table.querySelectorAll('.producto-fila').forEach(row => {
-            const prodId = parseInt(row.getAttribute('data-producto-id'));
             const precio = parseFloat(row.getAttribute('data-precio')) || 0;
             const billedSpan = row.querySelector('.cant-billed');
             if (!billedSpan) return;
@@ -267,12 +257,8 @@ document.addEventListener('DOMContentLoaded', function() {
 
             totalOriginal += cantBilled * precio;
 
-            if (prodId === 11) {
-                // El separador se calcula después
-                return;
-            }
-
             const input = row.querySelector('.cant-entregada-input');
+            if (!input) return;
             let cantEntregada = parseFloat(input.value) || 0;
 
             // Validación de límites
@@ -299,36 +285,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
             totalFinal += subtotal;
             totalDevolucion += cantDevuelta * precio;
-
-            // Suponemos que id_categoria o producto es huevo. En esta vista simplificada, detectamos por descripción
-            const desc = row.querySelector('.fw-bold').textContent.toLowerCase();
-            if (desc.includes('huevo') || desc.includes('cajilla')) {
-                totalCajillasHuevos += cantEntregada;
-            }
         });
-
-        // Recalcular separadores (ID 11)
-        const filaSeparador = table.querySelector('.producto-fila[data-producto-id="11"]');
-        if (filaSeparador) {
-            const spanSep = document.getElementById('span_separadores');
-            const inputSep = document.getElementById('input_separadores');
-            const billedSep = parseFloat(spanSep.getAttribute('data-original-qty')) || 0;
-            
-            // Fórmula: 1 por cajilla + 2 por cada 10 cajillas
-            const nuevosSeparadores = totalCajillasHuevos + Math.floor(totalCajillasHuevos / 10) * 2;
-            const entregadosSeparadores = Math.min(nuevosSeparadores, billedSep);
-            
-            spanSep.textContent = entregadosSeparadores;
-            inputSep.value = entregadosSeparadores;
-
-            const devSep = billedSep - entregadosSeparadores;
-            filaSeparador.querySelector('.cant-devuelta-badge').textContent = devSep > 0 ? devSep : '0';
-            if (devSep > 0) {
-                filaSeparador.querySelector('.cant-devuelta-badge').className = "badge bg-danger bg-opacity-10 text-danger border border-danger border-opacity-25 cant-devuelta-badge";
-            } else {
-                filaSeparador.querySelector('.cant-devuelta-badge').className = "badge bg-light text-dark border cant-devuelta-badge";
-            }
-        }
 
         // Actualizar resumen
         document.getElementById('resumenDevolucion').textContent = "C$ " + totalDevolucion.toFixed(2);
