@@ -6,6 +6,13 @@ from datetime import date, datetime, time, timedelta
 from config.database import get_db_cursor
 from auth.decorators import admin_required, admin_or_bodega_required
 from helpers.bitacora import bitacora_decorator
+from helpers.formatters import format_cantidad
+from helpers.reclasificaciones import (
+    ReclasificacionError,
+    ejecutar_reclasificacion_ruta,
+    anular_reclasificacion_ruta,
+    listar_reclasificaciones_ruta,
+)
 from .. import admin_bp
 from ..utils import get_empresa_id
 
@@ -201,6 +208,11 @@ def admin_monitoreo_vendedores():
                     SELECT ir.ID_Producto,
                            p.COD_Producto as Codigo,
                            p.Descripcion as NombreProducto,
+                           p.ID_Categoria,
+                           p.Unidad_Medida,
+                           COALESCE(um.Descripcion, 'Unidad') as NombreUnidad,
+                           COALESCE(um.Abreviatura, 'UND') as UnidadAbrev,
+                           COALESCE(cp.Descripcion, '') as Categoria,
                            ir.Cantidad,
                            COALESCE(
                                (SELECT dfr.Precio
@@ -218,12 +230,33 @@ def admin_monitoreo_vendedores():
                            ) as PrecioVenta
                     FROM inventario_ruta ir
                     INNER JOIN productos p ON ir.ID_Producto = p.ID_Producto
+                    LEFT JOIN unidades_medida um ON p.Unidad_Medida = um.ID_Unidad
+                    LEFT JOIN categorias_producto cp ON p.ID_Categoria = cp.ID_Categoria
                     WHERE ir.ID_Asignacion = %s
                       AND p.ID_Empresa = %s
                       AND ir.Cantidad > 0
                     ORDER BY p.Descripcion ASC
                 """, (id_asignacion, id_empresa, id_asignacion, id_empresa))
                 inventario = cursor.fetchall() or []
+
+                reclasificaciones = listar_reclasificaciones_ruta(
+                    cursor, id_asignacion, id_empresa=id_empresa, incluir_anuladas=True
+                )
+
+                cursor.execute("""
+                    SELECT p.ID_Producto, p.Descripcion, p.ID_Categoria, p.Unidad_Medida,
+                           COALESCE(p.Precio_Ruta, 0) as Precio_Ruta,
+                           COALESCE(um.Descripcion, 'Unidad') as NombreUnidad,
+                           COALESCE(um.Abreviatura, 'UND') as UnidadAbrev
+                    FROM productos p
+                    LEFT JOIN unidades_medida um ON p.Unidad_Medida = um.ID_Unidad
+                    WHERE p.ID_Empresa = %s
+                      AND LOWER(p.Estado) = 'activo'
+                      AND p.ID_Categoria IS NOT NULL
+                      AND p.Unidad_Medida IS NOT NULL
+                    ORDER BY p.Descripcion ASC
+                """, (id_empresa,))
+                productos_activos = cursor.fetchall() or []
 
                 # Cuentas a crédito y sus saldos actuales (desde cuentas_por_cobrar)
                 if id_ruta:
@@ -314,6 +347,7 @@ def admin_monitoreo_vendedores():
                     },
                     'fecha_consulta': fecha_consulta.isoformat(),
                     'ruta': {
+                        'asignacion_id': id_asignacion,
                         'nombre': asignacion['Nombre_Ruta'] or 'Sin nombre',
                         'vehiculo': asignacion.get('VehiculoPlaca', 'N/A'),
                         'hora_inicio': str(asignacion['Hora_Inicio']) if asignacion['Hora_Inicio'] else None,
@@ -328,11 +362,41 @@ def admin_monitoreo_vendedores():
                         'total': caja_total
                     },
                     'inventario': [{
+                        'id_producto': int(i['ID_Producto']),
                         'codigo': i.get('Codigo') or '',
                         'nombre': i['NombreProducto'],
+                        'id_categoria': i.get('ID_Categoria'),
+                        'categoria': i.get('Categoria') or '',
+                        'unidad_medida': i.get('Unidad_Medida'),
+                        'unidad_nombre': i.get('NombreUnidad') or 'Unidad',
+                        'unidad_abrev': i.get('UnidadAbrev') or 'UND',
                         'cantidad': float(i['Cantidad'] or 0),
+                        'cantidad_fmt': format_cantidad(i['Cantidad'] or 0, i.get('NombreUnidad') or 'UND'),
                         'precio': float(i['PrecioVenta'] or 0)
                     } for i in inventario],
+                    'reclasificaciones': [{
+                        'id': int(rc['ID_Reclasificacion']),
+                        'codigo': rc['Codigo'],
+                        'origen': rc['Producto_Origen'],
+                        'destino': rc['Producto_Destino'],
+                        'cantidad_texto': rc['Cantidad_Texto'],
+                        'diferencia_valor': rc['Diferencia_Valor'],
+                        'usuario': rc.get('Usuario_Registra') or '-',
+                        'fecha': rc['Fecha_Registro_Str'],
+                        'hora': rc['Hora_Registro_Str'],
+                        'estado': rc['Estado'],
+                        'observacion': rc.get('Observacion') or '',
+                        'motivo_anulacion': rc.get('Motivo_Anulacion') or ''
+                    } for rc in reclasificaciones],
+                    'productos_activos': [{
+                        'id': int(p['ID_Producto']),
+                        'nombre': p['Descripcion'],
+                        'id_categoria': p.get('ID_Categoria'),
+                        'unidad_medida': p.get('Unidad_Medida'),
+                        'precio_ruta': float(p['Precio_Ruta'] or 0),
+                        'unidad_nombre': p.get('NombreUnidad') or 'Unidad',
+                        'unidad_abrev': p.get('UnidadAbrev') or 'UND'
+                    } for p in productos_activos],
                     'facturas_pendientes': [{
                         'documento': f['Num_Documento'],
                         'cliente': f['NombreCliente'],
@@ -409,6 +473,70 @@ def admin_monitoreo_vendedores():
             return jsonify({'success': False, 'error': 'Error interno al consultar el monitoreo del vendedor'}), 500
         flash('Error al cargar el monitoreo de vendedores', 'danger')
         return redirect(url_for('admin.admin_dashboard'))
+
+
+@admin_bp.route('/monitoreo-vendedores/reclasificacion', methods=['POST'])
+@admin_required
+@bitacora_decorator("RECLASIFICAR_PRODUCTO_RUTA_ADMIN")
+def admin_reclasificar_producto_ruta():
+    """Permite al administrador registrar una reclasificación en una ruta activa."""
+    try:
+        id_empresa = get_empresa_id()
+        payload = request.get_json(silent=True) or request.form
+        with get_db_cursor(commit=True) as cursor:
+            res = ejecutar_reclasificacion_ruta(
+                cursor=cursor,
+                id_asignacion=payload.get('id_asignacion'),
+                id_producto_origen=payload.get('id_producto_origen'),
+                id_producto_destino=payload.get('id_producto_destino'),
+                id_usuario=current_user.id,
+                id_empresa=id_empresa,
+                cajillas=payload.get('cajillas'),
+                unidades=payload.get('unidades'),
+                cantidad_decimal=payload.get('cantidad'),
+                observacion=payload.get('observacion') or '',
+            )
+        return jsonify({
+            'success': True,
+            'message': f"Reclasificación {res['codigo']} registrada ({res['cantidad_texto']}: {res['origen']} → {res['destino']}).",
+            'data': {
+                'id_reclasificacion': res['id_reclasificacion'],
+                'codigo': res['codigo'],
+            }
+        })
+    except ReclasificacionError as re_err:
+        return jsonify({'success': False, 'error': str(re_err)}), 400
+    except Exception:
+        logger.exception("Error en admin_reclasificar_producto_ruta")
+        return jsonify({'success': False, 'error': 'Error interno al registrar la reclasificación.'}), 500
+
+
+@admin_bp.route('/monitoreo-vendedores/reclasificacion/anular/<int:id_reclasificacion>', methods=['POST'])
+@admin_required
+@bitacora_decorator("ANULAR_RECLASIFICACION_RUTA_ADMIN")
+def admin_anular_reclasificacion_ruta(id_reclasificacion):
+    """Permite al administrador revertir una reclasificación en una ruta activa."""
+    try:
+        id_empresa = get_empresa_id()
+        payload = request.get_json(silent=True) or request.form
+        motivo = (payload.get('motivo') or 'Revertida por administrador').strip()
+        with get_db_cursor(commit=True) as cursor:
+            res = anular_reclasificacion_ruta(
+                cursor=cursor,
+                id_reclasificacion=id_reclasificacion,
+                id_usuario=current_user.id,
+                id_empresa=id_empresa,
+                motivo=motivo,
+            )
+        return jsonify({
+            'success': True,
+            'message': f"Reclasificación {res['codigo']} revertida ({res['cantidad_texto']} devueltos a {res['origen']})."
+        })
+    except ReclasificacionError as re_err:
+        return jsonify({'success': False, 'error': str(re_err)}), 400
+    except Exception:
+        logger.exception("Error en admin_anular_reclasificacion_ruta")
+        return jsonify({'success': False, 'error': 'Error interno al revertir la reclasificación.'}), 500
 
 
 @admin_bp.route('/admin/catalogos/rutas/asignacion')

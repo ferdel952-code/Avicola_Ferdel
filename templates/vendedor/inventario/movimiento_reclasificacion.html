@@ -1,0 +1,372 @@
+{% extends "layout.html" %}
+
+{% block title %}Reclasificar Producto en Ruta{% endblock %}
+
+{% block content %}
+<div class="container-fluid mt-2 mt-md-4 px-2 px-md-3">
+    <!-- Encabezado -->
+    <div class="d-flex flex-column flex-md-row justify-content-between align-items-start align-items-md-center mb-3 mb-md-4 gap-2">
+        <div>
+            <h2 class="h4 h3-md mb-1 fw-bold">
+                <i class="fas fa-random text-primary me-2"></i>Reclasificar Producto en Ruta
+            </h2>
+            <p class="text-muted small mb-0">
+                Ruta: <strong>{{ asignacion.Nombre_Ruta }}</strong>
+                <span class="mx-2">|</span>
+                Asignación: <strong>#{{ asignacion.ID_Asignacion }}</strong>
+                <span class="mx-2">|</span>
+                Fecha: <strong>{{ now.strftime('%d/%m/%Y') }}</strong>
+            </p>
+        </div>
+        <a href="{{ url_for('vendedor.vendedor_inventario') }}" class="btn btn-outline-secondary btn-sm">
+            <i class="fas fa-arrow-left me-1"></i> Volver al Inventario
+        </a>
+    </div>
+
+    <div class="row g-3">
+        <!-- Formulario de Reclasificación -->
+        <div class="col-12 col-lg-5">
+            <div class="card border-0 shadow-sm">
+                <div class="card-header bg-primary text-white py-2 py-md-3">
+                    <h6 class="mb-0 fw-bold">
+                        <i class="fas fa-exchange-alt me-2"></i>Nueva Reclasificación
+                    </h6>
+                </div>
+                <div class="card-body p-3">
+                    <div class="alert alert-info small py-2 mb-3">
+                        <i class="fas fa-info-circle me-1"></i>
+                        Convierte stock de un producto hacia otro de la <strong>misma categoría y unidad</strong>
+                        (ej. Mediano Blanco &rarr; Grande Blanco). El inventario total de cajillas se mantiene cuadrado.
+                    </div>
+
+                    {% if not inventario_origen %}
+                    <div class="alert alert-warning mb-0">
+                        <i class="fas fa-exclamation-triangle me-2"></i>
+                        No tienes productos con stock disponible en tu ruta para reclasificar.
+                    </div>
+                    {% else %}
+                    <form method="POST" action="{{ url_for('vendedor.vendedor_movimiento_reclasificacion') }}" id="formReclasificacion">
+                        <div class="mb-3">
+                            <label class="form-label small fw-bold">Producto Origen (sale de stock) <span class="text-danger">*</span></label>
+                            <select name="id_producto_origen" id="selectOrigen" class="form-select" required>
+                                <option value="">-- Seleccione producto origen --</option>
+                                {% for item in inventario_origen %}
+                                <option value="{{ item.ID_Producto }}"
+                                        data-categoria="{{ item.ID_Categoria }}"
+                                        data-categoria-nombre="{{ item.Categoria }}"
+                                        data-unidad="{{ item.Unidad_Medida }}"
+                                        data-unidad-nombre="{{ item.Nombre_Unidad }}"
+                                        data-unidad-abrev="{{ item.Unidad_Abrev }}"
+                                        data-stock="{{ item.Stock_Actual }}"
+                                        data-stock-fmt="{{ item.Stock_Actual | cantidad(item.Nombre_Unidad) }}"
+                                        data-precio="{{ item.Precio_Ruta }}">
+                                    {{ item.Nombre_Producto }} — Disp: {{ item.Stock_Actual | cantidad(item.Nombre_Unidad) }} {{ item.Unidad_Abrev }}
+                                </option>
+                                {% endfor %}
+                            </select>
+                            <div id="infoOrigen" class="form-text text-muted"></div>
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label small fw-bold">Producto Destino (entra a stock) <span class="text-danger">*</span></label>
+                            <select name="id_producto_destino" id="selectDestino" class="form-select" required disabled>
+                                <option value="">Primero seleccione producto origen...</option>
+                            </select>
+                            <div id="infoDestino" class="form-text text-muted">Solo se muestran productos activos de la misma categoría y unidad.</div>
+                        </div>
+
+                        <!-- Entrada Base-30 (Cajas) -->
+                        <div id="bloqueCaja" class="row g-2 mb-3">
+                            <div class="col-6">
+                                <label class="form-label small fw-bold">Cajillas</label>
+                                <input type="number" name="cajillas" id="inputCajillas" class="form-control" min="0" step="1" value="0">
+                            </div>
+                            <div class="col-6">
+                                <label class="form-label small fw-bold">Unidades (0-29)</label>
+                                <input type="number" name="unidades" id="inputUnidades" class="form-control" min="0" max="29" step="1" value="0">
+                            </div>
+                        </div>
+
+                        <!-- Entrada Decimal (otras unidades) -->
+                        <div id="bloqueDecimal" class="mb-3 d-none">
+                            <label class="form-label small fw-bold">Cantidad <span id="lblUnidadDec"></span> <span class="text-danger">*</span></label>
+                            <input type="number" name="cantidad" id="inputCantidadDec" class="form-control" min="0.01" step="0.01">
+                        </div>
+
+                        <!-- Resumen en vivo -->
+                        <div id="resumenVivo" class="alert alert-light border small py-2 mb-3 d-none">
+                            <div class="d-flex justify-content-between">
+                                <span>Cantidad a convertir:</span>
+                                <strong id="resCantidad">-</strong>
+                            </div>
+                            <div class="d-flex justify-content-between">
+                                <span>Stock restante en origen:</span>
+                                <strong id="resRestante">-</strong>
+                            </div>
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label small fw-bold">Motivo / Observación (opcional)</label>
+                            <textarea name="observacion" class="form-control form-control-sm" rows="2" maxlength="255"
+                                      placeholder="Ej: Ajuste de talla solicitado en ruta..."></textarea>
+                        </div>
+
+                        <button type="submit" class="btn btn-primary w-100 fw-bold">
+                            <i class="fas fa-check-circle me-1"></i> Registrar Reclasificación
+                        </button>
+                    </form>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+
+        <!-- Historial de Reclasificaciones de la Jornada -->
+        <div class="col-12 col-lg-7">
+            <div class="card border-0 shadow-sm">
+                <div class="card-header bg-light py-2 py-md-3 d-flex justify-content-between align-items-center">
+                    <h6 class="mb-0 fw-bold text-slate-800">
+                        <i class="fas fa-history text-primary me-2"></i>Reclasificaciones de Esta Jornada
+                    </h6>
+                    <span class="badge bg-primary rounded-pill">{{ reclasificaciones|length }}</span>
+                </div>
+                <div class="card-body p-0">
+                    {% if reclasificaciones %}
+                    <div class="table-responsive">
+                        <table class="table table-hover align-middle mb-0 small">
+                            <thead class="table-light">
+                                <tr>
+                                    <th>Hora / Código</th>
+                                    <th>Conversión</th>
+                                    <th class="text-center">Cantidad</th>
+                                    <th class="text-center">Estado</th>
+                                    <th class="text-center">Acción</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for r in reclasificaciones %}
+                                <tr class="{% if r.Estado == 'ANULADA' %}table-light text-muted{% endif %}">
+                                    <td>
+                                        <div class="fw-bold">{{ r.Hora_Registro_Str or r.Fecha_Registro_Str }}</div>
+                                        <code class="small">{{ r.Codigo }}</code>
+                                        <div class="text-muted" style="font-size: 0.72rem;">Por: {{ r.Usuario_Registra }}</div>
+                                    </td>
+                                    <td>
+                                        <span class="text-danger fw-semibold">{{ r.Producto_Origen }}</span>
+                                        <i class="fas fa-arrow-right mx-1 text-muted"></i>
+                                        <span class="text-success fw-semibold">{{ r.Producto_Destino }}</span>
+                                        {% if r.Observacion %}
+                                        <div class="text-muted fst-italic" style="font-size: 0.75rem;">{{ r.Observacion }}</div>
+                                        {% endif %}
+                                        {% if r.Estado == 'ANULADA' and r.Motivo_Anulacion %}
+                                        <div class="text-danger" style="font-size: 0.72rem;">Anulado: {{ r.Motivo_Anulacion }}</div>
+                                        {% endif %}
+                                    </td>
+                                    <td class="text-center fw-bold">{{ r.Cantidad_Texto }}</td>
+                                    <td class="text-center">
+                                        {% if r.Estado == 'ACTIVA' %}
+                                        <span class="badge bg-success">Activa</span>
+                                        {% else %}
+                                        <span class="badge bg-secondary">Anulada</span>
+                                        {% endif %}
+                                    </td>
+                                    <td class="text-center">
+                                        {% if r.Estado == 'ACTIVA' %}
+                                        <form method="POST"
+                                              action="{{ url_for('vendedor.vendedor_anular_reclasificacion', id_reclasificacion=r.ID_Reclasificacion) }}"
+                                              class="d-inline form-revertir-recl">
+                                            <input type="hidden" name="motivo" value="">
+                                            <button type="button" class="btn btn-outline-danger btn-sm btn-revertir"
+                                                    data-codigo="{{ r.Codigo }}"
+                                                    data-detalle="{{ r.Cantidad_Texto }} de {{ r.Producto_Destino }} → {{ r.Producto_Origen }}"
+                                                    title="Revertir reclasificación">
+                                                <i class="fas fa-undo"></i> Revertir
+                                            </button>
+                                        </form>
+                                        {% else %}
+                                        <span class="text-muted">—</span>
+                                        {% endif %}
+                                    </td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                    {% else %}
+                    <div class="text-center py-5 text-muted">
+                        <i class="fas fa-random fa-2x mb-2 opacity-50"></i>
+                        <p class="mb-0 small">Aún no se han registrado reclasificaciones en esta jornada.</p>
+                    </div>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    const productosDestino = {{ productos_destino|tojson }};
+    const selectOrigen = document.getElementById('selectOrigen');
+    const selectDestino = document.getElementById('selectDestino');
+    const bloqueCaja = document.getElementById('bloqueCaja');
+    const bloqueDecimal = document.getElementById('bloqueDecimal');
+    const inputCajillas = document.getElementById('inputCajillas');
+    const inputUnidades = document.getElementById('inputUnidades');
+    const inputCantidadDec = document.getElementById('inputCantidadDec');
+    const lblUnidadDec = document.getElementById('lblUnidadDec');
+    const infoOrigen = document.getElementById('infoOrigen');
+    const resumenVivo = document.getElementById('resumenVivo');
+    const resCantidad = document.getElementById('resCantidad');
+    const resRestante = document.getElementById('resRestante');
+
+    function esCajaActual() {
+        const opt = selectOrigen?.selectedOptions[0];
+        if (!opt || !opt.value) return true;
+        return parseInt(opt.dataset.unidad || '0', 10) === 1;
+    }
+
+    function actualizarResumen() {
+        const optO = selectOrigen?.selectedOptions[0];
+        if (!optO || !optO.value) {
+            resumenVivo?.classList.add('d-none');
+            return;
+        }
+        const stock = parseFloat(optO.dataset.stock || '0');
+        const esCaja = esCajaActual();
+        let cant = 0;
+        let cantTxt = '';
+
+        if (esCaja) {
+            const caj = parseInt(inputCajillas.value || '0', 10) || 0;
+            const und = parseInt(inputUnidades.value || '0', 10) || 0;
+            cant = Math.round((caj + und / 30) * 100) / 100;
+            cantTxt = `${caj} caj., ${und} und.`;
+        } else {
+            cant = Math.round((parseFloat(inputCantidadDec.value || '0') || 0) * 100) / 100;
+            cantTxt = `${cant} ${optO.dataset.unidadAbrev || ''}`;
+        }
+
+        if (cant <= 0) {
+            resumenVivo?.classList.add('d-none');
+            return;
+        }
+        resumenVivo?.classList.remove('d-none');
+        resCantidad.textContent = cantTxt;
+
+        const restante = Math.round((stock - cant) * 100) / 100;
+        resRestante.textContent = restante >= 0 ? `${restante.toFixed(2)} ${optO.dataset.unidadAbrev || ''}` : '¡Stock insuficiente!';
+        resRestante.className = restante >= 0 ? 'text-dark' : 'text-danger fw-bold';
+    }
+
+    if (selectOrigen) {
+        selectOrigen.addEventListener('change', function() {
+            const opt = this.selectedOptions[0];
+            selectDestino.innerHTML = '';
+
+            if (!opt || !opt.value) {
+                selectDestino.innerHTML = '<option value="">Primero seleccione producto origen...</option>';
+                selectDestino.disabled = true;
+                infoOrigen.textContent = '';
+                resumenVivo?.classList.add('d-none');
+                return;
+            }
+
+            const idOrigen = parseInt(opt.value, 10);
+            const idCat = parseInt(opt.dataset.categoria || '0', 10);
+            const idUnidad = parseInt(opt.dataset.unidad || '0', 10);
+            const esCaja = idUnidad === 1;
+
+            infoOrigen.textContent = `Categoría: ${opt.dataset.categoriaNombre} | Unidad: ${opt.dataset.unidadNombre} | Stock disponible: ${opt.dataset.stockFmt}`;
+
+            if (esCaja) {
+                bloqueCaja.classList.remove('d-none');
+                bloqueDecimal.classList.add('d-none');
+                inputCantidadDec.required = false;
+                inputCantidadDec.value = '';
+            } else {
+                bloqueCaja.classList.add('d-none');
+                bloqueDecimal.classList.remove('d-none');
+                inputCantidadDec.required = true;
+                inputCajillas.value = '0';
+                inputUnidades.value = '0';
+                lblUnidadDec.textContent = `(${opt.dataset.unidadAbrev || opt.dataset.unidadNombre})`;
+            }
+
+            const compatibles = productosDestino.filter(p =>
+                parseInt(p.ID_Producto, 10) !== idOrigen &&
+                parseInt(p.ID_Categoria, 10) === idCat &&
+                parseInt(p.Unidad_Medida, 10) === idUnidad
+            );
+
+            if (compatibles.length === 0) {
+                selectDestino.innerHTML = '<option value="">No hay otros productos compatibles en esta categoría/unidad</option>';
+                selectDestino.disabled = true;
+            } else {
+                selectDestino.innerHTML = '<option value="">-- Seleccione producto destino --</option>';
+                compatibles.forEach(p => {
+                    const o = document.createElement('option');
+                    o.value = p.ID_Producto;
+                    o.textContent = `${p.Nombre_Producto} (${p.Unidad_Abrev})`;
+                    selectDestino.appendChild(o);
+                });
+                selectDestino.disabled = false;
+            }
+            actualizarResumen();
+        });
+
+        selectDestino?.addEventListener('change', actualizarResumen);
+        inputCajillas?.addEventListener('input', actualizarResumen);
+        inputUnidades?.addEventListener('input', actualizarResumen);
+        inputCantidadDec?.addEventListener('input', actualizarResumen);
+
+        document.getElementById('formReclasificacion')?.addEventListener('submit', function(e) {
+            if (!selectOrigen.value || !selectDestino.value) {
+                e.preventDefault();
+                Swal.fire('Datos incompletos', 'Debe seleccionar producto de origen y destino.', 'warning');
+                return;
+            }
+            if (esCajaActual()) {
+                const caj = parseInt(inputCajillas.value || '0', 10) || 0;
+                const und = parseInt(inputUnidades.value || '0', 10) || 0;
+                if (und < 0 || und > 29) {
+                    e.preventDefault();
+                    Swal.fire('Unidades inválidas', 'Las unidades sueltas deben estar entre 0 y 29.', 'warning');
+                    return;
+                }
+                if (caj <= 0 && und <= 0) {
+                    e.preventDefault();
+                    Swal.fire('Cantidad requerida', 'Ingrese al menos cajillas o unidades mayores a 0.', 'warning');
+                    return;
+                }
+            }
+        });
+    }
+
+    document.querySelectorAll('.btn-revertir').forEach(btn => {
+        btn.addEventListener('click', function() {
+            const form = this.closest('form');
+            const codigo = this.dataset.codigo;
+            const detalle = this.dataset.detalle;
+            Swal.fire({
+                title: `¿Revertir ${codigo}?`,
+                text: `Se devolverán ${detalle}.`,
+                input: 'text',
+                inputPlaceholder: 'Motivo de la reversión (opcional)',
+                icon: 'warning',
+                showCancelButton: true,
+                confirmButtonColor: '#dc3545',
+                confirmButtonText: 'Sí, revertir',
+                cancelButtonText: 'Cancelar'
+            }).then(result => {
+                if (result.isConfirmed) {
+                    form.querySelector('input[name="motivo"]').value = result.value || '';
+                    form.submit();
+                }
+            });
+        });
+    });
+});
+</script>
+{% endblock %}

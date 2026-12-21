@@ -588,6 +588,29 @@
         </table>
         {% endif %}
 
+        {% if ticket.reclasificaciones %}
+        <div class="double-divider"></div>
+
+        <!-- RECLASIFICACIONES DE PRODUCTO -->
+        <div class="text-center bold size-11" style="margin-bottom: 4px;">RECLASIFICACIONES</div>
+        <table>
+            <thead>
+                <tr class="table-header">
+                    <th class="text-left">ORIGEN &rarr; DESTINO</th>
+                    <th class="text-right">CANT.</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for rc in ticket.reclasificaciones %}
+                <tr>
+                    <td class="text-left">{{ rc.Producto_Origen }} &rarr; {{ rc.Producto_Destino }}</td>
+                    <td class="text-right">{{ rc.Cantidad_Texto }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% endif %}
+
         <div class="double-divider"></div>
 
         <!-- FIRMAS -->

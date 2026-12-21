@@ -13,6 +13,7 @@ from flask_login import login_required, current_user
 from config.database import get_db_cursor
 from auth.decorators import bodega_required, admin_or_bodega_required
 from helpers.bitacora import bitacora_decorator
+from helpers.formatters import format_cantidad
 from helpers.notificaciones_pedidos import obtener_notificaciones_pedidos_pendientes
 from helpers.movimientos_catalogo import (
     TipoMovimientoCatalogo,
@@ -21,6 +22,13 @@ from helpers.movimientos_catalogo import (
     sql_es_venta_real,
     es_tipo_entrada,
     es_tipo_salida,
+)
+from helpers.reclasificaciones import (
+    ReclasificacionError,
+    ejecutar_reclasificacion_bodega,
+    anular_reclasificacion_bodega,
+    buscar_reclasificacion_bodega_por_movimiento,
+    listar_reclasificaciones_bodega,
 )
 
 bodega_bp = Blueprint('bodega', __name__, url_prefix='/bodega')
@@ -2249,6 +2257,8 @@ def api_productos_bodega_con_stock(id_bodega):
                     p.ID_Producto, 
                     p.COD_Producto,
                     p.Descripcion, 
+                    p.ID_Categoria,
+                    p.Unidad_Medida,
                     p.Precio_Mercado as Precio_Venta,
                     p.Precio_Ruta,
                     um.Descripcion as Unidad_Descripcion,
@@ -2281,6 +2291,10 @@ def api_productos_bodega_con_stock(id_bodega):
             for producto in productos:
                 p_dict = dict(producto)
                 p_dict['Existencias'] = float(p_dict['Existencias'] or 0)
+                p_dict['Existencias_Fmt'] = format_cantidad(
+                    p_dict['Existencias'],
+                    p_dict.get('Unidad_Descripcion') or p_dict.get('Unidad_Abreviatura') or 'UND'
+                )
                 p_dict['Stock_Bodega'] = float(p_dict['Stock_Bodega'] or 0)
                 p_dict['Existencias_Total'] = float(p_dict['Existencias_Total'] or 0)
                 if p_dict.get('Precio_Venta') is not None:
@@ -2693,6 +2707,130 @@ def bodega_reporte_filtrado():
         flash(f"Error al generar reporte: {str(e)}", 'error')
         return redirect(url_for('bodega.bodega_reportes_movimientos'))
 
+# RECLASIFICACIÓN DE PRODUCTOS EN BODEGA CENTRAL
+@bodega_bp.route('/bodega/movimientos/reclasificacion/nueva', methods=['GET'])
+@admin_or_bodega_required
+def bodega_nueva_reclasificacion_form():
+    """Formulario e historial reciente de reclasificaciones de producto en bodega."""
+    try:
+        id_empresa = session.get('id_empresa', 1)
+        bodega_filtro = request.args.get('id_bodega', type=int)
+        with get_db_cursor(commit=True) as cursor:
+            cursor.execute("""
+                SELECT ID_Bodega, Nombre, Ubicacion
+                FROM bodegas
+                WHERE LOWER(Estado) = 'activa' AND ID_Empresa = %s
+                ORDER BY Nombre
+            """, (id_empresa,))
+            bodegas = cursor.fetchall() or []
+
+            cursor.execute("""
+                SELECT p.ID_Producto, p.COD_Producto, p.Descripcion,
+                       p.ID_Categoria, p.Unidad_Medida,
+                       COALESCE(p.Precio_Mercado, 0) AS Precio_Mercado,
+                       COALESCE(um.Descripcion, 'Unidad') AS Unidad_Descripcion,
+                       COALESCE(um.Abreviatura, 'UND') AS Unidad_Abreviatura,
+                       COALESCE(cp.Descripcion, '') AS Categoria_Descripcion
+                FROM productos p
+                LEFT JOIN unidades_medida um ON p.Unidad_Medida = um.ID_Unidad
+                LEFT JOIN categorias_producto cp ON p.ID_Categoria = cp.ID_Categoria
+                WHERE p.ID_Empresa = %s
+                  AND LOWER(p.Estado) = 'activo'
+                  AND p.ID_Categoria IS NOT NULL
+                  AND p.Unidad_Medida IS NOT NULL
+                ORDER BY cp.Descripcion, p.Descripcion
+            """, (id_empresa,))
+            productos_activos = cursor.fetchall() or []
+            for p in productos_activos:
+                p['Precio_Mercado'] = float(p['Precio_Mercado'] or 0)
+
+            reclasificaciones = listar_reclasificaciones_bodega(
+                cursor, id_empresa=id_empresa, id_bodega=bodega_filtro, limit=50
+            )
+
+        return render_template(
+            'bodega/movimientos/nueva_reclasificacion.html',
+            bodegas=bodegas,
+            productos_activos=productos_activos,
+            reclasificaciones=reclasificaciones,
+            bodega_filtro=bodega_filtro,
+            fecha_actual=datetime.now().strftime('%Y-%m-%d'),
+        )
+    except Exception as e:
+        traceback.print_exc()
+        flash(f"Error al cargar módulo de reclasificación: {str(e)}", 'danger')
+        return redirect(url_for('bodega.bodega_historial_movimientos'))
+
+
+@bodega_bp.route('/bodega/movimientos/reclasificacion/procesar', methods=['POST'])
+@admin_or_bodega_required
+@bitacora_decorator("RECLASIFICAR_PRODUCTO_BODEGA")
+def bodega_procesar_reclasificacion():
+    """Procesa una reclasificación atómica de producto en bodega central."""
+    id_empresa = session.get('id_empresa', 1)
+    id_usuario = current_user.id if current_user.is_authenticated else session.get('user_id')
+
+    try:
+        with get_db_cursor(commit=True) as cursor:
+            res = ejecutar_reclasificacion_bodega(
+                cursor=cursor,
+                id_bodega=request.form.get('id_bodega'),
+                id_producto_origen=request.form.get('id_producto_origen'),
+                id_producto_destino=request.form.get('id_producto_destino'),
+                id_usuario=id_usuario,
+                id_empresa=id_empresa,
+                cajillas=request.form.get('cajillas'),
+                unidades=request.form.get('unidades'),
+                cantidad_decimal=request.form.get('cantidad'),
+                observacion=request.form.get('observacion') or '',
+                fecha=request.form.get('fecha'),
+            )
+        flash(
+            f"Reclasificación {res['codigo']} registrada en {res['bodega']}: "
+            f"{res['cantidad_texto']} de {res['origen']} → {res['destino']}.",
+            'success',
+        )
+    except ReclasificacionError as re_err:
+        flash(str(re_err), 'danger')
+    except Exception as e:
+        traceback.print_exc()
+        flash(f"Error interno al procesar la reclasificación: {str(e)}", 'danger')
+
+    return redirect(url_for('bodega.bodega_nueva_reclasificacion_form'))
+
+
+@bodega_bp.route('/bodega/movimientos/reclasificacion/anular/<int:id_reclasificacion>', methods=['POST'])
+@admin_or_bodega_required
+@bitacora_decorator("ANULAR_RECLASIFICACION_BODEGA")
+def bodega_anular_reclasificacion(id_reclasificacion):
+    """Revierte una reclasificación activa de bodega central."""
+    id_empresa = session.get('id_empresa', 1)
+    id_usuario = current_user.id if current_user.is_authenticated else session.get('user_id')
+    motivo = (request.form.get('motivo') or 'Revertida desde bodega').strip()
+
+    try:
+        with get_db_cursor(commit=True) as cursor:
+            res = anular_reclasificacion_bodega(
+                cursor=cursor,
+                id_reclasificacion=id_reclasificacion,
+                id_usuario=id_usuario,
+                id_empresa=id_empresa,
+                motivo=motivo,
+            )
+        flash(
+            f"Reclasificación {res['codigo']} revertida en {res['bodega']} "
+            f"({res['cantidad_texto']} devueltos a {res['origen']}).",
+            'success',
+        )
+    except ReclasificacionError as re_err:
+        flash(str(re_err), 'danger')
+    except Exception as e:
+        traceback.print_exc()
+        flash(f"Error interno al revertir reclasificación: {str(e)}", 'danger')
+
+    return redirect(url_for('bodega.bodega_nueva_reclasificacion_form'))
+
+
 # 11. ANULAR MOVIMIENTO
 @bodega_bp.route('/bodega/movimientos/anular/<int:id_movimiento>', methods=['POST'])
 @admin_or_bodega_required
@@ -2719,6 +2857,30 @@ def bodega_anular_movimiento(id_movimiento):
             movimiento = cursor.fetchone()
             if not movimiento:
                 flash("Movimiento no encontrado, no pertenece a su empresa o ya está anulado", 'warning')
+                return redirect(url_for('bodega.bodega_historial_movimientos'))
+
+            # Si pertenece a una reclasificación (RS / RE), delegar la reversión atómica completa
+            letra_mov = (movimiento.get('Letra') or '').strip().upper()
+            id_recl_bodega = None
+            if letra_mov in ('RS', 'RE'):
+                id_recl_bodega = buscar_reclasificacion_bodega_por_movimiento(cursor, id_movimiento, id_empresa)
+            if id_recl_bodega:
+                try:
+                    res_recl = anular_reclasificacion_bodega(
+                        cursor=cursor,
+                        id_reclasificacion=id_recl_bodega,
+                        id_usuario=user_id_mod,
+                        id_empresa=id_empresa,
+                        motivo=motivo,
+                    )
+                    flash(
+                        f"Reclasificación {res_recl['codigo']} anulada junto con su par "
+                        f"(#{res_recl['id_movimiento_salida']} / #{res_recl['id_movimiento_entrada']}). "
+                        f"{res_recl['cantidad_texto']} devueltos a {res_recl['origen']}.",
+                        'success',
+                    )
+                except ReclasificacionError as re_err:
+                    flash(str(re_err), 'danger')
                 return redirect(url_for('bodega.bodega_historial_movimientos'))
 
             def _revertir_movimiento_individual(mov_row):

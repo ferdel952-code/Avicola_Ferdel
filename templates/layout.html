@@ -1455,6 +1455,10 @@
                         href="{{ url_for('bodega.bodega_historial_movimientos') }}">
                         <i class="bi bi-clock-history"></i> Historial de Movimientos
                     </a>
+                    <a class="nav-link {% if ep == 'bodega.bodega_nueva_reclasificacion_form' %}active{% endif %}"
+                        href="{{ url_for('bodega.bodega_nueva_reclasificacion_form') }}">
+                        <i class="bi bi-shuffle"></i> Reclasificar Producto
+                    </a>
                 </div>
             </div>
 
@@ -1736,6 +1740,10 @@
             <a class="nav-link {% if ep == 'bodega.bodega_nueva_transferencia_form' %}active{% endif %}"
                 href="{{ url_for('bodega.bodega_nueva_transferencia_form') }}" data-tooltip="Transferencias">
                 <i class="bi bi-arrow-left-right"></i> <span>Transferencias</span>
+            </a>
+            <a class="nav-link {% if ep == 'bodega.bodega_nueva_reclasificacion_form' %}active{% endif %}"
+                href="{{ url_for('bodega.bodega_nueva_reclasificacion_form') }}" data-tooltip="Reclasificar Producto">
+                <i class="bi bi-shuffle"></i> <span>Reclasificar Producto</span>
             </a>
             <a class="nav-link {% if ep == 'bodega.bodega_nueva_carga_ruta_form' %}active{% endif %}"
                 href="{{ url_for('bodega.bodega_nueva_carga_ruta_form') }}" data-tooltip="Carga a Ruta">

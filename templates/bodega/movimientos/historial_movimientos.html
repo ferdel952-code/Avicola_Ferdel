@@ -32,6 +32,10 @@
                 registrados</p>
         </div>
         <div class="d-flex gap-2 flex-wrap">
+            <a href="{{ url_for('bodega.bodega_nueva_reclasificacion_form') }}"
+                class="btn btn-outline-primary btn-sm px-3 py-2 rounded-3">
+                <i class="fas fa-random me-1"></i> Reclasificar
+            </a>
             <a href="{{ url_for('bodega.bodega_nueva_carga_ruta_form') }}"
                 class="btn btn-outline-warning btn-sm px-3 py-2 rounded-3">
                 <i class="fas fa-shipping-fast me-1"></i> Cargar a Ruta

@@ -6,6 +6,14 @@ from flask_login import login_required, current_user
 from config.database import get_db_cursor
 from auth.decorators import vendedor_required
 from . import vendedor_bp
+from helpers.bitacora import bitacora_decorator
+from helpers.reclasificaciones import (
+    ReclasificacionError,
+    ejecutar_reclasificacion_ruta,
+    anular_reclasificacion_ruta,
+    listar_reclasificaciones_ruta,
+    obtener_o_crear_tipos_reclasificacion,
+)
 from .utils import (
     convertir_hora_db,
     procesar_asignacion,
@@ -15,6 +23,7 @@ from .utils import (
     obtener_o_crear_tipo_cambio,
     obtener_o_crear_tipo_merma,
     formatear_cambio_cantidad,
+    obtener_asignacion_activa,
 )
 
 @vendedor_bp.route('/vendedor/movimientos/entrada-bodega', methods=['GET', 'POST'])
@@ -1177,6 +1186,168 @@ def vendedor_movimiento_cambio():
         return redirect(url_for('vendedor.vendedor_inventario'))
 
 
+@vendedor_bp.route('/vendedor/movimientos/reclasificacion', methods=['GET', 'POST'])
+@vendedor_required
+@bitacora_decorator("RECLASIFICAR_PRODUCTO_RUTA")
+def vendedor_movimiento_reclasificacion():
+    """
+    Registra una reclasificación/conversión de producto dentro de la ruta activa
+    (ej. Mediano Blanco -> Grande Blanco) y muestra las reclasificaciones de la jornada.
+    """
+    id_empresa = session.get('id_empresa', 1)
+
+    if request.method == 'POST':
+        id_origen = request.form.get('id_producto_origen')
+        id_destino = request.form.get('id_producto_destino')
+        cajillas = request.form.get('cajillas')
+        unidades = request.form.get('unidades')
+        cantidad_decimal = request.form.get('cantidad')
+        observacion = (request.form.get('observacion') or '').strip()
+
+        try:
+            with get_db_cursor(commit=True) as cursor:
+                asignacion = obtener_asignacion_activa(cursor, current_user.id)
+                if not asignacion:
+                    flash('No tienes una asignación activa para hoy.', 'warning')
+                    return redirect(url_for('vendedor.vendedor_inventario'))
+
+                id_emp = int(asignacion.get('ID_Empresa') or id_empresa)
+                res = ejecutar_reclasificacion_ruta(
+                    cursor=cursor,
+                    id_asignacion=asignacion['ID_Asignacion'],
+                    id_producto_origen=id_origen,
+                    id_producto_destino=id_destino,
+                    id_usuario=current_user.id,
+                    id_empresa=id_emp,
+                    cajillas=cajillas,
+                    unidades=unidades,
+                    cantidad_decimal=cantidad_decimal,
+                    observacion=observacion,
+                )
+            flash(
+                f"Reclasificación {res['codigo']} registrada: {res['cantidad_texto']} "
+                f"de {res['origen']} → {res['destino']}.",
+                'success',
+            )
+        except ReclasificacionError as re_err:
+            flash(str(re_err), 'danger')
+        except Exception as e:
+            print(f"Error en vendedor_movimiento_reclasificacion POST: {e}")
+            traceback.print_exc()
+            flash('Error interno al registrar la reclasificación.', 'danger')
+
+        return redirect(url_for('vendedor.vendedor_movimiento_reclasificacion'))
+
+    try:
+        with get_db_cursor(commit=True) as cursor:
+            asignacion = obtener_asignacion_activa(cursor, current_user.id)
+            if not asignacion:
+                flash('No tienes una asignación activa para hoy.', 'warning')
+                return redirect(url_for('vendedor.vendedor_inventario'))
+
+            id_asignacion = asignacion['ID_Asignacion']
+            id_emp = int(asignacion.get('ID_Empresa') or id_empresa)
+
+            cursor.execute("""
+                SELECT ir.ID_Producto, ir.Cantidad AS Stock_Actual,
+                       p.COD_Producto, p.Descripcion AS Nombre_Producto,
+                       p.ID_Categoria, p.Unidad_Medida,
+                       COALESCE(p.Precio_Ruta, 0) AS Precio_Ruta,
+                       COALESCE(um.Descripcion, 'Unidad') AS Nombre_Unidad,
+                       COALESCE(um.Abreviatura, 'UND') AS Unidad_Abrev,
+                       COALESCE(cp.Descripcion, '') AS Categoria
+                FROM inventario_ruta ir
+                INNER JOIN productos p ON ir.ID_Producto = p.ID_Producto
+                LEFT JOIN unidades_medida um ON p.Unidad_Medida = um.ID_Unidad
+                LEFT JOIN categorias_producto cp ON p.ID_Categoria = cp.ID_Categoria
+                WHERE ir.ID_Asignacion = %s
+                  AND ir.Cantidad > 0
+                  AND p.ID_Empresa = %s
+                  AND LOWER(p.Estado) = 'activo'
+                ORDER BY cp.Descripcion, p.Descripcion
+            """, (id_asignacion, id_emp))
+            inventario_origen = cursor.fetchall() or []
+            for item in inventario_origen:
+                item['Stock_Actual'] = float(item['Stock_Actual'] or 0)
+                item['Precio_Ruta'] = float(item['Precio_Ruta'] or 0)
+
+            cursor.execute("""
+                SELECT p.ID_Producto, p.COD_Producto, p.Descripcion AS Nombre_Producto,
+                       p.ID_Categoria, p.Unidad_Medida,
+                       COALESCE(p.Precio_Ruta, 0) AS Precio_Ruta,
+                       COALESCE(um.Descripcion, 'Unidad') AS Nombre_Unidad,
+                       COALESCE(um.Abreviatura, 'UND') AS Unidad_Abrev,
+                       COALESCE(cp.Descripcion, '') AS Categoria
+                FROM productos p
+                LEFT JOIN unidades_medida um ON p.Unidad_Medida = um.ID_Unidad
+                LEFT JOIN categorias_producto cp ON p.ID_Categoria = cp.ID_Categoria
+                WHERE p.ID_Empresa = %s
+                  AND LOWER(p.Estado) = 'activo'
+                  AND p.ID_Categoria IS NOT NULL
+                  AND p.Unidad_Medida IS NOT NULL
+                ORDER BY cp.Descripcion, p.Descripcion
+            """, (id_emp,))
+            productos_destino = cursor.fetchall() or []
+            for p in productos_destino:
+                p['Precio_Ruta'] = float(p['Precio_Ruta'] or 0)
+
+            reclasificaciones = listar_reclasificaciones_ruta(
+                cursor, id_asignacion, id_empresa=id_emp, incluir_anuladas=True
+            )
+
+        return render_template(
+            'vendedor/inventario/movimiento_reclasificacion.html',
+            asignacion=asignacion,
+            inventario_origen=inventario_origen,
+            productos_destino=productos_destino,
+            reclasificaciones=reclasificaciones,
+            now=datetime.now(),
+        )
+    except Exception as e:
+        print(f"Error en vendedor_movimiento_reclasificacion GET: {e}")
+        traceback.print_exc()
+        flash('Error al cargar el formulario de reclasificación.', 'danger')
+        return redirect(url_for('vendedor.vendedor_inventario'))
+
+
+@vendedor_bp.route('/vendedor/movimientos/reclasificacion/anular/<int:id_reclasificacion>', methods=['POST'])
+@vendedor_required
+@bitacora_decorator("ANULAR_RECLASIFICACION_RUTA")
+def vendedor_anular_reclasificacion(id_reclasificacion):
+    """Revierte una reclasificación activa de la ruta actual del vendedor."""
+    id_empresa = session.get('id_empresa', 1)
+    motivo = (request.form.get('motivo') or 'Revertida por el vendedor').strip()
+
+    try:
+        with get_db_cursor(commit=True) as cursor:
+            asignacion = obtener_asignacion_activa(cursor, current_user.id)
+            if not asignacion:
+                flash('No tienes una asignación activa para revertir movimientos.', 'warning')
+                return redirect(url_for('vendedor.vendedor_inventario'))
+
+            id_emp = int(asignacion.get('ID_Empresa') or id_empresa)
+            res = anular_reclasificacion_ruta(
+                cursor=cursor,
+                id_reclasificacion=id_reclasificacion,
+                id_usuario=current_user.id,
+                id_empresa=id_emp,
+                motivo=motivo,
+                id_asignacion_esperada=asignacion['ID_Asignacion'],
+            )
+        flash(
+            f"Reclasificación {res['codigo']} revertida ({res['cantidad_texto']} devueltos a {res['origen']}).",
+            'success',
+        )
+    except ReclasificacionError as re_err:
+        flash(str(re_err), 'danger')
+    except Exception as e:
+        print(f"Error en vendedor_anular_reclasificacion: {e}")
+        traceback.print_exc()
+        flash('Error interno al revertir la reclasificación.', 'danger')
+
+    return redirect(url_for('vendedor.vendedor_movimiento_reclasificacion'))
+
+
 @vendedor_bp.route('/vendedor/movimientos/historial')
 @vendedor_required
 def vendedor_movimientos_historial():
@@ -1215,9 +1386,10 @@ def vendedor_movimientos_historial():
                 return redirect(url_for('vendedor.vendedor_inventario'))
             
             # ============================================
-            # 2. OBTENER MOVIMIENTOS (INCLUYENDO TRASLADOS)
+            # 2. OBTENER MOVIMIENTOS (INCLUYENDO TRASLADOS Y RECLASIFICACIONES)
             # ============================================
             id_tipo_cambio = obtener_o_crear_tipo_cambio(cursor)
+            id_tipo_recl_salida, id_tipo_recl_entrada = obtener_o_crear_tipos_reclasificacion(cursor)
             cursor.execute("""
                 SELECT 
                     mrc.ID_Movimiento,
@@ -1245,6 +1417,8 @@ def vendedor_movimientos_historial():
                         WHEN mrc.ID_TipoMovimiento = 14 THEN 'Entrada por Producción'
                         WHEN mrc.ID_TipoMovimiento = 18 THEN 'Salida por Anticipo'
                         WHEN mrc.ID_TipoMovimiento = %s THEN 'Cambio'
+                        WHEN mrc.ID_TipoMovimiento = %s THEN 'Reclasificación (Salida)'
+                        WHEN mrc.ID_TipoMovimiento = %s THEN 'Reclasificación (Entrada)'
                         ELSE cm.Descripcion
                     END as Descripcion_Detallada
                 FROM movimientos_ruta_cabecera mrc
@@ -1253,10 +1427,14 @@ def vendedor_movimientos_historial():
                 INNER JOIN usuarios u 
                     ON mrc.ID_Usuario_Registra = u.ID_Usuario
                 WHERE mrc.ID_Asignacion = %s
-                    AND mrc.ID_TipoMovimiento IN (1, 2, 3, 4, 5, 6, 7, 8, 11, 12, 13, 14, 15, 16, 18, 19, %s)
+                    AND mrc.ID_TipoMovimiento IN (1, 2, 3, 4, 5, 6, 7, 8, 11, 12, 13, 14, 15, 16, 18, 19, %s, %s, %s)
                     AND mrc.Estado = 'ACTIVO'
                 ORDER BY mrc.Fecha_Movimiento DESC
-            """, (id_tipo_cambio, asignacion['ID_Asignacion'], id_tipo_cambio))
+            """, (
+                id_tipo_cambio, id_tipo_recl_salida, id_tipo_recl_entrada,
+                asignacion['ID_Asignacion'],
+                id_tipo_cambio, id_tipo_recl_salida, id_tipo_recl_entrada,
+            ))
             
             movimientos = cursor.fetchall()
             
@@ -1295,6 +1473,7 @@ def vendedor_movimientos_historial():
                         WHEN mrc.ID_TipoMovimiento = 14 THEN 'Entrada por Producción'
                         WHEN mrc.ID_TipoMovimiento = 18 THEN 'Salida por Anticipo'
                         WHEN mrc.ID_TipoMovimiento = %s THEN 'Cambio'
+                        WHEN mrc.ID_TipoMovimiento IN (%s, %s) THEN 'Reclasificación'
                         ELSE cm.Descripcion
                     END as Tipo_Movimiento,
                     COUNT(*) as Cantidad_Movimientos,
@@ -1302,11 +1481,15 @@ def vendedor_movimientos_historial():
                 FROM movimientos_ruta_cabecera mrc
                 INNER JOIN catalogo_movimientos cm ON mrc.ID_TipoMovimiento = cm.ID_TipoMovimiento
                 WHERE mrc.ID_Asignacion = %s
-                AND mrc.ID_TipoMovimiento IN (1, 2, 3, 4, 5, 6, 7, 8, 11, 12, 13, 14, 15, 16, 18, 19, %s)
+                AND mrc.ID_TipoMovimiento IN (1, 2, 3, 4, 5, 6, 7, 8, 11, 12, 13, 14, 15, 16, 18, 19, %s, %s, %s)
                 AND mrc.Estado = 'ACTIVO'
                 GROUP BY Tipo_Movimiento
                 ORDER BY Cantidad_Movimientos DESC
-            """, (id_tipo_cambio, asignacion['ID_Asignacion'], id_tipo_cambio))
+            """, (
+                id_tipo_cambio, id_tipo_recl_salida, id_tipo_recl_entrada,
+                asignacion['ID_Asignacion'],
+                id_tipo_cambio, id_tipo_recl_salida, id_tipo_recl_entrada,
+            ))
             
             resumen_movimientos = cursor.fetchall()
             
@@ -2102,6 +2285,11 @@ def vendedor_pdf_cierre(id_asignacion):
             for ch in cambios:
                 ch['Cantidad_Texto'] = formatear_cambio_cantidad(ch['Cantidad'], ch['Unidad'])
 
+            # 5c. Obtener reclasificaciones activas en la asignación
+            reclasificaciones = listar_reclasificaciones_ruta(
+                cursor, id_asignacion, incluir_anuladas=False
+            )
+
             # 6. Verificar si ya se registró traslado/consolidado a caja central
             cursor.execute("""
                 SELECT Monto, Descripcion 
@@ -2462,6 +2650,35 @@ def vendedor_pdf_cierre(id_asignacion):
             t_cambios.setStyle(TableStyle(t_cambios_style))
             story.append(t_cambios)
             story.append(Spacer(1, 20))
+
+        # Reclasificaciones de Producto (solo si hay reclasificaciones activas)
+        if reclasificaciones:
+            story.append(Paragraph("RECLASIFICACIONES DE PRODUCTO", section_style))
+            recl_headers = ["Código", "Origen -> Destino", "Cantidad", "Registró"]
+            t_recl_data = [[Paragraph(h, cell_bold_style) for h in recl_headers]]
+
+            for rc in reclasificaciones:
+                t_recl_data.append([
+                    Paragraph(rc.get('Codigo') or '-', cell_style),
+                    Paragraph(f"{rc['Producto_Origen']} &rarr; {rc['Producto_Destino']}", cell_style),
+                    Paragraph(rc['Cantidad_Texto'], cell_center_style),
+                    Paragraph(rc.get('Usuario_Registra') or '-', cell_style),
+                ])
+
+            t_recl = Table(t_recl_data, colWidths=[105, 225, 120, 90])
+            t_recl_style = [
+                ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#6f42c1')),
+                ('GRID', (0, 0), (-1, -1), 0.5, colors.HexColor('#cbd5e1')),
+                ('PADDING', (0, 0), (-1, -1), 4),
+            ]
+            for col_idx in range(len(recl_headers)):
+                t_recl_data[0][col_idx].style.textColor = colors.white
+            for i in range(1, len(t_recl_data)):
+                if i % 2 == 0:
+                    t_recl_style.append(('BACKGROUND', (0, i), (-1, i), colors.HexColor('#f8fafc')))
+            t_recl.setStyle(TableStyle(t_recl_style))
+            story.append(t_recl)
+            story.append(Spacer(1, 20))
         
         # Firmas
         story.append(Spacer(1, 15))
@@ -2602,6 +2819,11 @@ def vendedor_ticket_cierre(id_asignacion):
             cambios = cursor.fetchall()
             for ch in cambios:
                 ch['Cantidad_Texto'] = formatear_cambio_cantidad(ch['Cantidad'], ch['Unidad'])
+
+            # 5a2. Obtener reclasificaciones activas en la asignación
+            reclasificaciones = listar_reclasificaciones_ruta(
+                cursor, id_asignacion, incluir_anuladas=False
+            )
             
             # 5b. Obtener sumatoria consolidada de productos vendidos en la ruta
             cursor.execute("""
@@ -2720,6 +2942,7 @@ def vendedor_ticket_cierre(id_asignacion):
             'abonos': abonos,
             'devoluciones_mermas': devoluciones_mermas,
             'cambios': cambios,
+            'reclasificaciones': reclasificaciones,
             'productos_vendidos': productos_vendidos,
             'total_ventas_monto': total_ventas_monto,
             'total_abonos_monto': total_abonos_monto,

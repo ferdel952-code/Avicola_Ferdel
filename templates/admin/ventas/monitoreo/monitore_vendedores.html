@@ -77,6 +77,65 @@
     </div>
 </div>
 
+<!-- Modal Reclasificación de Producto en Ruta (Admin) -->
+<div class="modal fade" id="modalReclasificarRutaAdmin" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow">
+            <div class="modal-header bg-primary text-white">
+                <h5 class="modal-title fw-bold">
+                    <i class="fas fa-random me-2"></i>Reclasificar Producto en Ruta
+                </h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <form id="formReclasificarAdmin">
+                <div class="modal-body">
+                    <div class="alert alert-info small py-2 mb-3">
+                        Solo se permiten conversiones entre productos activos de la <strong>misma categoría y misma unidad</strong>.
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label small fw-bold">Producto Origen (en stock de ruta) *</label>
+                        <select id="adminReclOrigen" class="form-select" required>
+                            <option value="">-- Seleccione origen --</option>
+                        </select>
+                        <div id="adminReclInfoOrigen" class="form-text"></div>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label small fw-bold">Producto Destino *</label>
+                        <select id="adminReclDestino" class="form-select" required disabled>
+                            <option value="">Primero seleccione origen...</option>
+                        </select>
+                    </div>
+                    <div id="adminBloqueCaja" class="row g-2 mb-3">
+                        <div class="col-6">
+                            <label class="form-label small fw-bold">Cajillas</label>
+                            <input type="number" id="adminReclCajillas" class="form-control" min="0" step="1" value="0">
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label small fw-bold">Unidades (0-29)</label>
+                            <input type="number" id="adminReclUnidades" class="form-control" min="0" max="29" step="1" value="0">
+                        </div>
+                    </div>
+                    <div id="adminBloqueDec" class="mb-3 d-none">
+                        <label class="form-label small fw-bold">Cantidad *</label>
+                        <input type="number" id="adminReclCantidad" class="form-control" min="0.01" step="0.01">
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label small fw-bold">Motivo / Observación (opcional)</label>
+                        <textarea id="adminReclObs" class="form-control form-control-sm" rows="2" maxlength="255"
+                                  placeholder="Ej: Reclasificación autorizada por supervisión..."></textarea>
+                    </div>
+                </div>
+                <div class="modal-footer bg-light">
+                    <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Cancelar</button>
+                    <button type="submit" class="btn btn-primary btn-sm fw-bold" id="btnGuardarReclAdmin">
+                        <i class="fas fa-check me-1"></i> Confirmar Reclasificación
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
 <style>
     .bg-brand-gradient {
         background: rgba(79, 70, 229, 0.08) !important;
@@ -488,7 +547,10 @@ function renderMetodoPagoBadge(metodoPago) {
     return `<span class="badge" style="color: ${color} !important; background-color: ${bg} !important; border: 1px solid ${border} !important;">${escapeHtml(metodoPago)}</span>`;
 }
 
+let ultimoMonitorData = null;
+
 function renderizarDashboard(data) {
+    ultimoMonitorData = data;
     const v = data.vendedor;
     const r = data.ruta;
     const c = data.caja;
@@ -661,6 +723,30 @@ function renderizarDashboard(data) {
         </div>
 
         <div class="row g-4 mb-4">
+            <!-- RECLASIFICACIONES EN RUTA -->
+            <div class="col-12">
+                <div class="card info-card h-100 mb-0">
+                    <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2"
+                         style="background: rgba(111, 66, 193, 0.08); color: #6f42c1; border-bottom: 1px solid rgba(111, 66, 193, 0.15);">
+                        <div>
+                            <i class="fas fa-random me-1"></i> Reclasificaciones de Producto en Ruta
+                            <span class="badge bg-light text-dark ms-2">
+                                ${data.reclasificaciones ? data.reclasificaciones.length : 0} registros
+                            </span>
+                        </div>
+                        ${r.estado === 'Activa' ? `
+                        <button type="button" class="btn btn-sm btn-primary fw-semibold" onclick="abrirModalReclasificarAdmin()">
+                            <i class="fas fa-plus me-1"></i> Reclasificar Producto
+                        </button>` : ''}
+                    </div>
+                    <div class="card-body p-0">
+                        ${renderizarReclasificaciones(data.reclasificaciones, r.estado === 'Activa')}
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="row g-4 mb-4">
             <!-- RESUMEN DEL DÍA -->
             <div class="col-12">
                 <div class="card info-card h-100 mb-0">
@@ -747,10 +833,11 @@ function renderizarInventario(inventario, totalInventario) {
     
     inventario.forEach(p => {
         totalUnidades += parseFloat(p.cantidad || 0);
+        const cantStr = p.cantidad_fmt ? `${escapeHtml(p.cantidad_fmt)} ${escapeHtml(p.unidad_abrev || '')}` : formatNumber(p.cantidad, 0);
         html += `
             <tr>
                 <td><strong>${escapeHtml(p.nombre)}</strong></td>
-                <td class="text-end fw-bold">${formatNumber(p.cantidad, 0)}</td>
+                <td class="text-end fw-bold">${cantStr}</td>
              </tr>`;
     });
     
@@ -920,6 +1007,225 @@ function renderizarGastos(gastos, totalMonto) {
         </div>`;
     
     return html;
+}
+
+function renderizarReclasificaciones(reclasificaciones, rutaActiva) {
+    if (!reclasificaciones || reclasificaciones.length === 0) {
+        return `
+            <div class="alert alert-light text-muted m-3 mb-0 border">
+                <i class="fas fa-random me-1"></i> No hay reclasificaciones registradas en esta ruta.
+            </div>`;
+    }
+
+    let html = `
+        <div class="table-responsive">
+            <table class="table table-sm table-hover align-middle mb-0">
+                <thead>
+                    <tr>
+                        <th>Código / Hora</th>
+                        <th>Conversión</th>
+                        <th class="text-center">Cantidad</th>
+                        <th>Registró</th>
+                        <th class="text-center">Estado</th>
+                        <th class="text-center">Acción</th>
+                    </tr>
+                </thead>
+                <tbody>`;
+
+    reclasificaciones.forEach(rc => {
+        const esActiva = rc.estado === 'ACTIVA';
+        const obsHtml = rc.observacion ? `<div class="small text-muted fst-italic">${escapeHtml(rc.observacion)}</div>` : '';
+        const anulaHtml = !esActiva && rc.motivo_anulacion ? `<div class="small text-danger">Anulado: ${escapeHtml(rc.motivo_anulacion)}</div>` : '';
+        const btnAccion = (esActiva && rutaActiva)
+            ? `<button type="button" class="btn btn-outline-danger btn-sm" onclick="revertirReclasificacionAdmin(${rc.id}, '${escapeHtml(rc.codigo)}')">
+                   <i class="fas fa-undo"></i> Revertir
+               </button>`
+            : '<span class="text-muted">—</span>';
+
+        html += `
+            <tr class="${esActiva ? '' : 'table-light text-muted'}">
+                <td>
+                    <code class="small fw-bold">${escapeHtml(rc.codigo)}</code>
+                    <div class="small text-muted">${escapeHtml(rc.hora || rc.fecha)}</div>
+                </td>
+                <td>
+                    <span class="text-danger fw-semibold">${escapeHtml(rc.origen)}</span>
+                    <i class="fas fa-arrow-right mx-1 text-muted"></i>
+                    <span class="text-success fw-semibold">${escapeHtml(rc.destino)}</span>
+                    ${obsHtml}${anulaHtml}
+                </td>
+                <td class="text-center fw-bold">${escapeHtml(rc.cantidad_texto)}</td>
+                <td class="small">${escapeHtml(rc.usuario)}</td>
+                <td class="text-center">
+                    <span class="badge ${esActiva ? 'bg-success' : 'bg-secondary'}">${esActiva ? 'Activa' : 'Anulada'}</span>
+                </td>
+                <td class="text-center">${btnAccion}</td>
+            </tr>`;
+    });
+
+    html += `</tbody></table></div>`;
+    return html;
+}
+
+function abrirModalReclasificarAdmin() {
+    if (!ultimoMonitorData || !ultimoMonitorData.ruta || !ultimoMonitorData.ruta.asignacion_id) return;
+    const inv = ultimoMonitorData.inventario || [];
+    const selOrigen = document.getElementById('adminReclOrigen');
+    const selDestino = document.getElementById('adminReclDestino');
+    const infoOrigen = document.getElementById('adminReclInfoOrigen');
+
+    selOrigen.innerHTML = '<option value="">-- Seleccione origen --</option>';
+    inv.forEach(item => {
+        const opt = document.createElement('option');
+        opt.value = item.id_producto;
+        opt.dataset.categoria = item.id_categoria ?? '';
+        opt.dataset.unidad = item.unidad_medida ?? '';
+        opt.dataset.stockFmt = `${item.cantidad_fmt || item.cantidad} ${item.unidad_abrev || ''}`;
+        opt.dataset.categoriaNombre = item.categoria || '';
+        opt.dataset.unidadNombre = item.unidad_nombre || '';
+        opt.textContent = `${item.nombre} — Disp: ${item.cantidad_fmt || item.cantidad} ${item.unidad_abrev || ''}`;
+        selOrigen.appendChild(opt);
+    });
+
+    selDestino.innerHTML = '<option value="">Primero seleccione origen...</option>';
+    selDestino.disabled = true;
+    infoOrigen.textContent = '';
+    document.getElementById('adminReclCajillas').value = '0';
+    document.getElementById('adminReclUnidades').value = '0';
+    document.getElementById('adminReclCantidad').value = '';
+    document.getElementById('adminReclObs').value = '';
+
+    const modal = new bootstrap.Modal(document.getElementById('modalReclasificarRutaAdmin'));
+    modal.show();
+}
+
+document.getElementById('adminReclOrigen')?.addEventListener('change', function() {
+    const opt = this.selectedOptions[0];
+    const selDestino = document.getElementById('adminReclDestino');
+    const bloqueCaja = document.getElementById('adminBloqueCaja');
+    const bloqueDec = document.getElementById('adminBloqueDec');
+    const infoOrigen = document.getElementById('adminReclInfoOrigen');
+
+    selDestino.innerHTML = '';
+    if (!opt || !opt.value) {
+        selDestino.innerHTML = '<option value="">Primero seleccione origen...</option>';
+        selDestino.disabled = true;
+        infoOrigen.textContent = '';
+        return;
+    }
+
+    const idOrigen = parseInt(opt.value, 10);
+    const idCat = parseInt(opt.dataset.categoria || '0', 10);
+    const idUnidad = parseInt(opt.dataset.unidad || '0', 10);
+    const esCaja = idUnidad === 1;
+
+    infoOrigen.textContent = `Categoría: ${opt.dataset.categoriaNombre} | Unidad: ${opt.dataset.unidadNombre} | Disp: ${opt.dataset.stockFmt}`;
+
+    if (esCaja) {
+        bloqueCaja.classList.remove('d-none');
+        bloqueDec.classList.add('d-none');
+        document.getElementById('adminReclCantidad').required = false;
+    } else {
+        bloqueCaja.classList.add('d-none');
+        bloqueDec.classList.remove('d-none');
+        document.getElementById('adminReclCantidad').required = true;
+    }
+
+    const productos = (ultimoMonitorData && ultimoMonitorData.productos_activos) || [];
+    const compatibles = productos.filter(p =>
+        parseInt(p.id, 10) !== idOrigen &&
+        parseInt(p.id_categoria, 10) === idCat &&
+        parseInt(p.unidad_medida, 10) === idUnidad
+    );
+
+    if (compatibles.length === 0) {
+        selDestino.innerHTML = '<option value="">No hay productos compatibles en esta categoría/unidad</option>';
+        selDestino.disabled = true;
+    } else {
+        selDestino.innerHTML = '<option value="">-- Seleccione destino --</option>';
+        compatibles.forEach(p => {
+            const o = document.createElement('option');
+            o.value = p.id;
+            o.textContent = `${p.nombre} (${p.unidad_abrev})`;
+            selDestino.appendChild(o);
+        });
+        selDestino.disabled = false;
+    }
+});
+
+document.getElementById('formReclasificarAdmin')?.addEventListener('submit', async function(e) {
+    e.preventDefault();
+    if (!ultimoMonitorData || !ultimoMonitorData.ruta) return;
+
+    const optO = document.getElementById('adminReclOrigen').selectedOptions[0];
+    const idOrigen = optO ? optO.value : '';
+    const idDestino = document.getElementById('adminReclDestino').value;
+    const esCaja = optO && parseInt(optO.dataset.unidad || '0', 10) === 1;
+
+    const payload = {
+        id_asignacion: ultimoMonitorData.ruta.asignacion_id,
+        id_producto_origen: idOrigen,
+        id_producto_destino: idDestino,
+        cajillas: esCaja ? document.getElementById('adminReclCajillas').value : null,
+        unidades: esCaja ? document.getElementById('adminReclUnidades').value : null,
+        cantidad: !esCaja ? document.getElementById('adminReclCantidad').value : null,
+        observacion: document.getElementById('adminReclObs').value
+    };
+
+    const btn = document.getElementById('btnGuardarReclAdmin');
+    btn.disabled = true;
+    try {
+        const resp = await fetch("{{ url_for('admin.admin_reclasificar_producto_ruta') }}", {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        const json = await resp.json();
+        if (!resp.ok || !json.success) {
+            Swal.fire('Error', json.error || 'No se pudo registrar la reclasificación.', 'error');
+            return;
+        }
+        bootstrap.Modal.getInstance(document.getElementById('modalReclasificarRutaAdmin'))?.hide();
+        Swal.fire('Registrada', json.message, 'success');
+        document.getElementById('btnRefrescar')?.click();
+    } catch (err) {
+        Swal.fire('Error', 'Error de comunicación con el servidor.', 'error');
+    } finally {
+        btn.disabled = false;
+    }
+});
+
+async function revertirReclasificacionAdmin(idRecl, codigo) {
+    const res = await Swal.fire({
+        title: `¿Revertir ${codigo}?`,
+        text: 'Se descontará del producto destino y se devolverá al producto origen en la ruta.',
+        input: 'text',
+        inputPlaceholder: 'Motivo de la reversión (opcional)',
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonColor: '#dc3545',
+        confirmButtonText: 'Sí, revertir',
+        cancelButtonText: 'Cancelar'
+    });
+    if (!res.isConfirmed) return;
+
+    try {
+        const url = "{{ url_for('admin.admin_anular_reclasificacion_ruta', id_reclasificacion=0) }}".replace('/0', `/${idRecl}`);
+        const resp = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ motivo: res.value || '' })
+        });
+        const json = await resp.json();
+        if (!resp.ok || !json.success) {
+            Swal.fire('No se pudo revertir', json.error || 'Error al revertir.', 'error');
+            return;
+        }
+        Swal.fire('Revertida', json.message, 'success');
+        document.getElementById('btnRefrescar')?.click();
+    } catch (err) {
+        Swal.fire('Error', 'Error de comunicación con el servidor.', 'error');
+    }
 }
 </script>
 {% endblock %}

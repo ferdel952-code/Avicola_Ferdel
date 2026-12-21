@@ -1,0 +1,419 @@
+{% extends "layout.html" %}
+
+{% block title %}Reclasificar Producto en Bodega - FerDel{% endblock %}
+
+{% block content %}
+<div class="container-fluid py-3">
+    <!-- Encabezado -->
+    <div class="historial-header d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+        <div>
+            <h3 class="fw-bold text-slate-800 mb-1">
+                <i class="fas fa-random text-primary me-2"></i>Reclasificación de Productos en Bodega
+            </h3>
+            <p class="text-muted small mb-0">
+                Convierte existencias entre productos activos de la misma categoría y unidad (ej. Mediano &harr; Grande o Cascado)
+            </p>
+        </div>
+        <div class="d-flex gap-2">
+            <a href="{{ url_for('bodega.bodega_historial_movimientos') }}" class="btn btn-outline-secondary btn-sm px-3 py-2 rounded-3">
+                <i class="fas fa-history me-1"></i> Historial de Movimientos
+            </a>
+        </div>
+    </div>
+
+    <div class="row g-4">
+        <!-- Formulario -->
+        <div class="col-12 col-lg-5">
+            <div class="card-premium-section">
+                <div class="card-premium-header">
+                    <h6 class="fw-bold text-slate-800 mb-0">
+                        <i class="fas fa-exchange-alt text-primary me-2"></i>Registrar Reclasificación
+                    </h6>
+                </div>
+                <div class="card-body p-4">
+                    <div class="alert alert-info small py-2 mb-3">
+                        <i class="fas fa-info-circle me-1"></i>
+                        Se registran automáticamente dos movimientos enlazados en kardex: <strong>RS (Salida)</strong> en el origen y <strong>RE (Entrada)</strong> en el destino.
+                    </div>
+
+                    <form method="POST" action="{{ url_for('bodega.bodega_procesar_reclasificacion') }}" id="formReclBodega">
+                        <div class="row g-3 mb-3">
+                            <div class="col-md-7">
+                                <label class="form-label-premium filter-label-premium">Bodega <span class="text-danger">*</span></label>
+                                <select name="id_bodega" id="bodegaSelect" class="form-select form-select-premium" required>
+                                    <option value="">-- Seleccione bodega --</option>
+                                    {% for b in bodegas %}
+                                    <option value="{{ b.ID_Bodega }}" {% if bodega_filtro == b.ID_Bodega %}selected{% endif %}>
+                                        {{ b.Nombre }}{% if b.Ubicacion %} ({{ b.Ubicacion }}){% endif %}
+                                    </option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                            <div class="col-md-5">
+                                <label class="form-label-premium filter-label-premium">Fecha</label>
+                                <input type="date" name="fecha" class="form-control form-control-premium" value="{{ fecha_actual }}" required>
+                            </div>
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label-premium filter-label-premium">Producto Origen (sale de bodega) <span class="text-danger">*</span></label>
+                            <select name="id_producto_origen" id="origenBodegaSelect" class="form-select form-select-premium" required disabled>
+                                <option value="">Primero seleccione una bodega...</option>
+                            </select>
+                            <div id="infoOrigenBodega" class="form-text text-muted"></div>
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label-premium filter-label-premium">Producto Destino (entra a bodega) <span class="text-danger">*</span></label>
+                            <select name="id_producto_destino" id="destinoBodegaSelect" class="form-select form-select-premium" required disabled>
+                                <option value="">Primero seleccione producto origen...</option>
+                            </select>
+                            <div class="form-text">Solo productos activos de la misma categoría y misma unidad.</div>
+                        </div>
+
+                        <!-- Cantidad Caja (base 30) -->
+                        <div id="bodegaBloqueCaja" class="row g-2 mb-3">
+                            <div class="col-6">
+                                <label class="form-label-premium filter-label-premium">Cajillas</label>
+                                <input type="number" name="cajillas" id="bodegaCajillas" class="form-control form-control-premium" min="0" step="1" value="0">
+                            </div>
+                            <div class="col-6">
+                                <label class="form-label-premium filter-label-premium">Unidades (0-29)</label>
+                                <input type="number" name="unidades" id="bodegaUnidades" class="form-control form-control-premium" min="0" max="29" step="1" value="0">
+                            </div>
+                        </div>
+
+                        <!-- Cantidad Decimal -->
+                        <div id="bodegaBloqueDec" class="mb-3 d-none">
+                            <label class="form-label-premium filter-label-premium">Cantidad <span id="bodegaLblUnidad"></span> <span class="text-danger">*</span></label>
+                            <input type="number" name="cantidad" id="bodegaCantidadDec" class="form-control form-control-premium" min="0.01" step="0.01">
+                        </div>
+
+                        <!-- Resumen en vivo -->
+                        <div id="bodegaResumenVivo" class="alert alert-light border small py-2 mb-3 d-none">
+                            <div class="d-flex justify-content-between">
+                                <span>A reclasificar:</span>
+                                <strong id="bodegaResCant">-</strong>
+                            </div>
+                            <div class="d-flex justify-content-between">
+                                <span>Stock restante en origen:</span>
+                                <strong id="bodegaResRestante">-</strong>
+                            </div>
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label-premium filter-label-premium">Motivo / Observación (opcional)</label>
+                            <textarea name="observacion" class="form-control form-control-premium" rows="2" maxlength="255"
+                                      placeholder="Ej: Reclasificación de lote en bodega central..."></textarea>
+                        </div>
+
+                        <button type="submit" class="btn btn-primary w-100 fw-bold rounded-3 py-2">
+                            <i class="fas fa-check-circle me-1"></i> Procesar Reclasificación
+                        </button>
+                    </form>
+                </div>
+            </div>
+        </div>
+
+        <!-- Historial Reciente en Bodegas -->
+        <div class="col-12 col-lg-7">
+            <div class="card-premium-section">
+                <div class="card-premium-header d-flex justify-content-between align-items-center">
+                    <h6 class="fw-bold text-slate-800 mb-0">
+                        <i class="fas fa-list text-primary me-2"></i>Reclasificaciones Recientes en Bodega
+                    </h6>
+                    <span class="badge bg-primary bg-opacity-10 text-primary rounded-pill px-3">{{ reclasificaciones|length }}</span>
+                </div>
+                <div class="card-body p-0">
+                    {% if reclasificaciones %}
+                    <div class="table-responsive">
+                        <table class="table table-hover table-modern align-middle mb-0 small">
+                            <thead>
+                                <tr>
+                                    <th>Fecha / Código</th>
+                                    <th>Bodega</th>
+                                    <th>Conversión</th>
+                                    <th class="text-center">Cantidad</th>
+                                    <th class="text-center">Estado</th>
+                                    <th class="text-center">Acción</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for r in reclasificaciones %}
+                                <tr class="{% if r.Estado == 'ANULADA' %}table-light text-muted{% endif %}">
+                                    <td>
+                                        <div class="fw-semibold">{{ r.Fecha_Registro_Str }}</div>
+                                        <code class="small">{{ r.Codigo }}</code>
+                                        <div class="text-muted" style="font-size: 0.72rem;">Por: {{ r.Usuario_Registra }}</div>
+                                    </td>
+                                    <td><strong>{{ r.Nombre_Bodega }}</strong></td>
+                                    <td>
+                                        <span class="text-danger fw-semibold">{{ r.Producto_Origen }}</span>
+                                        <i class="fas fa-arrow-right mx-1 text-muted"></i>
+                                        <span class="text-success fw-semibold">{{ r.Producto_Destino }}</span>
+                                        {% if r.Observacion %}
+                                        <div class="text-muted fst-italic" style="font-size: 0.75rem;">{{ r.Observacion }}</div>
+                                        {% endif %}
+                                        {% if r.Estado == 'ANULADA' and r.Motivo_Anulacion %}
+                                        <div class="text-danger" style="font-size: 0.72rem;">Anulado: {{ r.Motivo_Anulacion }}</div>
+                                        {% endif %}
+                                    </td>
+                                    <td class="text-center fw-bold">{{ r.Cantidad_Texto }}</td>
+                                    <td class="text-center">
+                                        {% if r.Estado == 'ACTIVA' %}
+                                        <span class="badge bg-success">Activa</span>
+                                        {% else %}
+                                        <span class="badge bg-secondary">Anulada</span>
+                                        {% endif %}
+                                    </td>
+                                    <td class="text-center">
+                                        {% if r.Estado == 'ACTIVA' %}
+                                        <form method="POST"
+                                              action="{{ url_for('bodega.bodega_anular_reclasificacion', id_reclasificacion=r.ID_Reclasificacion) }}"
+                                              class="d-inline">
+                                            <input type="hidden" name="motivo" value="">
+                                            <button type="button" class="btn btn-outline-danger btn-sm btn-revertir-bodega"
+                                                    data-codigo="{{ r.Codigo }}"
+                                                    data-detalle="{{ r.Cantidad_Texto }} de {{ r.Producto_Destino }} → {{ r.Producto_Origen }} ({{ r.Nombre_Bodega }})">
+                                                <i class="fas fa-undo"></i> Revertir
+                                            </button>
+                                        </form>
+                                        {% else %}
+                                        <span class="text-muted">—</span>
+                                        {% endif %}
+                                    </td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                    {% else %}
+                    <div class="text-center py-5 text-muted">
+                        <i class="fas fa-random fa-2x mb-2 opacity-50"></i>
+                        <p class="mb-0 small">Aún no se han registrado reclasificaciones en bodega.</p>
+                    </div>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    const productosActivos = {{ productos_activos|tojson }};
+    const bodegaSelect = document.getElementById('bodegaSelect');
+    const origenSelect = document.getElementById('origenBodegaSelect');
+    const destinoSelect = document.getElementById('destinoBodegaSelect');
+    const infoOrigen = document.getElementById('infoOrigenBodega');
+    const bloqueCaja = document.getElementById('bodegaBloqueCaja');
+    const bloqueDec = document.getElementById('bodegaBloqueDec');
+    const inputCaj = document.getElementById('bodegaCajillas');
+    const inputUnd = document.getElementById('bodegaUnidades');
+    const inputDec = document.getElementById('bodegaCantidadDec');
+    const lblUnidad = document.getElementById('bodegaLblUnidad');
+    const resumenVivo = document.getElementById('bodegaResumenVivo');
+    const resCant = document.getElementById('bodegaResCant');
+    const resRestante = document.getElementById('bodegaResRestante');
+
+    function esCajaActual() {
+        const opt = origenSelect?.selectedOptions[0];
+        if (!opt || !opt.value) return true;
+        return parseInt(opt.dataset.unidad || '0', 10) === 1;
+    }
+
+    function actualizarResumen() {
+        const optO = origenSelect?.selectedOptions[0];
+        if (!optO || !optO.value) {
+            resumenVivo.classList.add('d-none');
+            return;
+        }
+        const stock = parseFloat(optO.dataset.stock || '0');
+        const esCaja = esCajaActual();
+        let cant = 0;
+        let cantTxt = '';
+
+        if (esCaja) {
+            const c = parseInt(inputCaj.value || '0', 10) || 0;
+            const u = parseInt(inputUnd.value || '0', 10) || 0;
+            cant = Math.round((c + u / 30) * 100) / 100;
+            cantTxt = `${c} caj., ${u} und.`;
+        } else {
+            cant = Math.round((parseFloat(inputDec.value || '0') || 0) * 100) / 100;
+            cantTxt = `${cant} ${optO.dataset.unidadAbrev || ''}`;
+        }
+
+        if (cant <= 0) {
+            resumenVivo.classList.add('d-none');
+            return;
+        }
+        resumenVivo.classList.remove('d-none');
+        resCant.textContent = cantTxt;
+        const restante = Math.round((stock - cant) * 100) / 100;
+        resRestante.textContent = restante >= 0 ? `${restante.toFixed(2)} ${optO.dataset.unidadAbrev || ''}` : '¡Stock insuficiente!';
+        resRestante.className = restante >= 0 ? 'text-dark' : 'text-danger fw-bold';
+    }
+
+    async function cargarProductosBodega(idBodega) {
+        origenSelect.innerHTML = '<option value="">Cargando productos...</option>';
+        origenSelect.disabled = true;
+        destinoSelect.innerHTML = '<option value="">Primero seleccione producto origen...</option>';
+        destinoSelect.disabled = true;
+        infoOrigen.textContent = '';
+        resumenVivo.classList.add('d-none');
+
+        if (!idBodega) {
+            origenSelect.innerHTML = '<option value="">Primero seleccione una bodega...</option>';
+            return;
+        }
+
+        try {
+            const url = "{{ url_for('bodega.api_productos_bodega_con_stock', id_bodega=0) }}".replace('/0', `/${idBodega}`);
+            const resp = await fetch(url);
+            const data = await resp.json();
+            const prods = (data && data.productos) || [];
+
+            if (prods.length === 0) {
+                origenSelect.innerHTML = '<option value="">No hay productos con stock en esta bodega</option>';
+                return;
+            }
+
+            origenSelect.innerHTML = '<option value="">-- Seleccione producto origen --</option>';
+            prods.forEach(p => {
+                const o = document.createElement('option');
+                o.value = p.ID_Producto;
+                o.dataset.categoria = p.ID_Categoria ?? '';
+                o.dataset.categoriaNombre = p.Categoria_Descripcion || '';
+                o.dataset.unidad = p.Unidad_Medida ?? '';
+                o.dataset.unidadNombre = p.Unidad_Descripcion || '';
+                o.dataset.unidadAbrev = p.Unidad_Abreviatura || '';
+                o.dataset.stock = p.Existencias;
+                o.dataset.stockFmt = p.Existencias_Fmt || p.Existencias;
+                o.dataset.precio = p.Precio_Venta || 0;
+                o.textContent = `${p.Descripcion} — Disp: ${o.dataset.stockFmt} ${o.dataset.unidadAbrev}`;
+                origenSelect.appendChild(o);
+            });
+            origenSelect.disabled = false;
+        } catch (err) {
+            origenSelect.innerHTML = '<option value="">Error al cargar productos</option>';
+        }
+    }
+
+    bodegaSelect?.addEventListener('change', function() {
+        cargarProductosBodega(this.value);
+    });
+
+    if (bodegaSelect && bodegaSelect.value) {
+        cargarProductosBodega(bodegaSelect.value);
+    }
+
+    origenSelect?.addEventListener('change', function() {
+        const opt = this.selectedOptions[0];
+        destinoSelect.innerHTML = '';
+
+        if (!opt || !opt.value) {
+            destinoSelect.innerHTML = '<option value="">Primero seleccione producto origen...</option>';
+            destinoSelect.disabled = true;
+            infoOrigen.textContent = '';
+            resumenVivo.classList.add('d-none');
+            return;
+        }
+
+        const idOrigen = parseInt(opt.value, 10);
+        const idCat = parseInt(opt.dataset.categoria || '0', 10);
+        const idUnidad = parseInt(opt.dataset.unidad || '0', 10);
+        const esCaja = idUnidad === 1;
+
+        infoOrigen.textContent = `Categoría: ${opt.dataset.categoriaNombre} | Unidad: ${opt.dataset.unidadNombre} | Disponible: ${opt.dataset.stockFmt}`;
+
+        if (esCaja) {
+            bloqueCaja.classList.remove('d-none');
+            bloqueDec.classList.add('d-none');
+            inputDec.required = false;
+            inputDec.value = '';
+        } else {
+            bloqueCaja.classList.add('d-none');
+            bloqueDec.classList.remove('d-none');
+            inputDec.required = true;
+            inputCaj.value = '0';
+            inputUnd.value = '0';
+            lblUnidad.textContent = `(${opt.dataset.unidadAbrev || opt.dataset.unidadNombre})`;
+        }
+
+        const compatibles = productosActivos.filter(p =>
+            parseInt(p.ID_Producto, 10) !== idOrigen &&
+            parseInt(p.ID_Categoria, 10) === idCat &&
+            parseInt(p.Unidad_Medida, 10) === idUnidad
+        );
+
+        if (compatibles.length === 0) {
+            destinoSelect.innerHTML = '<option value="">No hay otros productos compatibles en esta categoría/unidad</option>';
+            destinoSelect.disabled = true;
+        } else {
+            destinoSelect.innerHTML = '<option value="">-- Seleccione producto destino --</option>';
+            compatibles.forEach(p => {
+                const o = document.createElement('option');
+                o.value = p.ID_Producto;
+                o.textContent = `${p.Descripcion} (${p.Unidad_Abreviatura})`;
+                destinoSelect.appendChild(o);
+            });
+            destinoSelect.disabled = false;
+        }
+        actualizarResumen();
+    });
+
+    destinoSelect?.addEventListener('change', actualizarResumen);
+    inputCaj?.addEventListener('input', actualizarResumen);
+    inputUnd?.addEventListener('input', actualizarResumen);
+    inputDec?.addEventListener('input', actualizarResumen);
+
+    document.getElementById('formReclBodega')?.addEventListener('submit', function(e) {
+        if (!bodegaSelect.value || !origenSelect.value || !destinoSelect.value) {
+            e.preventDefault();
+            Swal.fire('Datos incompletos', 'Seleccione bodega, producto origen y producto destino.', 'warning');
+            return;
+        }
+        if (esCajaActual()) {
+            const c = parseInt(inputCaj.value || '0', 10) || 0;
+            const u = parseInt(inputUnd.value || '0', 10) || 0;
+            if (u < 0 || u > 29) {
+                e.preventDefault();
+                Swal.fire('Unidades inválidas', 'Las unidades sueltas deben estar entre 0 y 29.', 'warning');
+                return;
+            }
+            if (c <= 0 && u <= 0) {
+                e.preventDefault();
+                Swal.fire('Cantidad requerida', 'Ingrese cajillas o unidades mayores a 0.', 'warning');
+                return;
+            }
+        }
+    });
+
+    document.querySelectorAll('.btn-revertir-bodega').forEach(btn => {
+        btn.addEventListener('click', function() {
+            const form = this.closest('form');
+            const codigo = this.dataset.codigo;
+            const detalle = this.dataset.detalle;
+            Swal.fire({
+                title: `¿Revertir ${codigo}?`,
+                text: `Se devolverán ${detalle}.`,
+                input: 'text',
+                inputPlaceholder: 'Motivo de la reversión (opcional)',
+                icon: 'warning',
+                showCancelButton: true,
+                confirmButtonColor: '#dc3545',
+                confirmButtonText: 'Sí, revertir',
+                cancelButtonText: 'Cancelar'
+            }).then(result => {
+                if (result.isConfirmed) {
+                    form.querySelector('input[name="motivo"]').value = result.value || '';
+                    form.submit();
+                }
+            });
+        });
+    });
+});
+</script>
+{% endblock %}
