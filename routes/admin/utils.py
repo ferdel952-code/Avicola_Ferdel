@@ -113,7 +113,7 @@ def obtener_metricas_kpis(id_empresa=None):
                 WHERE ag.Fecha >= CURDATE() AND ag.Fecha < CURDATE() + INTERVAL 1 DAY
                 AND ag.ID_MetodoPago = 1
                 AND c.ID_Empresa = %s
-                AND COALESCE(ag.caja_movimientos, '') != 'Cruce de Cuentas'
+                AND COALESCE(ag.caja_movimientos, '') NOT IN ('Cruce de Cuentas', 'AJUSTE_SALDO')
                 
                 UNION ALL
                 

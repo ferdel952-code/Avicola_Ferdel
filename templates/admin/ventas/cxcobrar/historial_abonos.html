@@ -68,7 +68,7 @@
                     <div class="d-flex justify-content-between align-items-center">
                         <div>
                             <h6 class="text-muted mb-1 small text-uppercase fw-bold">Total Recaudado</h6>
-                            <h3 class="fw-bold text-slate-800 mb-0">C${{ total_recaudado | cantidad }}</h3>
+                            <h3 class="fw-bold text-slate-800 mb-0">{{ total_recaudado | currency }}</h3>
                         </div>
                         <div class="text-primary bg-primary bg-opacity-10 p-3 rounded-3">
                             <i class="fas fa-coins fa-lg"></i>
@@ -85,7 +85,7 @@
                     <div class="d-flex justify-content-between align-items-center">
                         <div>
                             <h6 class="text-muted mb-1 small text-uppercase fw-bold">Efectivo</h6>
-                            <h3 class="fw-bold text-success mb-0">C${{ total_cash | cantidad }}</h3>
+                            <h3 class="fw-bold text-success mb-0">{{ total_cash | currency }}</h3>
                         </div>
                         <div class="text-success bg-success bg-opacity-10 p-3 rounded-3">
                             <i class="fas fa-money-bill-wave fa-lg"></i>
@@ -102,7 +102,7 @@
                     <div class="d-flex justify-content-between align-items-center">
                         <div>
                             <h6 class="text-muted mb-1 small text-uppercase fw-bold">Transferencias</h6>
-                            <h3 class="fw-bold text-info mb-0">C${{ total_transfer | cantidad }}</h3>
+                            <h3 class="fw-bold text-info mb-0">{{ total_transfer | currency }}</h3>
                         </div>
                         <div class="text-info bg-info bg-opacity-10 p-3 rounded-3">
                             <i class="fas fa-university fa-lg"></i>
@@ -119,7 +119,7 @@
                     <div class="d-flex justify-content-between align-items-center">
                         <div>
                             <h6 class="text-muted mb-1 small text-uppercase fw-bold">Otros Métodos</h6>
-                            <h3 class="fw-bold text-warning mb-0">C${{ total_other | cantidad }}</h3>
+                            <h3 class="fw-bold text-warning mb-0">{{ total_other | currency }}</h3>
                         </div>
                         <div class="text-warning bg-warning bg-opacity-10 p-3 rounded-3">
                             <i class="fas fa-credit-card fa-lg"></i>
@@ -181,6 +181,10 @@
                                 <span class="badge" style="color: #4f46e5 !important; background-color: rgba(79, 70, 229, 0.08) !important; border: 1px solid rgba(79, 70, 229, 0.15) !important;">
                                     <i class="fas fa-file-invoice-dollar me-1"></i> Pago Factura
                                 </span>
+                                {% elif reg.tipo_registro == 'abono_ruta' %}
+                                <span class="badge" style="color: #0891b2 !important; background-color: rgba(6, 182, 212, 0.08) !important; border: 1px solid rgba(6, 182, 212, 0.15) !important;">
+                                    <i class="fas fa-truck me-1"></i> Abono en Ruta
+                                </span>
                                 {% else %}
                                 <span class="badge" style="color: #16a34a !important; background-color: rgba(22, 163, 74, 0.08) !important; border: 1px solid rgba(22, 163, 74, 0.15) !important;">
                                     <i class="fas fa-coins me-1"></i> Abono Global
@@ -190,7 +194,7 @@
                             
                             <!-- Monto -->
                             <td class="fw-bold text-success text-end">
-                                C${{ reg.monto | cantidad }}
+                                {{ reg.monto | currency }}
                             </td>
                             
                             <!-- Metodo -->
@@ -219,6 +223,13 @@
                                 <a href="{{ url_for('admin.admin_pago_recibo', id_pago=reg.id_registro) }}" 
                                    class="btn btn-sm btn-outline-primary"
                                    title="Imprimir Comprobante"
+                                   data-bs-toggle="tooltip">
+                                    <i class="fas fa-print"></i>
+                                </a>
+                                {% elif reg.tipo_registro == 'abono_ruta' %}
+                                <a href="{{ url_for('admin.admin_abono_recibo', id_abono=reg.id_registro, origen='ruta') }}" 
+                                   class="btn btn-sm btn-outline-info"
+                                   title="Imprimir Comprobante de Ruta"
                                    data-bs-toggle="tooltip">
                                     <i class="fas fa-print"></i>
                                 </a>
@@ -259,8 +270,14 @@ document.addEventListener("DOMContentLoaded", function() {
         });
     }
 
-    // Inicializar DataTable
-    if ($('#dataTable').length) {
+    // Inicializar tooltips de Bootstrap 5
+    var tooltipTriggerList = [].slice.call(document.querySelectorAll('[data-bs-toggle="tooltip"]'));
+    tooltipTriggerList.map(function (tooltipTriggerEl) {
+        return new bootstrap.Tooltip(tooltipTriggerEl);
+    });
+
+    // Inicializar DataTable solo si la librería está cargada
+    if (typeof $ !== 'undefined' && $.fn && $.fn.DataTable && $('#dataTable').length) {
         $('#dataTable').DataTable({
             "order": [[0, "desc"]],
             "language": {

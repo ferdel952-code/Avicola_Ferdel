@@ -273,9 +273,20 @@
 
             fetch("{{ url_for('admin.admin_crear_abono') }}", {
                 method: 'POST',
-                body: formData
+                body: formData,
+                credentials: 'same-origin'
             })
-                .then(response => response.json())
+                .then(async response => {
+                    const contentType = response.headers.get('content-type') || '';
+                    if (!contentType.includes('application/json')) {
+                        throw new Error('La sesión expiró o el servidor devolvió una respuesta inesperada. Recargue la página.');
+                    }
+                    const data = await response.json();
+                    if (!response.ok && data.success !== false) {
+                        throw new Error(data.error || 'Error al procesar el abono.');
+                    }
+                    return data;
+                })
                 .then(data => {
                     if (data.success) {
                         Swal.fire({
@@ -289,7 +300,7 @@
                             cancelButtonText: 'Volver a Cuentas por Cobrar'
                         }).then((result) => {
                             if (result.isConfirmed) {
-                                window.location.href = "{{ url_for('admin.admin_abono_recibo', id_abono=0) }}".replace('0', data.id_abono);
+                                window.location.href = "{{ url_for('admin.admin_abono_recibo', id_abono=0) }}".replace(/\/0$/, '/' + data.id_abono);
                             } else {
                                 window.location.href = "{{ url_for('admin.admin_cuentascobrar') }}";
                             }
@@ -308,8 +319,8 @@
                     console.error('Error:', error);
                     Swal.fire({
                         icon: 'error',
-                        title: 'Error de conexión',
-                        text: 'No se pudo conectar con el servidor.'
+                        title: 'Error al registrar abono',
+                        text: error.message || 'No se pudo conectar con el servidor.'
                     });
                     btnSubmit.disabled = false;
                     btnSubmit.innerHTML = '<i class="bi bi-check-circle me-1"></i> Confirmar y Aplicar Abono';

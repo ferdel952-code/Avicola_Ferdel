@@ -5,6 +5,7 @@ from decimal import Decimal, InvalidOperation
 import json
 import logging
 import re
+from urllib.parse import quote
 from flask import render_template, redirect, url_for, request, flash, jsonify
 from flask_login import current_user
 from config.database import get_db_cursor
@@ -36,6 +37,435 @@ def _fecha_ordenamiento(val):
     if isinstance(val, date):
         return datetime.combine(val, time.min)
     return datetime.min
+
+
+MESES_ES_COMPLETO = {
+    1: 'Enero', 2: 'Febrero', 3: 'Marzo', 4: 'Abril',
+    5: 'Mayo', 6: 'Junio', 7: 'Julio', 8: 'Agosto',
+    9: 'Septiembre', 10: 'Octubre', 11: 'Noviembre', 12: 'Diciembre'
+}
+
+MESES_ES_CORTO = {
+    1: 'Ene', 2: 'Feb', 3: 'Mar', 4: 'Abr',
+    5: 'May', 6: 'Jun', 7: 'Jul', 8: 'Ago',
+    9: 'Sep', 10: 'Oct', 11: 'Nov', 12: 'Dic'
+}
+
+
+def _normalizar_fecha_date(val):
+    """Convierte datetime/date/str ISO a date para comparaciones seguras."""
+    if isinstance(val, datetime):
+        return val.date()
+    if isinstance(val, date):
+        return val
+    if isinstance(val, str):
+        raw = val.strip()[:10]
+        try:
+            return datetime.strptime(raw, '%Y-%m-%d').date()
+        except ValueError:
+            return None
+    return None
+
+
+def _parse_fecha_iso(raw_val):
+    """Valida una fecha YYYY-MM-DD desde query params; retorna str o None."""
+    if not raw_val:
+        return None
+    raw = str(raw_val).strip()
+    try:
+        return datetime.strptime(raw, '%Y-%m-%d').strftime('%Y-%m-%d')
+    except ValueError:
+        return None
+
+
+def _limpiar_telefono_wa(telefono):
+    """Normaliza un teléfono nicaragüense para wa.me sin duplicar el prefijo 505."""
+    digits = re.sub(r'\D+', '', str(telefono or ''))
+    if not digits:
+        return ''
+    if digits.startswith('00505'):
+        digits = digits[2:]
+    elif len(digits) == 8:
+        digits = '505' + digits
+    return digits
+
+
+def _construir_wa_url_estado_cuenta(cliente, cuentas_pendientes, total_abonos_monto, saldo_total, nombre_empresa="FerDel"):
+    """Construye un enlace wa.me limpio con resumen de saldo pendiente, facturas y abonos."""
+    tel_wa = _limpiar_telefono_wa(cliente.get('Telefono'))
+    if not tel_wa:
+        return ''
+
+    nombre_cli = (cliente.get('Nombre') or 'Cliente').strip()
+    lineas = [
+        f"Estimado/a {nombre_cli}, le saludamos cordialmente de {nombre_empresa}.",
+        f"Le compartimos el resumen de su estado de cuenta al {datetime.now().strftime('%d/%m/%Y')}:",
+        f"- Saldo pendiente total: C$ {float(saldo_total or 0):,.2f}",
+        f"- Facturas pendientes: {len(cuentas_pendientes)}",
+        f"- Total abonado registrado: C$ {float(total_abonos_monto or 0):,.2f}",
+    ]
+    if cuentas_pendientes:
+        lineas.append("Detalle de facturas pendientes:")
+        for c in cuentas_pendientes[:8]:
+            doc = c.get('Num_Documento') or f"CXC-{c.get('ID_Movimiento', '')}"
+            saldo_doc = float(c.get('Saldo_Pendiente') or 0)
+            est = c.get('Estado_Efectivo') or c.get('Estado') or 'Pendiente'
+            lineas.append(f"  * {doc}: C$ {saldo_doc:,.2f} ({est})")
+        if len(cuentas_pendientes) > 8:
+            lineas.append(f"  ... y {len(cuentas_pendientes) - 8} factura(s) adicional(es).")
+    lineas.append("Quedamos a su disposicion para cualquier consulta.")
+
+    mensaje = "\n".join(lineas)
+    return f"https://wa.me/{tel_wa}?text={quote(mensaje)}"
+
+
+def _obtener_datos_estado_cuenta_cliente(
+    cursor,
+    id_cliente,
+    id_empresa,
+    fecha_inicio=None,
+    fecha_fin=None,
+    limit_abonos=None,
+    limit_saldadas=None
+):
+    """
+    Obtiene de forma unificada y consistente los datos de estado de cuenta de un cliente:
+    empresa, ficha del cliente, facturas pendientes (incluyendo monto abonado y mora real),
+    cuentas saldadas, aging correcto e historial consolidado de abonos (ruta + oficina + directo CxC).
+    """
+    cursor.execute("""
+        SELECT ID_Empresa, Nombre_Empresa, RUC, Telefono, Direccion
+        FROM empresa
+        WHERE ID_Empresa = %s
+        LIMIT 1
+    """, (id_empresa,))
+    empresa = cursor.fetchone() or {'Nombre_Empresa': 'FERDEL'}
+
+    # 1. Datos básicos del cliente (sin GROUP BY innecesario ni ONLY_FULL_GROUP_BY)
+    cursor.execute("""
+        SELECT c.*, r.Nombre_Ruta
+        FROM clientes c
+        LEFT JOIN rutas r ON c.ID_Ruta = r.ID_Ruta
+        WHERE c.ID_Cliente = %s AND c.ID_Empresa = %s
+        LIMIT 1
+    """, (id_cliente, id_empresa))
+    cliente = cursor.fetchone()
+    if not cliente:
+        return None
+
+    hoy = date.today()
+
+    # 2. Cuentas por cobrar pendientes (incluye Parcial y filtra por empresa y saldo > 0)
+    cursor.execute("""
+        SELECT
+            cxc.ID_Movimiento,
+            cxc.Num_Documento,
+            cxc.Fecha,
+            cxc.Fecha_Vencimiento,
+            COALESCE(cxc.Monto_Movimiento, 0) AS Monto_Movimiento,
+            COALESCE(cxc.Saldo_Pendiente, 0) AS Saldo_Pendiente,
+            GREATEST(0, COALESCE(cxc.Monto_Movimiento, 0) - COALESCE(cxc.Saldo_Pendiente, 0)) AS Monto_Abonado,
+            cxc.Estado,
+            cxc.Observacion,
+            DATEDIFF(CURDATE(), cxc.Fecha_Vencimiento) AS Dias_Vencido
+        FROM cuentas_por_cobrar cxc
+        WHERE cxc.ID_Cliente = %s
+          AND cxc.ID_Empresa = %s
+          AND cxc.Estado IN ('Pendiente', 'Parcial', 'Vencida')
+          AND COALESCE(cxc.Saldo_Pendiente, 0) > 0
+        ORDER BY
+            CASE WHEN cxc.Fecha_Vencimiento IS NULL THEN 1 ELSE 0 END ASC,
+            cxc.Fecha_Vencimiento ASC,
+            cxc.ID_Movimiento ASC
+    """, (id_cliente, id_empresa))
+    cuentas_pendientes = cursor.fetchall() or []
+
+    facturas_vencidas_count = 0
+    monto_vencido = 0.0
+    saldo_documentado = 0.0
+    total_facturado_pendiente = 0.0
+    total_abonado_a_pendientes = 0.0
+
+    for cuenta in cuentas_pendientes:
+        monto_orig = float(cuenta.get('Monto_Movimiento') or 0)
+        saldo_pend = float(cuenta.get('Saldo_Pendiente') or 0)
+        monto_abon = float(cuenta.get('Monto_Abonado') or 0)
+        cuenta['Monto_Movimiento'] = monto_orig
+        cuenta['Saldo_Pendiente'] = saldo_pend
+        cuenta['Monto_Abonado'] = monto_abon
+
+        saldo_documentado += saldo_pend
+        total_facturado_pendiente += monto_orig
+        total_abonado_a_pendientes += monto_abon
+
+        dias_raw = cuenta.get('Dias_Vencido')
+        fecha_venc = _normalizar_fecha_date(cuenta.get('Fecha_Vencimiento'))
+        if dias_raw is None and fecha_venc is not None:
+            dias_raw = (hoy - fecha_venc).days
+        dias_vencido = int(dias_raw) if dias_raw is not None else 0
+        cuenta['Dias_Vencido'] = max(0, dias_vencido)
+
+        esta_vencida = (cuenta.get('Estado') == 'Vencida') or (dias_vencido > 0)
+        cuenta['Esta_Vencida'] = esta_vencida
+
+        if esta_vencida:
+            facturas_vencidas_count += 1
+            monto_vencido += saldo_pend
+            cuenta['Estado_Efectivo'] = 'Vencida'
+            cuenta['Color_Estado'] = 'danger'
+        else:
+            por_vencer_7d = fecha_venc is not None and 0 <= (fecha_venc - hoy).days <= 7
+            if cuenta.get('Estado') == 'Parcial' or monto_abon > 0.01:
+                cuenta['Estado_Efectivo'] = 'Parcial'
+                cuenta['Color_Estado'] = 'warning' if por_vencer_7d else 'info'
+            else:
+                cuenta['Estado_Efectivo'] = 'Pendiente'
+                cuenta['Color_Estado'] = 'warning' if por_vencer_7d else 'success'
+
+    # 2.1 Cuentas por cobrar ya saldadas/pagadas
+    saldadas_sql = """
+        SELECT
+            cxc.ID_Movimiento,
+            cxc.Num_Documento,
+            cxc.Fecha,
+            cxc.Fecha_Vencimiento,
+            COALESCE(cxc.Monto_Movimiento, 0) AS Monto_Movimiento,
+            COALESCE(cxc.Saldo_Pendiente, 0) AS Saldo_Pendiente,
+            cxc.Estado,
+            cxc.Observacion
+        FROM cuentas_por_cobrar cxc
+        WHERE cxc.ID_Cliente = %s
+          AND cxc.ID_Empresa = %s
+          AND cxc.Estado IN ('Pagada', 'Cancelada', 'Saldada')
+    """
+    saldadas_params = [id_cliente, id_empresa]
+    if fecha_inicio:
+        saldadas_sql += " AND DATE(cxc.Fecha) >= %s"
+        saldadas_params.append(fecha_inicio)
+    if fecha_fin:
+        saldadas_sql += " AND DATE(cxc.Fecha) <= %s"
+        saldadas_params.append(fecha_fin)
+    saldadas_sql += " ORDER BY cxc.Fecha DESC, cxc.ID_Movimiento DESC"
+    if limit_saldadas:
+        saldadas_sql += f" LIMIT {int(limit_saldadas)}"
+    cursor.execute(saldadas_sql, tuple(saldadas_params))
+    cuentas_saldadas = cursor.fetchall() or []
+    for cs in cuentas_saldadas:
+        cs['Monto_Movimiento'] = float(cs.get('Monto_Movimiento') or 0)
+        cs['Saldo_Pendiente'] = float(cs.get('Saldo_Pendiente') or 0)
+
+    # 3. Antigüedad de saldos (Aging) consistente con empresa, estado Parcial y Sin Vencimiento
+    cursor.execute("""
+        SELECT
+            COALESCE(SUM(CASE
+                WHEN cxc.Fecha_Vencimiento IS NOT NULL AND cxc.Fecha_Vencimiento < CURDATE()
+                THEN cxc.Saldo_Pendiente ELSE 0 END), 0) AS Vencido,
+            COALESCE(SUM(CASE
+                WHEN cxc.Fecha_Vencimiento BETWEEN CURDATE() AND DATE_ADD(CURDATE(), INTERVAL 30 DAY)
+                THEN cxc.Saldo_Pendiente ELSE 0 END), 0) AS Rango_0_30,
+            COALESCE(SUM(CASE
+                WHEN cxc.Fecha_Vencimiento BETWEEN DATE_ADD(CURDATE(), INTERVAL 31 DAY) AND DATE_ADD(CURDATE(), INTERVAL 60 DAY)
+                THEN cxc.Saldo_Pendiente ELSE 0 END), 0) AS Rango_31_60,
+            COALESCE(SUM(CASE
+                WHEN cxc.Fecha_Vencimiento BETWEEN DATE_ADD(CURDATE(), INTERVAL 61 DAY) AND DATE_ADD(CURDATE(), INTERVAL 90 DAY)
+                THEN cxc.Saldo_Pendiente ELSE 0 END), 0) AS Rango_61_90,
+            COALESCE(SUM(CASE
+                WHEN cxc.Fecha_Vencimiento > DATE_ADD(CURDATE(), INTERVAL 90 DAY)
+                THEN cxc.Saldo_Pendiente ELSE 0 END), 0) AS Mas_90,
+            COALESCE(SUM(CASE
+                WHEN cxc.Fecha_Vencimiento IS NULL
+                THEN cxc.Saldo_Pendiente ELSE 0 END), 0) AS Sin_Vencimiento
+        FROM cuentas_por_cobrar cxc
+        WHERE cxc.ID_Cliente = %s
+          AND cxc.ID_Empresa = %s
+          AND cxc.Estado IN ('Pendiente', 'Parcial', 'Vencida')
+          AND COALESCE(cxc.Saldo_Pendiente, 0) > 0
+    """, (id_cliente, id_empresa))
+    aging_row = cursor.fetchone() or {}
+    aging = {
+        'Vencido': float(aging_row.get('Vencido') or 0),
+        'Rango_0_30': float(aging_row.get('Rango_0_30') or 0),
+        'Rango_31_60': float(aging_row.get('Rango_31_60') or 0),
+        'Rango_61_90': float(aging_row.get('Rango_61_90') or 0),
+        'Mas_90': float(aging_row.get('Mas_90') or 0),
+        'Sin_Vencimiento': float(aging_row.get('Sin_Vencimiento') or 0),
+    }
+
+    # 4. Historial unificado de abonos (Ruta + Oficina/General/Cruce/Ajuste + Pagos Directos CxC sin duplicar cruces)
+    filtro_ad = ""
+    params_ad = [id_cliente]
+    if fecha_inicio:
+        filtro_ad += " AND DATE(ad.Fecha) >= %s"
+        params_ad.append(fecha_inicio)
+    if fecha_fin:
+        filtro_ad += " AND DATE(ad.Fecha) <= %s"
+        params_ad.append(fecha_fin)
+
+    filtro_ag = ""
+    params_ag = [id_cliente]
+    if fecha_inicio:
+        filtro_ag += " AND DATE(ag.Fecha) >= %s"
+        params_ag.append(fecha_inicio)
+    if fecha_fin:
+        filtro_ag += " AND DATE(ag.Fecha) <= %s"
+        params_ag.append(fecha_fin)
+
+    filtro_pc = ""
+    params_pc = [id_cliente, id_empresa]
+    if fecha_inicio:
+        filtro_pc += " AND DATE(pc.Fecha) >= %s"
+        params_pc.append(fecha_inicio)
+    if fecha_fin:
+        filtro_pc += " AND DATE(pc.Fecha) <= %s"
+        params_pc.append(fecha_fin)
+
+    cursor.execute(f"""
+        SELECT * FROM (
+            SELECT
+                ad.ID_Detalle AS ID_Registro,
+                COALESCE(ad.Monto_Aplicado, 0) AS Monto_Aplicado,
+                ad.Fecha,
+                ad.Saldo_Anterior,
+                ad.Saldo_Nuevo,
+                COALESCE(mp.Nombre, 'Efectivo') AS Metodo_Pago,
+                u.NombreUsuario AS Vendedor,
+                r.Nombre_Ruta AS Ruta,
+                cxc.Num_Documento AS Documento,
+                'Ruta' AS Origen,
+                NULL AS Referencia
+            FROM abonos_detalle ad
+            LEFT JOIN movimientos_caja_ruta mcr ON ad.ID_Movimiento_Caja = mcr.ID_Movimiento
+            LEFT JOIN metodos_pago mp ON ad.ID_MetodoPago = mp.ID_MetodoPago
+            LEFT JOIN usuarios u ON ad.ID_Usuario = u.ID_Usuario
+            LEFT JOIN asignacion_vendedores av ON ad.ID_Asignacion = av.ID_Asignacion
+            LEFT JOIN rutas r ON av.ID_Ruta = r.ID_Ruta
+            LEFT JOIN cuentas_por_cobrar cxc ON ad.ID_CuentaCobrar = cxc.ID_Movimiento
+            WHERE ad.ID_Cliente = %s
+              AND (ad.ID_Movimiento_Caja IS NULL OR mcr.Estado = 'ACTIVO')
+              {filtro_ad}
+
+            UNION ALL
+
+            SELECT
+                ag.ID_Detalle AS ID_Registro,
+                COALESCE(ag.Monto_Aplicado, 0) AS Monto_Aplicado,
+                ag.Fecha,
+                ag.Saldo_Anterior,
+                ag.Saldo_Nuevo,
+                COALESCE(mp.Nombre, 'Efectivo') AS Metodo_Pago,
+                u.NombreUsuario AS Vendedor,
+                NULL AS Ruta,
+                cxc.Num_Documento AS Documento,
+                CASE
+                    WHEN COALESCE(ag.caja_movimientos, '') LIKE '%%Cruce%%'
+                         OR COALESCE(mp.Nombre, '') LIKE '%%Cruce%%' THEN 'Cruce de Cuentas'
+                    WHEN COALESCE(ag.caja_movimientos, '') = 'AJUSTE_SALDO'
+                         OR COALESCE(mp.Nombre, '') LIKE '%%Ajuste%%' THEN 'Ajuste de Saldo'
+                    ELSE 'Oficina / General'
+                END AS Origen,
+                ag.caja_movimientos AS Referencia
+            FROM abonos_general ag
+            LEFT JOIN metodos_pago mp ON ag.ID_MetodoPago = mp.ID_MetodoPago
+            LEFT JOIN usuarios u ON ag.ID_Usuario = u.ID_Usuario
+            LEFT JOIN cuentas_por_cobrar cxc ON ag.ID_CuentaCobrar = cxc.ID_Movimiento
+            WHERE ag.ID_Cliente = %s
+              {filtro_ag}
+
+            UNION ALL
+
+            SELECT
+                pc.ID_Pago AS ID_Registro,
+                COALESCE(pc.Monto, 0) AS Monto_Aplicado,
+                pc.Fecha,
+                NULL AS Saldo_Anterior,
+                NULL AS Saldo_Nuevo,
+                COALESCE(mp.Nombre, 'Efectivo') AS Metodo_Pago,
+                u.NombreUsuario AS Vendedor,
+                NULL AS Ruta,
+                cxc.Num_Documento AS Documento,
+                'Directo CxC' AS Origen,
+                COALESCE(NULLIF(pc.Comentarios, ''), pc.Detalles_Metodo) AS Referencia
+            FROM pagos_cuentascobrar pc
+            INNER JOIN cuentas_por_cobrar cxc ON pc.ID_Movimiento = cxc.ID_Movimiento
+            LEFT JOIN metodos_pago mp ON pc.ID_MetodoPago = mp.ID_MetodoPago
+            LEFT JOIN usuarios u ON pc.ID_Usuario_Creacion = u.ID_Usuario
+            WHERE cxc.ID_Cliente = %s
+              AND cxc.ID_Empresa = %s
+              AND cxc.Estado != 'Anulada'
+              AND COALESCE(pc.Detalles_Metodo, '') NOT LIKE '%%Cruce de Cuentas%%'
+              AND COALESCE(pc.Comentarios, '') NOT LIKE '%%Cruce de Cuentas%%'
+              {filtro_pc}
+        ) AS todos_abonos
+        ORDER BY Fecha DESC, ID_Registro DESC
+    """, tuple(params_ad + params_ag + params_pc))
+
+    todos_abonos = cursor.fetchall() or []
+    for ab in todos_abonos:
+        ab['Monto_Aplicado'] = float(ab.get('Monto_Aplicado') or 0)
+        ab['Saldo_Anterior'] = float(ab['Saldo_Anterior']) if ab.get('Saldo_Anterior') is not None else None
+        ab['Saldo_Nuevo'] = float(ab['Saldo_Nuevo']) if ab.get('Saldo_Nuevo') is not None else None
+
+    total_abonos_count = len(todos_abonos)
+    total_abonos_monto = sum(a['Monto_Aplicado'] for a in todos_abonos)
+    historial_abonos = todos_abonos[:int(limit_abonos)] if limit_abonos else todos_abonos
+    total_abonos_monto_mostrados = sum(a['Monto_Aplicado'] for a in historial_abonos)
+    ultimo_abono = todos_abonos[0] if todos_abonos else None
+
+    # 5. Estado crediticio y conciliación de saldo
+    saldo_total = float(cliente.get('Saldo_Pendiente_Total') or 0)
+    saldo_sin_documento = max(0.0, saldo_total - saldo_documentado)
+    if saldo_sin_documento <= 0.01:
+        saldo_sin_documento = 0.0
+
+    if saldo_total <= 0.001 and len(cuentas_pendientes) == 0:
+        estado_crediticio = 'AL DÍA'
+        color_crediticio = 'success'
+    elif facturas_vencidas_count > 0 or monto_vencido > 0.01:
+        estado_crediticio = 'EN MORA / VENCIDO'
+        color_crediticio = 'danger'
+    elif len(cuentas_pendientes) > 0 or saldo_total > 0.01:
+        estado_crediticio = 'PENDIENTE AL CORRIENTE'
+        color_crediticio = 'warning'
+    else:
+        estado_crediticio = 'SIN DEUDA'
+        color_crediticio = 'info'
+
+    resumen = {
+        'total_facturas_pendientes': len(cuentas_pendientes),
+        'facturas_vencidas': facturas_vencidas_count,
+        'saldo_total': saldo_total,
+        'saldo_documentado': saldo_documentado,
+        'saldo_sin_documento': saldo_sin_documento,
+        'total_facturado_pendiente': total_facturado_pendiente,
+        'total_abonado_a_pendientes': total_abonado_a_pendientes,
+        'monto_vencido': monto_vencido,
+        'total_abonos_monto': total_abonos_monto,
+        'total_abonos_monto_mostrados': total_abonos_monto_mostrados,
+        'total_abonos_count': total_abonos_count,
+        'abonos_mostrados_count': len(historial_abonos),
+        'estado_crediticio': estado_crediticio,
+        'color_crediticio': color_crediticio,
+    }
+
+    wa_url = _construir_wa_url_estado_cuenta(
+        cliente=cliente,
+        cuentas_pendientes=cuentas_pendientes,
+        total_abonos_monto=total_abonos_monto,
+        saldo_total=saldo_total,
+        nombre_empresa=empresa.get('Nombre_Empresa') or 'FerDel'
+    )
+
+    return {
+        'empresa': empresa,
+        'cliente': cliente,
+        'cuentas_pendientes': cuentas_pendientes,
+        'cuentas_saldadas': cuentas_saldadas,
+        'aging': aging,
+        'historial_abonos': historial_abonos,
+        'ultimo_abono': ultimo_abono,
+        'resumen': resumen,
+        'wa_url': wa_url,
+    }
 
 
 @admin_bp.route('/admin/catalog/client/clientes', methods=['GET'])
@@ -454,6 +884,17 @@ def admin_editar_cliente(id):
                 flash("Cliente no encontrado.", "danger")
                 return redirect(url_for("admin.admin_clientes"))
 
+            return_to = (request.form.get("return_to") or "").strip().lower()
+
+            def _error_response(msg, category="danger"):
+                flash(msg, category)
+                if return_to == "detalle":
+                    return redirect(url_for("admin.admin_detalle_cliente", id=id))
+                return render_template(
+                    "admin/catalog/client/editar_clientes.html",
+                    cliente=cliente, rutas=rutas, productos=productos, proveedores=proveedores
+                )
+
             nombre = (request.form.get("nombre") or "").strip()
             telefono = (request.form.get("telefono") or "").strip()
             direccion = (request.form.get("direccion") or "").strip()
@@ -472,11 +913,7 @@ def admin_editar_cliente(id):
             saldo_pendiente_total_raw = (request.form.get("saldo_pendiente_total") or "").strip()
 
             if not nombre:
-                flash("El nombre del cliente es obligatorio.", "danger")
-                return render_template(
-                    "admin/catalog/client/editar_clientes.html",
-                    cliente=cliente, rutas=rutas, productos=productos, proveedores=proveedores
-                )
+                return _error_response("El nombre del cliente es obligatorio.")
 
             if estado not in ['ACTIVO', 'INACTIVO']:
                 estado = 'ACTIVO'
@@ -498,11 +935,7 @@ def admin_editar_cliente(id):
 
             saldo_anticipos_dec, err_ant = _parse_non_negative_decimal(saldo_anticipos, "El saldo de anticipos")
             if err_ant:
-                flash(err_ant, "danger")
-                return render_template(
-                    "admin/catalog/client/editar_clientes.html",
-                    cliente=cliente, rutas=rutas, productos=productos, proveedores=proveedores
-                )
+                return _error_response(err_ant)
             saldo_anticipos = saldo_anticipos_dec
 
             try:
@@ -541,11 +974,7 @@ def admin_editar_cliente(id):
                         (id_ruta, id_empresa)
                     )
                     if not cursor.fetchone():
-                        flash("La ruta seleccionada no es válida o está inactiva.", "danger")
-                        return render_template(
-                            "admin/catalog/client/editar_clientes.html",
-                            cliente=cliente, rutas=rutas, productos=productos, proveedores=proveedores
-                        )
+                        return _error_response("La ruta seleccionada no es válida o está inactiva.")
             else:
                 id_ruta = None
 
@@ -556,27 +985,15 @@ def admin_editar_cliente(id):
                     (producto_anticipado, id_empresa)
                 )
                 if not cursor.fetchone():
-                    flash("El producto anticipado seleccionado no es válido.", "danger")
-                    return render_template(
-                        "admin/catalog/client/editar_clientes.html",
-                        cliente=cliente, rutas=rutas, productos=productos, proveedores=proveedores
-                    )
+                    return _error_response("El producto anticipado seleccionado no es válido.")
 
             if anticipo_activo == 1:
                 if limite_anticipo_cajas == 0 and saldo_anticipos == 0 and not producto_anticipado:
-                    flash("Si activa anticipos, debe configurar al menos: límite de cajas, saldo o producto anticipado.", "danger")
-                    return render_template(
-                        "admin/catalog/client/editar_clientes.html",
-                        cliente=cliente, rutas=rutas, productos=productos, proveedores=proveedores
-                    )
+                    return _error_response("Si activa anticipos, debe configurar al menos: límite de cajas, saldo o producto anticipado.")
 
             if ruc_cedula and estado == 'ACTIVO':
                 if not re.search(r'[A-Za-z]', ruc_cedula):
-                    flash("El RUC/Cédula debe contener al menos una letra", "danger")
-                    return render_template(
-                        "admin/catalog/client/editar_clientes.html",
-                        cliente=cliente, rutas=rutas, productos=productos, proveedores=proveedores
-                    )
+                    return _error_response("El RUC/Cédula debe contener al menos una letra")
 
                 clean_ruc = ruc_cedula.replace("-", "").replace(" ", "")
                 cursor.execute(
@@ -588,22 +1005,14 @@ def admin_editar_cliente(id):
                     (clean_ruc, id, id_empresa)
                 )
                 if cursor.fetchone():
-                    flash("Ya existe otro cliente activo con este RUC/Cédula", "danger")
-                    return render_template(
-                        "admin/catalog/client/editar_clientes.html",
-                        cliente=cliente, rutas=rutas, productos=productos, proveedores=proveedores
-                    )
+                    return _error_response("Ya existe otro cliente activo con este RUC/Cédula")
 
             saldo_pendiente_total, err_saldo = _parse_non_negative_decimal(
                 saldo_pendiente_total_raw,
                 "El saldo pendiente total"
             )
             if err_saldo:
-                flash(err_saldo, "danger")
-                return render_template(
-                    "admin/catalog/client/editar_clientes.html",
-                    cliente=cliente, rutas=rutas, productos=productos, proveedores=proveedores
-                )
+                return _error_response(err_saldo)
 
             if id_proveedor_vinculado:
                 try:
@@ -656,6 +1065,34 @@ def admin_editar_cliente(id):
                   producto_anticipado, cajas_consumidas, saldo_pendiente_total,
                   id_proveedor_vinculado, id, id_empresa))
 
+            # Si el saldo editado es menor a la suma de facturas activas en CxC,
+            # descontar la diferencia en cascada FIFO como 'Ajuste de Saldo' (sin afectar caja)
+            try:
+                from helpers.ajuste_saldo import aplicar_ajuste_saldo_fifo
+                res_ajuste = aplicar_ajuste_saldo_fifo(
+                    cursor,
+                    id_cliente=id,
+                    id_empresa=id_empresa,
+                    id_usuario=id_usuario,
+                    nuevo_saldo_objetivo=saldo_pendiente_total
+                )
+                if res_ajuste.get('aplicado'):
+                    cursor.execute("""
+                        UPDATE clientes
+                        SET Saldo_Pendiente_Total = %s,
+                            Fecha_Ultimo_Movimiento = NOW()
+                        WHERE ID_Cliente = %s AND ID_Empresa = %s
+                    """, (res_ajuste['saldo_cxc_final'], id, id_empresa))
+                    flash(
+                        f"🔧 Ajuste de saldo aplicado automáticamente por C${res_ajuste['monto_ajustado']:,.2f} "
+                        f"en {res_ajuste['facturas_afectadas']} factura(s) "
+                        f"({res_ajuste['facturas_canceladas']} cancelada(s)), sin afectar caja.",
+                        "info"
+                    )
+            except Exception:
+                logger.exception("Error aplicando ajuste FIFO al editar cliente %s", id)
+                raise
+
             # Sincronización bidireccional 1:1 en tabla proveedores
             id_proveedor_antiguo = cliente.get('ID_Proveedor_Vinculado')
             if id_proveedor_antiguo and id_proveedor_antiguo != id_proveedor_vinculado:
@@ -689,11 +1126,15 @@ def admin_editar_cliente(id):
 
         accion = "actualizado" if estado == 'ACTIVO' else "desactivado"
         flash(f"Cliente {accion} correctamente.", "success")
+        if return_to == "detalle":
+            return redirect(url_for("admin.admin_detalle_cliente", id=id))
         return redirect(url_for("admin.admin_clientes"))
 
     except Exception:
         logger.exception("Error en edición de cliente %s", id)
         flash("Error al procesar la solicitud", "danger")
+        if (request.form.get("return_to") or "").strip().lower() == "detalle":
+            return redirect(url_for("admin.admin_detalle_cliente", id=id))
         return redirect(url_for("admin.admin_clientes"))
 
 
@@ -739,75 +1180,53 @@ def admin_eliminar_cliente(id):
 def admin_detalle_cliente(id):
     try:
         id_empresa = get_empresa_id()
+        hoy = date.today()
 
         with get_db_cursor(commit=False) as cursor:
-            # 1. Datos básicos del cliente
-            cursor.execute("""
-                SELECT c.*,
-                       r.Nombre_Ruta,
-                       COUNT(DISTINCT cxc.ID_Movimiento) AS total_facturas_pendientes
-                FROM clientes c
-                LEFT JOIN rutas r ON c.ID_Ruta = r.ID_Ruta
-                LEFT JOIN cuentas_por_cobrar cxc ON c.ID_Cliente = cxc.ID_Cliente
-                    AND cxc.Estado IN ('Pendiente', 'Vencida')
-                WHERE c.ID_Cliente = %s AND c.ID_Empresa = %s
-                GROUP BY c.ID_Cliente
-            """, (id, id_empresa))
-
-            cliente = cursor.fetchone()
-
-            if not cliente:
+            estado_data = _obtener_datos_estado_cuenta_cliente(
+                cursor,
+                id_cliente=id,
+                id_empresa=id_empresa,
+                limit_abonos=100,
+                limit_saldadas=40
+            )
+            if not estado_data:
                 flash("Cliente no encontrado", "danger")
                 return redirect(url_for("admin.admin_clientes"))
 
-            # 2. Cuentas por cobrar pendientes
+            cliente = estado_data['cliente']
+            cuentas_pendientes = estado_data['cuentas_pendientes']
+            cuentas_saldadas = estado_data['cuentas_saldadas']
+            aging = estado_data['aging']
+            historial_abonos = estado_data['historial_abonos']
+            ultimo_abono = estado_data['ultimo_abono']
+            resumen_cxc = estado_data['resumen']
+            wa_url = estado_data['wa_url']
+
+            # Catálogos necesarios para el Modal de Edición Rápida (evita pérdida de datos al guardar)
             cursor.execute("""
-                SELECT
-                    cxc.ID_Movimiento,
-                    cxc.Num_Documento,
-                    cxc.Fecha,
-                    cxc.Fecha_Vencimiento,
-                    cxc.Monto_Movimiento,
-                    cxc.Saldo_Pendiente,
-                    cxc.Estado,
-                    cxc.Observacion,
-                    DATEDIFF(CURDATE(), cxc.Fecha_Vencimiento) AS Dias_Vencido,
-                    CASE
-                        WHEN cxc.Estado = 'Vencida' THEN 'danger'
-                        WHEN cxc.Estado = 'Pendiente' AND cxc.Fecha_Vencimiento BETWEEN CURDATE() AND DATE_ADD(CURDATE(), INTERVAL 7 DAY) THEN 'warning'
-                        WHEN cxc.Estado = 'Pendiente' THEN 'success'
-                        ELSE 'secondary'
-                    END AS Color_Estado
-                FROM cuentas_por_cobrar cxc
-                WHERE cxc.ID_Cliente = %s
-                  AND cxc.Estado IN ('Pendiente', 'Vencida')
-                ORDER BY cxc.Fecha_Vencimiento ASC
-            """, (id,))
+                SELECT ID_Ruta, Nombre_Ruta
+                FROM rutas
+                WHERE ID_Empresa = %s AND Estado = 'Activa'
+                ORDER BY Nombre_Ruta
+            """, (id_empresa,))
+            rutas = cursor.fetchall() or []
 
-            cuentas_pendientes = cursor.fetchall()
-
-            for cuenta in cuentas_pendientes:
-                if cuenta.get('Dias_Vencido') is None:
-                    cuenta['Dias_Vencido'] = 0
-
-            # 2.1 Cuentas por cobrar ya saldadas/pagadas
             cursor.execute("""
-                SELECT
-                    cxc.ID_Movimiento,
-                    cxc.Num_Documento,
-                    cxc.Fecha,
-                    cxc.Fecha_Vencimiento,
-                    cxc.Monto_Movimiento,
-                    cxc.Saldo_Pendiente,
-                    cxc.Estado,
-                    cxc.Observacion
-                FROM cuentas_por_cobrar cxc
-                WHERE cxc.ID_Cliente = %s
-                  AND cxc.Estado IN ('Pagada', 'Cancelada', 'Saldada')
-                ORDER BY cxc.Fecha DESC
-                LIMIT 40
-            """, (id,))
-            cuentas_saldadas = cursor.fetchall()
+                SELECT ID_Producto, Descripcion AS Nombre, COD_Producto
+                FROM productos
+                WHERE ID_Empresa = %s AND Estado = 'Activo'
+                ORDER BY Descripcion
+            """, (id_empresa,))
+            productos = cursor.fetchall() or []
+
+            cursor.execute("""
+                SELECT ID_Proveedor, Nombre, RUC_CEDULA, Saldo_Pendiente
+                FROM proveedores
+                WHERE ID_Empresa = %s AND Estado = 'ACTIVO'
+                ORDER BY Nombre
+            """, (id_empresa,))
+            proveedores = cursor.fetchall() or []
 
             # 3. Facturas (facturacion normal)
             cursor.execute("""
@@ -835,7 +1254,7 @@ def admin_detalle_cliente(id):
                 LIMIT 50
             """, (id, id_empresa))
 
-            facturas_normales = cursor.fetchall()
+            facturas_normales = cursor.fetchall() or []
 
             # 4. Facturas (facturacion ruta)
             cursor.execute("""
@@ -863,46 +1282,20 @@ def admin_detalle_cliente(id):
                 LIMIT 50
             """, (id, id_empresa))
 
-            facturas_ruta = cursor.fetchall()
+            facturas_ruta = cursor.fetchall() or []
 
             # Combinar y ordenar las facturas usando datetime.min (sin mezclar date y datetime)
             ultimas_facturas = list(facturas_normales) + list(facturas_ruta)
             ultimas_facturas.sort(key=lambda x: _fecha_ordenamiento(x.get('Fecha')), reverse=True)
             ultimas_facturas = ultimas_facturas[:50]
-
-            # 5. Antigüedad de saldos (Aging)
-            cursor.execute("""
-                SELECT
-                    COALESCE(SUM(CASE
-                        WHEN cxc.Fecha_Vencimiento BETWEEN CURDATE() AND DATE_ADD(CURDATE(), INTERVAL 30 DAY)
-                        THEN cxc.Saldo_Pendiente ELSE 0 END), 0) AS Rango_0_30,
-                    COALESCE(SUM(CASE
-                        WHEN cxc.Fecha_Vencimiento BETWEEN DATE_ADD(CURDATE(), INTERVAL 31 DAY) AND DATE_ADD(CURDATE(), INTERVAL 60 DAY)
-                        THEN cxc.Saldo_Pendiente ELSE 0 END), 0) AS Rango_31_60,
-                    COALESCE(SUM(CASE
-                        WHEN cxc.Fecha_Vencimiento BETWEEN DATE_ADD(CURDATE(), INTERVAL 61 DAY) AND DATE_ADD(CURDATE(), INTERVAL 90 DAY)
-                        THEN cxc.Saldo_Pendiente ELSE 0 END), 0) AS Rango_61_90,
-                    COALESCE(SUM(CASE
-                        WHEN cxc.Fecha_Vencimiento < CURDATE()
-                        THEN cxc.Saldo_Pendiente ELSE 0 END), 0) AS Vencido,
-                    COALESCE(SUM(CASE
-                        WHEN cxc.Fecha_Vencimiento > DATE_ADD(CURDATE(), INTERVAL 90 DAY)
-                        THEN cxc.Saldo_Pendiente ELSE 0 END), 0) AS Mas_90
-                FROM cuentas_por_cobrar cxc
-                WHERE cxc.ID_Cliente = %s
-                  AND cxc.Estado IN ('Pendiente', 'Vencida')
-            """, (id,))
-
-            aging = cursor.fetchone()
-            if not aging:
-                aging = {'Rango_0_30': 0, 'Rango_31_60': 0, 'Rango_61_90': 0, 'Vencido': 0, 'Mas_90': 0}
+            for fac in ultimas_facturas:
+                fac['Total_Factura'] = float(fac.get('Total_Factura') or 0)
 
             # 6. Ventas por mes (facturacion normal)
             cursor.execute("""
                 SELECT
                     YEAR(f.Fecha_Creacion) AS Anio,
                     MONTH(f.Fecha_Creacion) AS Numero_Mes,
-                    MONTHNAME(f.Fecha_Creacion) AS Nombre_Mes,
                     COUNT(DISTINCT f.ID_Factura) AS Cantidad_Facturas,
                     COUNT(DISTINCT CASE WHEN f.Credito_Contado = 0 THEN f.ID_Factura END) AS Cantidad_Contado,
                     COUNT(DISTINCT CASE WHEN f.Credito_Contado = 1 THEN f.ID_Factura END) AS Cantidad_Credito,
@@ -916,18 +1309,17 @@ def admin_detalle_cliente(id):
                 WHERE f.IDCliente = %s
                   AND f.ID_Empresa = %s
                   AND f.Estado = 'Activa'
-                GROUP BY YEAR(f.Fecha_Creacion), MONTH(f.Fecha_Creacion), MONTHNAME(f.Fecha_Creacion)
+                GROUP BY YEAR(f.Fecha_Creacion), MONTH(f.Fecha_Creacion)
                 ORDER BY YEAR(f.Fecha_Creacion) DESC, MONTH(f.Fecha_Creacion) DESC
             """, (id, id_empresa))
 
-            ventas_normales = cursor.fetchall()
+            ventas_normales = cursor.fetchall() or []
 
             # 7. Ventas por mes (facturacion ruta)
             cursor.execute("""
                 SELECT
                     YEAR(fr.Fecha_Creacion) AS Anio,
                     MONTH(fr.Fecha_Creacion) AS Numero_Mes,
-                    MONTHNAME(fr.Fecha_Creacion) AS Nombre_Mes,
                     COUNT(DISTINCT fr.ID_FacturaRuta) AS Cantidad_Facturas,
                     COUNT(DISTINCT CASE WHEN fr.Credito_Contado = 1 THEN fr.ID_FacturaRuta END) AS Cantidad_Contado,
                     COUNT(DISTINCT CASE WHEN fr.Credito_Contado = 2 THEN fr.ID_FacturaRuta END) AS Cantidad_Credito,
@@ -941,55 +1333,41 @@ def admin_detalle_cliente(id):
                 WHERE fr.ID_Cliente = %s
                   AND fr.ID_Empresa = %s
                   AND fr.Estado = 'Activa'
-                GROUP BY YEAR(fr.Fecha_Creacion), MONTH(fr.Fecha_Creacion), MONTHNAME(fr.Fecha_Creacion)
+                GROUP BY YEAR(fr.Fecha_Creacion), MONTH(fr.Fecha_Creacion)
                 ORDER BY YEAR(fr.Fecha_Creacion) DESC, MONTH(fr.Fecha_Creacion) DESC
             """, (id, id_empresa))
 
-            ventas_ruta = cursor.fetchall()
+            ventas_ruta = cursor.fetchall() or []
 
             ventas_dict = defaultdict(lambda: {
                 'Cantidad_Facturas': 0,
                 'Cantidad_Contado': 0,
                 'Cantidad_Credito': 0,
-                'Total_Ventas': 0,
-                'Total_Contado': 0,
-                'Total_Credito': 0,
+                'Total_Ventas': 0.0,
+                'Total_Contado': 0.0,
+                'Total_Credito': 0.0,
                 'Primera_Factura_Mes': None,
                 'Ultima_Factura_Mes': None,
                 'Nombre_Mes': ''
             })
 
-            for venta in ventas_normales:
+            for venta in list(ventas_normales) + list(ventas_ruta):
                 key = f"{venta['Anio']}-{venta['Numero_Mes']}"
+                num_mes = int(venta['Numero_Mes'] or 0)
                 ventas_dict[key]['Anio'] = venta['Anio']
-                ventas_dict[key]['Numero_Mes'] = venta['Numero_Mes']
-                ventas_dict[key]['Nombre_Mes'] = venta['Nombre_Mes']
-                ventas_dict[key]['Cantidad_Facturas'] += venta['Cantidad_Facturas']
-                ventas_dict[key]['Cantidad_Contado'] += venta['Cantidad_Contado']
-                ventas_dict[key]['Cantidad_Credito'] += venta['Cantidad_Credito']
+                ventas_dict[key]['Numero_Mes'] = num_mes
+                ventas_dict[key]['Nombre_Mes'] = MESES_ES_COMPLETO.get(num_mes, str(num_mes))
+                ventas_dict[key]['Cantidad_Facturas'] += int(venta['Cantidad_Facturas'] or 0)
+                ventas_dict[key]['Cantidad_Contado'] += int(venta['Cantidad_Contado'] or 0)
+                ventas_dict[key]['Cantidad_Credito'] += int(venta['Cantidad_Credito'] or 0)
                 ventas_dict[key]['Total_Ventas'] += float(venta['Total_Ventas'] or 0)
                 ventas_dict[key]['Total_Contado'] += float(venta['Total_Contado'] or 0)
                 ventas_dict[key]['Total_Credito'] += float(venta['Total_Credito'] or 0)
-                if venta['Primera_Factura_Mes'] and (not ventas_dict[key]['Primera_Factura_Mes'] or venta['Primera_Factura_Mes'] < ventas_dict[key]['Primera_Factura_Mes']):
+                p_fac = _fecha_ordenamiento(venta.get('Primera_Factura_Mes')) if venta.get('Primera_Factura_Mes') else None
+                u_fac = _fecha_ordenamiento(venta.get('Ultima_Factura_Mes')) if venta.get('Ultima_Factura_Mes') else None
+                if p_fac and (not ventas_dict[key]['Primera_Factura_Mes'] or p_fac < _fecha_ordenamiento(ventas_dict[key]['Primera_Factura_Mes'])):
                     ventas_dict[key]['Primera_Factura_Mes'] = venta['Primera_Factura_Mes']
-                if venta['Ultima_Factura_Mes'] and (not ventas_dict[key]['Ultima_Factura_Mes'] or venta['Ultima_Factura_Mes'] > ventas_dict[key]['Ultima_Factura_Mes']):
-                    ventas_dict[key]['Ultima_Factura_Mes'] = venta['Ultima_Factura_Mes']
-
-            for venta in ventas_ruta:
-                key = f"{venta['Anio']}-{venta['Numero_Mes']}"
-                if key not in ventas_dict:
-                    ventas_dict[key]['Anio'] = venta['Anio']
-                    ventas_dict[key]['Numero_Mes'] = venta['Numero_Mes']
-                    ventas_dict[key]['Nombre_Mes'] = venta['Nombre_Mes']
-                ventas_dict[key]['Cantidad_Facturas'] += venta['Cantidad_Facturas']
-                ventas_dict[key]['Cantidad_Contado'] += venta['Cantidad_Contado']
-                ventas_dict[key]['Cantidad_Credito'] += venta['Cantidad_Credito']
-                ventas_dict[key]['Total_Ventas'] += float(venta['Total_Ventas'] or 0)
-                ventas_dict[key]['Total_Contado'] += float(venta['Total_Contado'] or 0)
-                ventas_dict[key]['Total_Credito'] += float(venta['Total_Credito'] or 0)
-                if venta['Primera_Factura_Mes'] and (not ventas_dict[key]['Primera_Factura_Mes'] or venta['Primera_Factura_Mes'] < ventas_dict[key]['Primera_Factura_Mes']):
-                    ventas_dict[key]['Primera_Factura_Mes'] = venta['Primera_Factura_Mes']
-                if venta['Ultima_Factura_Mes'] and (not ventas_dict[key]['Ultima_Factura_Mes'] or venta['Ultima_Factura_Mes'] > ventas_dict[key]['Ultima_Factura_Mes']):
+                if u_fac and (not ventas_dict[key]['Ultima_Factura_Mes'] or u_fac > _fecha_ordenamiento(ventas_dict[key]['Ultima_Factura_Mes'])):
                     ventas_dict[key]['Ultima_Factura_Mes'] = venta['Ultima_Factura_Mes']
 
             ventas_por_mes = sorted(ventas_dict.values(), key=lambda x: (x['Anio'], x['Numero_Mes']), reverse=True)
@@ -1011,7 +1389,7 @@ def admin_detalle_cliente(id):
                 GROUP BY p.ID_Producto, p.Descripcion, p.COD_Producto
             """, (id, id_empresa))
 
-            top_productos_normal = cursor.fetchall()
+            top_productos_normal = cursor.fetchall() or []
 
             # 9. Top productos comprados (facturacion ruta)
             cursor.execute("""
@@ -1030,10 +1408,10 @@ def admin_detalle_cliente(id):
                 GROUP BY p.ID_Producto, p.Descripcion, p.COD_Producto
             """, (id, id_empresa))
 
-            top_productos_ruta = cursor.fetchall()
+            top_productos_ruta = cursor.fetchall() or []
 
-            productos_dict = defaultdict(lambda: {'Cantidad_Total': 0, 'Total_Vendido': 0})
-            for prod in top_productos_normal:
+            productos_dict = defaultdict(lambda: {'Cantidad_Total': 0.0, 'Total_Vendido': 0.0})
+            for prod in list(top_productos_normal) + list(top_productos_ruta):
                 key = prod['ID_Producto']
                 productos_dict[key]['ID_Producto'] = prod['ID_Producto']
                 productos_dict[key]['Producto'] = prod['Producto']
@@ -1041,49 +1419,55 @@ def admin_detalle_cliente(id):
                 productos_dict[key]['Cantidad_Total'] += float(prod['Cantidad_Total'] or 0)
                 productos_dict[key]['Total_Vendido'] += float(prod['Total_Vendido'] or 0)
 
-            for prod in top_productos_ruta:
-                key = prod['ID_Producto']
-                if key not in productos_dict:
-                    productos_dict[key]['ID_Producto'] = prod['ID_Producto']
-                    productos_dict[key]['Producto'] = prod['Producto']
-                    productos_dict[key]['COD_Producto'] = prod['COD_Producto']
-                productos_dict[key]['Cantidad_Total'] += float(prod['Cantidad_Total'] or 0)
-                productos_dict[key]['Total_Vendido'] += float(prod['Total_Vendido'] or 0)
-
             top_productos = sorted(productos_dict.values(), key=lambda x: x['Total_Vendido'], reverse=True)[:10]
 
-            # 10. Anticipos activos del cliente
+            # 10. Anticipos activos del cliente (protegido contra división por cero y date vs datetime)
             cursor.execute("""
                 SELECT
                     a.ID_Anticipo,
                     p.Descripcion AS Producto,
                     p.COD_Producto,
-                    a.Cantidad_Cajas,
-                    a.Cajas_Consumidas,
-                    (a.Cantidad_Cajas - a.Cajas_Consumidas) AS Cajas_Restantes,
-                    a.Monto_Pagado,
-                    a.Saldo_Restante,
+                    COALESCE(a.Cantidad_Cajas, 0) AS Cantidad_Cajas,
+                    COALESCE(a.Cajas_Consumidas, 0) AS Cajas_Consumidas,
+                    GREATEST(0, COALESCE(a.Cantidad_Cajas, 0) - COALESCE(a.Cajas_Consumidas, 0)) AS Cajas_Restantes,
+                    COALESCE(a.Monto_Pagado, 0) AS Monto_Pagado,
+                    COALESCE(a.Saldo_Restante, 0) AS Saldo_Restante,
                     a.Fecha_Anticipo,
                     a.Fecha_Vencimiento,
                     a.Estado,
-                    ROUND((a.Cajas_Consumidas / a.Cantidad_Cajas) * 100, 1) AS Porcentaje_Consumido,
-                    ROUND(((a.Cantidad_Cajas - a.Cajas_Consumidas) / a.Cantidad_Cajas) * 100, 1) AS Porcentaje_Restante
+                    CASE
+                        WHEN COALESCE(a.Cantidad_Cajas, 0) > 0
+                        THEN ROUND(LEAST(100, GREATEST(0, (COALESCE(a.Cajas_Consumidas, 0) / a.Cantidad_Cajas) * 100)), 1)
+                        ELSE 0
+                    END AS Porcentaje_Consumido,
+                    CASE
+                        WHEN COALESCE(a.Cantidad_Cajas, 0) > 0
+                        THEN ROUND(LEAST(100, GREATEST(0, ((a.Cantidad_Cajas - COALESCE(a.Cajas_Consumidas, 0)) / a.Cantidad_Cajas) * 100)), 1)
+                        ELSE 0
+                    END AS Porcentaje_Restante
                 FROM anticipos_clientes a
                 INNER JOIN productos p ON a.ID_Producto = p.ID_Producto
                 WHERE a.ID_Cliente = %s AND a.Estado = 'ACTIVO'
                 ORDER BY a.Fecha_Vencimiento ASC
             """, (id,))
 
-            anticipos = cursor.fetchall()
+            anticipos = cursor.fetchall() or []
+            for ant in anticipos:
+                fv_date = _normalizar_fecha_date(ant.get('Fecha_Vencimiento'))
+                ant['Esta_Vencido'] = bool(fv_date and fv_date < hoy)
+                ant['Monto_Pagado'] = float(ant.get('Monto_Pagado') or 0)
+                ant['Saldo_Restante'] = float(ant.get('Saldo_Restante') or 0)
+                ant['Porcentaje_Consumido'] = float(ant.get('Porcentaje_Consumido') or 0)
+                ant['Porcentaje_Restante'] = float(ant.get('Porcentaje_Restante') or 0)
 
             # 11. Últimas entregas del cliente (consumos de anticipos)
             cursor.execute("""
                 SELECT
                     e.ID_Entrega,
                     e.Fecha_Entrega,
-                    e.Cantidad_Cajas,
-                    e.Precio_Unitario,
-                    e.Total,
+                    COALESCE(e.Cantidad_Cajas, 0) AS Cantidad_Cajas,
+                    COALESCE(e.Precio_Unitario, 0) AS Precio_Unitario,
+                    COALESCE(e.Total, 0) AS Total,
                     e.Notas,
                     p.Descripcion AS Producto,
                     p.COD_Producto,
@@ -1099,56 +1483,10 @@ def admin_detalle_cliente(id):
                 LIMIT 20
             """, (id,))
 
-            ultimas_entregas = cursor.fetchall()
-
-            # 12. Historial completo de abonos del cliente
-            cursor.execute("""
-                SELECT * FROM (
-                    SELECT
-                        ad.ID_Detalle,
-                        ad.Monto_Aplicado,
-                        ad.Fecha,
-                        ad.Saldo_Anterior,
-                        ad.Saldo_Nuevo,
-                        mp.Nombre AS Metodo_Pago,
-                        u.NombreUsuario AS Vendedor,
-                        a.Nombre_Ruta AS Ruta,
-                        cxc.Num_Documento AS Documento,
-                        'Ruta' AS Origen
-                    FROM abonos_detalle ad
-                    LEFT JOIN metodos_pago mp ON ad.ID_MetodoPago = mp.ID_MetodoPago
-                    LEFT JOIN usuarios u ON ad.ID_Usuario = u.ID_Usuario
-                    LEFT JOIN asignacion_vendedores av ON ad.ID_Asignacion = av.ID_Asignacion
-                    LEFT JOIN rutas a ON av.ID_Ruta = a.ID_Ruta
-                    LEFT JOIN cuentas_por_cobrar cxc ON ad.ID_CuentaCobrar = cxc.ID_Movimiento
-                    WHERE ad.ID_Cliente = %s
-
-                    UNION ALL
-
-                    SELECT
-                        ag.ID_Detalle,
-                        ag.Monto_Aplicado,
-                        ag.Fecha,
-                        ag.Saldo_Anterior,
-                        ag.Saldo_Nuevo,
-                        mp.Nombre AS Metodo_Pago,
-                        u.NombreUsuario AS Vendedor,
-                        NULL AS Ruta,
-                        cxc.Num_Documento AS Documento,
-                        'Oficina / General' AS Origen
-                    FROM abonos_general ag
-                    LEFT JOIN metodos_pago mp ON ag.ID_MetodoPago = mp.ID_MetodoPago
-                    LEFT JOIN usuarios u ON ag.ID_Usuario = u.ID_Usuario
-                    LEFT JOIN cuentas_por_cobrar cxc ON ag.ID_CuentaCobrar = cxc.ID_Movimiento
-                    WHERE ag.ID_Cliente = %s
-                ) AS todos_abonos
-                ORDER BY Fecha DESC
-                LIMIT 50
-            """, (id, id))
-
-            historial_abonos = cursor.fetchall()
-            ultimo_abono = historial_abonos[0] if historial_abonos else None
-            total_abonos_monto = sum(float(a['Monto_Aplicado'] or 0) for a in historial_abonos)
+            ultimas_entregas = cursor.fetchall() or []
+            for ent in ultimas_entregas:
+                ent['Precio_Unitario'] = float(ent.get('Precio_Unitario') or 0)
+                ent['Total'] = float(ent.get('Total') or 0)
 
             # 13. Sucursales del cliente
             cursor.execute("""
@@ -1157,26 +1495,9 @@ def admin_detalle_cliente(id):
                 WHERE ID_Cliente = %s AND Estado = 'ACTIVO'
                 ORDER BY Nombre_Sucursal ASC
             """, (id,))
-            sucursales = cursor.fetchall()
+            sucursales = cursor.fetchall() or []
 
-            # 14. Estadísticas rápidas y semáforo de riesgo
-            saldo_total = float(cliente.get('Saldo_Pendiente_Total') or 0)
-            monto_vencido = float(aging.get('Vencido', 0) or 0)
-            facturas_vencidas_count = sum(1 for f in cuentas_pendientes if f['Estado'] == 'Vencida')
-
-            if saldo_total == 0:
-                estado_crediticio = 'AL DÍA'
-                color_crediticio = 'success'
-            elif facturas_vencidas_count > 0 or monto_vencido > 0:
-                estado_crediticio = 'EN MORA / VENCIDO'
-                color_crediticio = 'danger'
-            elif len(cuentas_pendientes) > 0:
-                estado_crediticio = 'PENDIENTE AL CORRIENTE'
-                color_crediticio = 'warning'
-            else:
-                estado_crediticio = 'SIN DEUDA'
-                color_crediticio = 'info'
-
+            # 14. Totales de ventas históricas y último año
             cursor.execute("""
                 SELECT COALESCE(SUM(df.Total), 0) AS total_ventas
                 FROM facturacion f
@@ -1220,30 +1541,22 @@ def admin_detalle_cliente(id):
             total_ultimo_anio = float(anio_normal) + float(anio_ruta)
 
             total_facturas_historicas = sum(m.get('Cantidad_Facturas', 0) for m in ventas_por_mes)
-            ticket_promedio = (total_ventas / total_facturas_historicas) if total_facturas_historicas > 0 else 0
+            ticket_promedio = (total_ventas / total_facturas_historicas) if total_facturas_historicas > 0 else 0.0
 
             stats = {
-                'total_facturas_pendientes': len(cuentas_pendientes),
-                'facturas_vencidas': facturas_vencidas_count,
-                'saldo_total': saldo_total,
-                'monto_vencido': monto_vencido,
+                **resumen_cxc,
                 'anticipos_activos': len(anticipos),
                 'total_anticipado': sum(float(a.get('Saldo_Restante') or 0) for a in anticipos),
                 'total_ventas': total_ventas,
                 'total_ultimo_anio': total_ultimo_anio,
-                'total_abonos_monto': total_abonos_monto,
-                'total_abonos_count': len(historial_abonos),
                 'ticket_promedio': ticket_promedio,
                 'total_facturas_count': total_facturas_historicas,
-                'estado_crediticio': estado_crediticio,
-                'color_crediticio': color_crediticio,
-                'total_sucursales': len(sucursales)
+                'total_sucursales': len(sucursales),
             }
 
             # 15. Datos para gráficos Chart.js
             ventas_chart_data = list(reversed(ventas_por_mes[:12]))
-            meses_nombres = {1: 'Ene', 2: 'Feb', 3: 'Mar', 4: 'Abr', 5: 'May', 6: 'Jun', 7: 'Jul', 8: 'Ago', 9: 'Sep', 10: 'Oct', 11: 'Nov', 12: 'Dic'}
-            chart_labels = [f"{meses_nombres.get(v['Numero_Mes'], '')} {str(v['Anio'])[-2:]}" for v in ventas_chart_data]
+            chart_labels = [f"{MESES_ES_CORTO.get(v['Numero_Mes'], '')} {str(v['Anio'])[-2:]}" for v in ventas_chart_data]
             chart_contado = [float(v['Total_Contado']) for v in ventas_chart_data]
             chart_credito = [float(v['Total_Credito']) for v in ventas_chart_data]
             chart_totales = [float(v['Total_Ventas']) for v in ventas_chart_data]
@@ -1260,46 +1573,57 @@ def admin_detalle_cliente(id):
                 'top_prod_totals': top_prod_totals
             }
 
-            # 16. Balance Cruzado con Proveedor Vinculado (solo lectura en GET)
+            # 16. Balance Cruzado con Proveedor Vinculado (búsqueda bidireccional, solo lectura en GET)
             balance_cruzado = None
-            if cliente.get('ID_Proveedor_Vinculado'):
+            id_prov_vinc = cliente.get('ID_Proveedor_Vinculado')
+            prov_vinculado = None
+            if id_prov_vinc:
                 cursor.execute("""
                     SELECT ID_Proveedor, Nombre, Telefono, RUC_CEDULA, Saldo_Pendiente, Estado
                     FROM proveedores
                     WHERE ID_Proveedor = %s AND ID_Empresa = %s
-                """, (cliente['ID_Proveedor_Vinculado'], id_empresa))
+                    LIMIT 1
+                """, (id_prov_vinc, id_empresa))
+                prov_vinculado = cursor.fetchone()
+            if not prov_vinculado:
+                cursor.execute("""
+                    SELECT ID_Proveedor, Nombre, Telefono, RUC_CEDULA, Saldo_Pendiente, Estado
+                    FROM proveedores
+                    WHERE ID_Cliente_Vinculado = %s AND ID_Empresa = %s
+                    LIMIT 1
+                """, (id, id_empresa))
                 prov_vinculado = cursor.fetchone()
 
-                if prov_vinculado:
-                    saldo_cxc = float(cliente.get('Saldo_Pendiente_Total') or 0)
-                    saldo_cxp = float(prov_vinculado.get('Saldo_Pendiente') or 0)
-                    diferencia = saldo_cxc - saldo_cxp
-                    monto_compensable = min(saldo_cxc, saldo_cxp) if saldo_cxc > 0 and saldo_cxp > 0 else 0.0
+            if prov_vinculado:
+                saldo_cxc = float(cliente.get('Saldo_Pendiente_Total') or 0)
+                saldo_cxp = float(prov_vinculado.get('Saldo_Pendiente') or 0)
+                diferencia = saldo_cxc - saldo_cxp
+                monto_compensable = min(saldo_cxc, saldo_cxp) if saldo_cxc > 0 and saldo_cxp > 0 else 0.0
 
-                    if diferencia > 0.001:
-                        tipo_balance = 'FAVOR_EMPRESA'
-                        estado_balance = 'Saldo a favor de FerDel (Cliente debe más de lo que se le adeuda)'
-                        color_balance = 'primary'
-                    elif diferencia < -0.001:
-                        tipo_balance = 'FAVOR_CONTRAPARTE'
-                        estado_balance = 'Saldo a favor del Proveedor (FerDel le debe más de lo que el cliente adeuda)'
-                        color_balance = 'warning'
-                    else:
-                        tipo_balance = 'EQUILIBRADO'
-                        estado_balance = 'Cuentas compensadas / Saldos en equilibrio'
-                        color_balance = 'success'
+                if diferencia > 0.001:
+                    tipo_balance = 'FAVOR_EMPRESA'
+                    estado_balance = 'Saldo a favor de FerDel (Cliente debe más de lo que se le adeuda)'
+                    color_balance = 'primary'
+                elif diferencia < -0.001:
+                    tipo_balance = 'FAVOR_CONTRAPARTE'
+                    estado_balance = 'Saldo a favor del Proveedor (FerDel le debe más de lo que el cliente adeuda)'
+                    color_balance = 'warning'
+                else:
+                    tipo_balance = 'EQUILIBRADO'
+                    estado_balance = 'Cuentas compensadas / Saldos en equilibrio'
+                    color_balance = 'success'
 
-                    balance_cruzado = {
-                        'proveedor': prov_vinculado,
-                        'saldo_cxc': saldo_cxc,
-                        'saldo_cxp': saldo_cxp,
-                        'saldo_neto': abs(diferencia),
-                        'diferencia_real': diferencia,
-                        'tipo_balance': tipo_balance,
-                        'estado_balance': estado_balance,
-                        'color_balance': color_balance,
-                        'monto_compensable': monto_compensable
-                    }
+                balance_cruzado = {
+                    'proveedor': prov_vinculado,
+                    'saldo_cxc': saldo_cxc,
+                    'saldo_cxp': saldo_cxp,
+                    'saldo_neto': abs(diferencia),
+                    'diferencia_real': diferencia,
+                    'tipo_balance': tipo_balance,
+                    'estado_balance': estado_balance,
+                    'color_balance': color_balance,
+                    'monto_compensable': monto_compensable
+                }
 
             return render_template(
                 'admin/catalog/client/detalle_clientes.html',
@@ -1317,14 +1641,147 @@ def admin_detalle_cliente(id):
                 sucursales=sucursales,
                 stats=stats,
                 balance_cruzado=balance_cruzado,
+                rutas=rutas,
+                productos=productos,
+                proveedores=proveedores,
+                wa_url=wa_url,
                 chart_json=json.dumps(chart_json),
-                today=datetime.now().date()
+                today=hoy
             )
 
     except Exception:
         logger.exception("Error al cargar detalle del cliente %s", id)
         flash("Error al cargar el detalle del cliente.", "danger")
         return redirect(url_for("admin.admin_clientes"))
+
+
+@admin_bp.route('/admin/catalog/detalle-cliente/<int:id>/estado-cuenta', methods=['GET'])
+@admin_required
+@bitacora_decorator("ESTADO_CUENTA_CLIENTE")
+def admin_estado_cuenta_cliente(id):
+    """Vista imprimible y formal del Estado de Cuenta del cliente (facturas pendientes, abonos y saldo)."""
+    try:
+        id_empresa = get_empresa_id()
+        fecha_inicio = _parse_fecha_iso(request.args.get('fecha_inicio'))
+        fecha_fin = _parse_fecha_iso(request.args.get('fecha_fin'))
+        incluir_saldadas = (request.args.get('incluir_saldadas', '1').strip() != '0')
+
+        with get_db_cursor(commit=False) as cursor:
+            estado_data = _obtener_datos_estado_cuenta_cliente(
+                cursor,
+                id_cliente=id,
+                id_empresa=id_empresa,
+                fecha_inicio=fecha_inicio,
+                fecha_fin=fecha_fin,
+                limit_abonos=None,
+                limit_saldadas=100 if incluir_saldadas else 0
+            )
+            if not estado_data:
+                flash("Cliente no encontrado.", "danger")
+                return redirect(url_for("admin.admin_clientes"))
+
+        return render_template(
+            'admin/catalog/client/estado_cuenta_cliente.html',
+            empresa=estado_data['empresa'],
+            cliente=estado_data['cliente'],
+            cuentas_pendientes=estado_data['cuentas_pendientes'],
+            cuentas_saldadas=estado_data['cuentas_saldadas'] if incluir_saldadas else [],
+            aging=estado_data['aging'],
+            historial_abonos=estado_data['historial_abonos'],
+            resumen=estado_data['resumen'],
+            wa_url=estado_data['wa_url'],
+            fecha_inicio=fecha_inicio or '',
+            fecha_fin=fecha_fin or '',
+            incluir_saldadas=incluir_saldadas,
+            fecha_emision=datetime.now().strftime('%d/%m/%Y %H:%M'),
+            today=date.today()
+        )
+    except Exception:
+        logger.exception("Error al generar vista de estado de cuenta para cliente %s", id)
+        flash("Error al generar el estado de cuenta del cliente.", "danger")
+        return redirect(url_for("admin.admin_detalle_cliente", id=id))
+
+
+@admin_bp.route('/admin/catalog/detalle-cliente/<int:id>/estado-cuenta/pdf', methods=['GET'])
+@admin_required
+@bitacora_decorator("ESTADO_CUENTA_CLIENTE_PDF")
+def admin_estado_cuenta_cliente_pdf(id):
+    """Descarga en PDF el Estado de Cuenta del cliente (facturas pendientes, abonos y saldo pendiente)."""
+    try:
+        id_empresa = get_empresa_id()
+        fecha_inicio = _parse_fecha_iso(request.args.get('fecha_inicio'))
+        fecha_fin = _parse_fecha_iso(request.args.get('fecha_fin'))
+        incluir_saldadas = (request.args.get('incluir_saldadas', '1').strip() != '0')
+
+        with get_db_cursor(commit=False) as cursor:
+            estado_data = _obtener_datos_estado_cuenta_cliente(
+                cursor,
+                id_cliente=id,
+                id_empresa=id_empresa,
+                fecha_inicio=fecha_inicio,
+                fecha_fin=fecha_fin,
+                limit_abonos=None,
+                limit_saldadas=100 if incluir_saldadas else 0
+            )
+            if not estado_data:
+                flash("Cliente no encontrado.", "danger")
+                return redirect(url_for("admin.admin_clientes"))
+
+        from helpers.export import exportar_pdf_estado_cuenta_cliente
+        slug = re.sub(r'[^a-zA-Z0-9]+', '_', (estado_data['cliente'].get('Nombre') or f'cliente_{id}')).strip('_').lower()[:40]
+        nombre_archivo = f"estado_cuenta_{slug or id}"
+        context = {
+            **estado_data,
+            'fecha_inicio': fecha_inicio or '',
+            'fecha_fin': fecha_fin or '',
+            'incluir_saldadas': incluir_saldadas,
+            'fecha_emision': datetime.now().strftime('%d/%m/%Y %H:%M'),
+        }
+        return exportar_pdf_estado_cuenta_cliente(context, nombre_archivo)
+    except Exception:
+        logger.exception("Error al exportar PDF estado de cuenta cliente %s", id)
+        flash("Error al generar el PDF del estado de cuenta.", "danger")
+        return redirect(url_for("admin.admin_detalle_cliente", id=id))
+
+
+@admin_bp.route('/admin/catalog/detalle-cliente/<int:id>/estado-cuenta/excel', methods=['GET'])
+@admin_required
+@bitacora_decorator("ESTADO_CUENTA_CLIENTE_EXCEL")
+def admin_estado_cuenta_cliente_excel(id):
+    """Descarga en Excel (.xlsx) el Estado de Cuenta del cliente."""
+    try:
+        id_empresa = get_empresa_id()
+        fecha_inicio = _parse_fecha_iso(request.args.get('fecha_inicio'))
+        fecha_fin = _parse_fecha_iso(request.args.get('fecha_fin'))
+
+        with get_db_cursor(commit=False) as cursor:
+            estado_data = _obtener_datos_estado_cuenta_cliente(
+                cursor,
+                id_cliente=id,
+                id_empresa=id_empresa,
+                fecha_inicio=fecha_inicio,
+                fecha_fin=fecha_fin,
+                limit_abonos=None,
+                limit_saldadas=200
+            )
+            if not estado_data:
+                flash("Cliente no encontrado.", "danger")
+                return redirect(url_for("admin.admin_clientes"))
+
+        from helpers.export import exportar_excel_estado_cuenta_cliente
+        slug = re.sub(r'[^a-zA-Z0-9]+', '_', (estado_data['cliente'].get('Nombre') or f'cliente_{id}')).strip('_').lower()[:40]
+        nombre_archivo = f"estado_cuenta_{slug or id}"
+        context = {
+            **estado_data,
+            'fecha_inicio': fecha_inicio or '',
+            'fecha_fin': fecha_fin or '',
+            'fecha_emision': datetime.now().strftime('%d/%m/%Y %H:%M'),
+        }
+        return exportar_excel_estado_cuenta_cliente(context, nombre_archivo)
+    except Exception:
+        logger.exception("Error al exportar Excel estado de cuenta cliente %s", id)
+        flash("Error al generar el archivo Excel del estado de cuenta.", "danger")
+        return redirect(url_for("admin.admin_detalle_cliente", id=id))
 
 
 @admin_bp.route('/admin/catalog/client/cruzar-cuentas/<int:id>', methods=['POST'])

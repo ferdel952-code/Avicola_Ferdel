@@ -1,5 +1,5 @@
 from datetime import datetime
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import logging
 
 from flask import render_template, redirect, url_for, request, flash, jsonify
@@ -311,7 +311,7 @@ def admin_editar_producto(id_producto):
             descripcion = request.form.get('Descripcion', '').strip()
             unidad_medida = safe_int(request.form.get('Unidad_Medida'))
             id_categoria = safe_int(request.form.get('ID_Categoria'))
-            estado = 'activo' if request.form.get('Estado') == 'activo' else 'inactivo'
+            estado = 'activo' if request.form.get('Estado', '').strip().lower() == 'activo' else 'inactivo'
 
             if not all([descripcion, unidad_medida, id_categoria]):
                 flash('Descripción, unidad y categoría son obligatorios', 'danger')
@@ -327,6 +327,24 @@ def admin_editar_producto(id_producto):
                 return redirect(url_for('admin.admin_editar_producto', id_producto=id_producto))
 
             with get_db_cursor(commit=True) as cursor:
+                cursor.execute(
+                    "SELECT ID_Producto FROM productos WHERE ID_Producto = %s AND ID_Empresa = %s",
+                    (id_producto, id_empresa)
+                )
+                if not cursor.fetchone():
+                    flash('Producto no encontrado', 'danger')
+                    return redirect(url_for('admin.admin_productos'))
+
+                cursor.execute("SELECT ID_Unidad FROM unidades_medida WHERE ID_Unidad = %s", (unidad_medida,))
+                if not cursor.fetchone():
+                    flash('La unidad de medida seleccionada no es válida', 'danger')
+                    return redirect(url_for('admin.admin_editar_producto', id_producto=id_producto))
+
+                cursor.execute("SELECT ID_Categoria FROM categorias_producto WHERE ID_Categoria = %s", (id_categoria,))
+                if not cursor.fetchone():
+                    flash('La categoría seleccionada no es válida', 'danger')
+                    return redirect(url_for('admin.admin_editar_producto', id_producto=id_producto))
+
                 if cod_producto:
                     cursor.execute(
                         "SELECT ID_Producto FROM productos WHERE COD_Producto = %s AND ID_Producto != %s AND ID_Empresa = %s",
@@ -358,20 +376,21 @@ def admin_editar_producto(id_producto):
                         cp.Descripcion as Nombre_Categoria, p.Precio_Mercado, p.Precio_Mayorista,
                         p.Precio_Ruta, p.ID_Empresa, e.Nombre_Empresa, p.Fecha_Creacion,
                         p.Usuario_Creador, u.NombreUsuario as Usuario_Creador_Nombre, p.Stock_Minimo,
-                        COALESCE(SUM(ib.Existencias), 0) as Existencias_Totales
+                        COALESCE(SUM(CASE WHEN LOWER(b.Estado) = 'activa' AND b.ID_Empresa = %s THEN ib.Existencias ELSE 0 END), 0) as Existencias_Totales
                     FROM productos p
                     LEFT JOIN unidades_medida um ON p.Unidad_Medida = um.ID_Unidad
                     LEFT JOIN categorias_producto cp ON p.ID_Categoria = cp.ID_Categoria
                     LEFT JOIN empresa e ON p.ID_Empresa = e.ID_Empresa
                     LEFT JOIN usuarios u ON p.Usuario_Creador = u.ID_Usuario
                     LEFT JOIN inventario_bodega ib ON p.ID_Producto = ib.ID_Producto
+                    LEFT JOIN bodegas b ON ib.ID_Bodega = b.ID_Bodega
                     WHERE p.ID_Producto = %s AND p.ID_Empresa = %s
                     GROUP BY p.ID_Producto, p.COD_Producto, p.Descripcion, p.Unidad_Medida,
                              um.Descripcion, um.Abreviatura, p.Estado, p.ID_Categoria,
                              cp.Descripcion, p.Precio_Mercado, p.Precio_Mayorista, p.Precio_Ruta,
                              p.ID_Empresa, e.Nombre_Empresa, p.Fecha_Creacion, p.Usuario_Creador, 
                              u.NombreUsuario, p.Stock_Minimo
-                """, (id_producto, id_empresa))
+                """, (id_empresa, id_producto, id_empresa))
                 producto = cursor.fetchone()
                 
                 if not producto:
@@ -507,9 +526,15 @@ def admin_transferir_producto_bodega(id_producto):
                 
             es_caja = prod_info.get('Unidad_Medida') == 1
             try:
-                cantidad = Decimal(str(_convertir_cantidad_base30(float(cantidad), es_caja)))
+                cantidad = Decimal(str(_convertir_cantidad_base30(float(cantidad), es_caja))).quantize(
+                    Decimal('0.01'), rounding=ROUND_HALF_UP
+                )
             except ValueError as ve:
                 flash(str(ve), "danger")
+                return redirect(url_for('admin.admin_editar_producto', id_producto=id_producto))
+
+            if cantidad <= 0:
+                flash("La cantidad a transferir debe ser mayor a 0", "danger")
                 return redirect(url_for('admin.admin_editar_producto', id_producto=id_producto))
 
             cursor.execute(
@@ -652,7 +677,9 @@ def admin_asignar_bodega_producto(id_producto):
                 return redirect(url_for('admin.admin_editar_producto', id_producto=id_producto))
                 
             try:
-                cantidad = _convertir_cantidad_base30(raw_cantidad, prod_info.get('Unidad_Medida') == 1)
+                cantidad = Decimal(str(_convertir_cantidad_base30(raw_cantidad, prod_info.get('Unidad_Medida') == 1))).quantize(
+                    Decimal('0.01'), rounding=ROUND_HALF_UP
+                )
             except ValueError as ve:
                 flash(str(ve), "danger")
                 return redirect(url_for('admin.admin_editar_producto', id_producto=id_producto))

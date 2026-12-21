@@ -492,15 +492,48 @@
 
             <!-- Toolbar de Acciones Rápidas -->
             <div class="d-flex flex-wrap align-items-center gap-2 no-print">
+                <!-- Dropdown Reporte Estado de Cuenta -->
+                <div class="btn-group">
+                    <a href="{{ url_for('admin.admin_estado_cuenta_cliente', id=cliente.ID_Cliente) }}"
+                        class="btn btn-light btn-sm px-3 py-2 rounded-start-3 shadow-sm fw-bold text-slate-900 d-inline-flex align-items-center gap-1.5"
+                        title="Ver e Imprimir Estado de Cuenta del Cliente">
+                        <i class="bi bi-file-earmark-bar-graph text-primary"></i> <span>Estado de Cuenta</span>
+                    </a>
+                    <button type="button"
+                        class="btn btn-light btn-sm px-2 py-2 rounded-end-3 shadow-sm text-slate-900 dropdown-toggle dropdown-toggle-split border-start"
+                        data-bs-toggle="dropdown" aria-expanded="false" title="Opciones de descarga">
+                        <span class="visually-hidden">Más opciones de reporte</span>
+                    </button>
+                    <ul class="dropdown-menu dropdown-menu-end shadow-lg border-0 rounded-3 py-1">
+                        <li>
+                            <a class="dropdown-item py-2 d-flex align-items-center gap-2"
+                                href="{{ url_for('admin.admin_estado_cuenta_cliente', id=cliente.ID_Cliente) }}">
+                                <i class="bi bi-printer text-primary"></i>
+                                <span>Ver / Imprimir Reporte</span>
+                            </a>
+                        </li>
+                        <li>
+                            <a class="dropdown-item py-2 d-flex align-items-center gap-2"
+                                href="{{ url_for('admin.admin_estado_cuenta_cliente_pdf', id=cliente.ID_Cliente) }}">
+                                <i class="bi bi-file-earmark-pdf-fill text-danger"></i>
+                                <span>Descargar PDF (Estado de Cuenta)</span>
+                            </a>
+                        </li>
+                        <li>
+                            <a class="dropdown-item py-2 d-flex align-items-center gap-2"
+                                href="{{ url_for('admin.admin_estado_cuenta_cliente_excel', id=cliente.ID_Cliente) }}">
+                                <i class="bi bi-file-earmark-excel-fill text-success"></i>
+                                <span>Descargar Excel (.xlsx)</span>
+                            </a>
+                        </li>
+                    </ul>
+                </div>
+
                 <!-- Botón WhatsApp -->
-                {% if cliente.Telefono %}
-                {% set tel_clean = cliente.Telefono|replace(' ', '')|replace('-', '')|replace('+', '') %}
-                {% set wa_msg = "Estimado/a " ~ cliente.Nombre ~ ", le saludamos cordialmente de FerDel. Le compartimos
-                el estado de su cuenta con un saldo pendiente de C$ " ~ "{:,.2f}".format(stats.saldo_total) ~ ".
-                Quedamos a su disposicion." %}
-                <a href="https://wa.me/505{{ tel_clean }}?text={{ wa_msg|urlencode }}" target="_blank"
+                {% if wa_url %}
+                <a href="{{ wa_url }}" target="_blank" rel="noopener noreferrer"
                     class="btn btn-whatsapp btn-sm px-3 py-2 rounded-3 shadow-sm d-inline-flex align-items-center gap-1.5"
-                    title="Enviar Estado de Cuenta por WhatsApp">
+                    title="Enviar Resumen de Estado de Cuenta por WhatsApp">
                     <i class="bi bi-whatsapp"></i> <span>WhatsApp</span>
                 </a>
                 {% endif %}
@@ -828,7 +861,7 @@
                             </div>
                             <div class="d-flex justify-content-between align-items-center">
                                 <span class="fs-5 fw-bold text-success font-monospace">C$ {{
-                                    "{:,.2f}".format(ultimo_abono.Monto_Aplicado) }}</span>
+                                    "{:,.2f}".format(ultimo_abono.Monto_Aplicado or 0) }}</span>
                                 <span class="badge bg-light text-slate-800 border small">{{ ultimo_abono.Metodo_Pago or
                                     'Efectivo' }}</span>
                             </div>
@@ -887,10 +920,10 @@
                                 <div>
                                     <div class="progress rounded-pill mb-2" style="height: 16px;">
                                         <div class="progress-bar bg-success"
-                                            style="width: {{ (total_contado / total_sum * 100)|round }}%"
+                                            style="width: {{ (total_contado / total_sum * 100)|round(1) }}%"
                                             title="Contado: {{ (total_contado / total_sum * 100)|round(1) }}%"></div>
                                         <div class="progress-bar bg-warning"
-                                            style="width: {{ (total_credito / total_sum * 100)|round }}%"
+                                            style="width: {{ (total_credito / total_sum * 100)|round(1) }}%"
                                             title="Crédito: {{ (total_credito / total_sum * 100)|round(1) }}%"></div>
                                     </div>
                                     <div class="d-flex justify-content-between small mb-2">
@@ -964,73 +997,104 @@
 
             <!-- Antigüedad de Saldos (Aging) -->
             <div class="card-premium-section p-4 mb-4">
-                <h5 class="fw-bold text-slate-900 mb-3">
-                    <i class="bi bi-hourglass-split text-primary me-2"></i>Antigüedad de Saldos Pendientes
-                </h5>
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                    <h5 class="fw-bold text-slate-900 mb-0">
+                        <i class="bi bi-hourglass-split text-primary me-2"></i>Antigüedad y Vencimiento de Saldos Pendientes
+                    </h5>
+                    <div class="d-flex gap-2 no-print">
+                        <a href="{{ url_for('admin.admin_estado_cuenta_cliente', id=cliente.ID_Cliente) }}"
+                            class="btn btn-outline-primary btn-sm rounded-3 fw-semibold">
+                            <i class="bi bi-file-earmark-bar-graph me-1"></i> Ver Estado de Cuenta
+                        </a>
+                        <a href="{{ url_for('admin.admin_estado_cuenta_cliente_pdf', id=cliente.ID_Cliente) }}"
+                            class="btn btn-outline-danger btn-sm rounded-3 fw-semibold">
+                            <i class="bi bi-file-earmark-pdf me-1"></i> PDF
+                        </a>
+                    </div>
+                </div>
                 <div class="row g-2 text-center mb-3">
+                    <div class="col-md-3 col-6">
+                        <div
+                            class="bg-danger bg-opacity-10 text-danger border border-danger border-opacity-25 rounded-3 p-2">
+                            <small class="fw-bold d-block mb-1">Vencido</small>
+                            <h6 class="fw-bold mb-0 font-monospace text-danger">C$ {{ "{:,.2f}".format(aging.Vencido or 0) }}
+                            </h6>
+                        </div>
+                    </div>
                     <div class="col-md-2 col-6">
                         <div class="border rounded-3 p-2 bg-light">
-                            <small class="text-slate-600 d-block mb-1 fw-semibold">0-30 días</small>
-                            <h6 class="text-info fw-bold mb-0 font-monospace">C$ {{ "{:,.2f}".format(aging.Rango_0_30)
+                            <small class="text-slate-600 d-block mb-1 fw-semibold">Por vencer 0-30 d</small>
+                            <h6 class="text-warning fw-bold mb-0 font-monospace">C$ {{ "{:,.2f}".format(aging.Rango_0_30 or 0)
                                 }}</h6>
                         </div>
                     </div>
                     <div class="col-md-2 col-6">
                         <div class="border rounded-3 p-2 bg-light">
-                            <small class="text-slate-600 d-block mb-1 fw-semibold">31-60 días</small>
-                            <h6 class="text-primary fw-bold mb-0 font-monospace">C$ {{
-                                "{:,.2f}".format(aging.Rango_31_60) }}</h6>
+                            <small class="text-slate-600 d-block mb-1 fw-semibold">Por vencer 31-60 d</small>
+                            <h6 class="text-info fw-bold mb-0 font-monospace">C$ {{
+                                "{:,.2f}".format(aging.Rango_31_60 or 0) }}</h6>
                         </div>
                     </div>
                     <div class="col-md-2 col-6">
                         <div class="border rounded-3 p-2 bg-light">
-                            <small class="text-slate-600 d-block mb-1 fw-semibold">61-90 días</small>
-                            <h6 class="text-warning fw-bold mb-0 font-monospace">C$ {{
-                                "{:,.2f}".format(aging.Rango_61_90) }}</h6>
-                        </div>
-                    </div>
-                    <div class="col-md-3 col-6">
-                        <div
-                            class="bg-danger bg-opacity-10 text-danger border border-danger border-opacity-25 rounded-3 p-2">
-                            <small class="fw-bold d-block mb-1">Vencido</small>
-                            <h6 class="fw-bold mb-0 font-monospace text-danger">C$ {{ "{:,.2f}".format(aging.Vencido) }}
-                            </h6>
+                            <small class="text-slate-600 d-block mb-1 fw-semibold">Por vencer 61-90 d</small>
+                            <h6 class="text-primary fw-bold mb-0 font-monospace">C$ {{
+                                "{:,.2f}".format(aging.Rango_61_90 or 0) }}</h6>
                         </div>
                     </div>
                     <div class="col-md-3 col-6">
                         <div class="border rounded-3 p-2 bg-light">
-                            <small class="text-slate-600 d-block mb-1 fw-semibold">Más de 90 días</small>
-                            <h6 class="text-danger fw-bold mb-0 font-monospace">C$ {{ "{:,.2f}".format(aging.Mas_90) }}
+                            <small class="text-slate-600 d-block mb-1 fw-semibold">Por vencer &gt; 90 d{% if (aging.Sin_Vencimiento or 0) > 0 %} / Sin fecha{% endif %}</small>
+                            <h6 class="text-success fw-bold mb-0 font-monospace">C$ {{ "{:,.2f}".format((aging.Mas_90 or 0) + (aging.Sin_Vencimiento or 0)) }}
                             </h6>
                         </div>
                     </div>
                 </div>
 
-                {% set total_aging = aging.Rango_0_30 + aging.Rango_31_60 + aging.Rango_61_90 + aging.Vencido +
-                aging.Mas_90 %}
+                {% set aging_futuro_largo = (aging.Mas_90 or 0) + (aging.Sin_Vencimiento or 0) %}
+                {% set total_aging = (aging.Vencido or 0) + (aging.Rango_0_30 or 0) + (aging.Rango_31_60 or 0) + (aging.Rango_61_90 or 0) + aging_futuro_largo %}
                 {% if total_aging > 0 %}
                 <div class="progress rounded-pill" style="height: 12px;">
-                    <div class="progress-bar bg-info"
-                        style="width: {{ (aging.Rango_0_30 / total_aging * 100)|round }}%"></div>
-                    <div class="progress-bar bg-primary"
-                        style="width: {{ (aging.Rango_31_60 / total_aging * 100)|round }}%"></div>
-                    <div class="progress-bar bg-warning"
-                        style="width: {{ (aging.Rango_61_90 / total_aging * 100)|round }}%"></div>
                     <div class="progress-bar bg-danger"
-                        style="width: {{ ((aging.Vencido + aging.Mas_90) / total_aging * 100)|round }}%"></div>
+                        style="width: {{ ((aging.Vencido or 0) / total_aging * 100)|round(1) }}%"
+                        title="Vencido"></div>
+                    <div class="progress-bar bg-warning"
+                        style="width: {{ ((aging.Rango_0_30 or 0) / total_aging * 100)|round(1) }}%"
+                        title="Por vencer 0-30 días"></div>
+                    <div class="progress-bar bg-info"
+                        style="width: {{ ((aging.Rango_31_60 or 0) / total_aging * 100)|round(1) }}%"
+                        title="Por vencer 31-60 días"></div>
+                    <div class="progress-bar bg-primary"
+                        style="width: {{ ((aging.Rango_61_90 or 0) / total_aging * 100)|round(1) }}%"
+                        title="Por vencer 61-90 días"></div>
+                    <div class="progress-bar bg-success"
+                        style="width: {{ (aging_futuro_largo / total_aging * 100)|round(1) }}%"
+                        title="Por vencer más de 90 días / Sin vencimiento"></div>
                 </div>
                 {% endif %}
             </div>
 
+            {% if stats.saldo_sin_documento and stats.saldo_sin_documento > 0.01 %}
+            <div class="alert alert-warning border-warning bg-warning bg-opacity-10 text-slate-800 rounded-3 d-flex align-items-start gap-2 mb-4">
+                <i class="bi bi-info-circle-fill text-warning mt-1"></i>
+                <div class="small">
+                    <strong>Conciliación de Saldo:</strong> El saldo total del cliente es
+                    <strong class="font-monospace">C$ {{ "{:,.2f}".format(stats.saldo_total) }}</strong>, compuesto por
+                    <strong class="font-monospace">C$ {{ "{:,.2f}".format(stats.saldo_documentado) }}</strong> en facturas pendientes
+                    y <strong class="font-monospace">C$ {{ "{:,.2f}".format(stats.saldo_sin_documento) }}</strong> de saldo manual / inicial sin documento en CxC.
+                </div>
+            </div>
+            {% endif %}
+
             <!-- Cuentas Pendientes y Vencidas -->
             <div class="card-premium-section mb-4">
-                <div class="card-premium-header d-flex justify-content-between align-items-center">
+                <div class="card-premium-header d-flex flex-wrap justify-content-between align-items-center gap-2">
                     <h5 class="fw-bold text-slate-900 mb-0">
                         <i class="bi bi-file-earmark-spreadsheet text-danger me-2"></i>Facturas con Saldo Pendiente
                     </h5>
                     <span
                         class="badge bg-danger bg-opacity-10 text-danger border border-danger border-opacity-25 rounded-pill px-3 py-1.5 fw-bold font-monospace">
-                        Total adeudado: C$ {{ "{:,.2f}".format(stats.saldo_total) }}
+                        Total en facturas: C$ {{ "{:,.2f}".format(stats.saldo_documentado or 0) }}
                     </span>
                 </div>
                 <div class="card-body p-0">
@@ -1044,6 +1108,7 @@
                                     <th>Fecha Vencimiento</th>
                                     <th>Días Mora</th>
                                     <th class="text-end">Monto Original</th>
+                                    <th class="text-end">Abonado</th>
                                     <th class="text-end">Saldo Pendiente</th>
                                     <th>Estado</th>
                                     <th>Observación</th>
@@ -1058,7 +1123,7 @@
                                         if cuenta.Fecha else '-' }}</td>
                                     <td>
                                         {% if cuenta.Fecha_Vencimiento %}
-                                        {% if cuenta.Estado == 'Vencida' %}
+                                        {% if cuenta.Esta_Vencida %}
                                         <span class="text-danger fw-bold font-monospace">{{
                                             cuenta.Fecha_Vencimiento.strftime('%d/%m/%Y') }}</span>
                                         {% else %}
@@ -1081,27 +1146,38 @@
                                         {% endif %}
                                     </td>
                                     <td class="text-end font-monospace text-slate-800">C$ {{
-                                        "{:,.2f}".format(cuenta.Monto_Movimiento) }}</td>
+                                        "{:,.2f}".format(cuenta.Monto_Movimiento or 0) }}</td>
+                                    <td class="text-end font-monospace text-success fw-semibold">C$ {{
+                                        "{:,.2f}".format(cuenta.Monto_Abonado or 0) }}</td>
                                     <td class="text-end font-monospace fw-bold text-danger">C$ {{
-                                        "{:,.2f}".format(cuenta.Saldo_Pendiente) }}</td>
+                                        "{:,.2f}".format(cuenta.Saldo_Pendiente or 0) }}</td>
                                     <td>
                                         <span
                                             class="badge bg-{{ cuenta.Color_Estado }} bg-opacity-10 text-{{ cuenta.Color_Estado }} border border-{{ cuenta.Color_Estado }} border-opacity-25 rounded-pill px-2.5 py-1 fw-bold">
-                                            {{ cuenta.Estado }}
+                                            {{ cuenta.Estado_Efectivo or cuenta.Estado }}
                                         </span>
                                     </td>
                                     <td class="small text-slate-600">{{ cuenta.Observacion or '-' }}</td>
                                 </tr>
                                 {% endfor %}
                             </tbody>
+                            <tfoot class="table-light">
+                                <tr class="fw-bold">
+                                    <th colspan="4" class="text-end text-slate-800">TOTALES PENDIENTES:</th>
+                                    <th class="text-end font-monospace text-slate-900">C$ {{ "{:,.2f}".format(stats.total_facturado_pendiente or 0) }}</th>
+                                    <th class="text-end font-monospace text-success">C$ {{ "{:,.2f}".format(stats.total_abonado_a_pendientes or 0) }}</th>
+                                    <th class="text-end font-monospace text-danger">C$ {{ "{:,.2f}".format(stats.saldo_documentado or 0) }}</th>
+                                    <th colspan="2"></th>
+                                </tr>
+                            </tfoot>
                         </table>
                     </div>
                     {% else %}
                     <div class="p-5 text-center text-slate-500">
                         <i class="bi bi-check-circle-fill text-success mb-2 d-block" style="font-size: 2.75rem;"></i>
-                        <p class="mb-0 fw-bold text-slate-800 fs-6">¡El cliente no tiene facturas ni saldos pendientes!
+                        <p class="mb-0 fw-bold text-slate-800 fs-6">¡El cliente no tiene facturas pendientes en CxC!
                         </p>
-                        <small class="text-slate-500">Cuenta completamente al día</small>
+                        <small class="text-slate-500">Sin documentos pendientes de cobro</small>
                     </div>
                     {% endif %}
                 </div>
@@ -1139,7 +1215,7 @@
                                         cuenta.Fecha_Vencimiento.strftime('%d/%m/%Y') if cuenta.Fecha_Vencimiento else
                                         '-' }}</td>
                                     <td class="text-end font-monospace text-success fw-bold">C$ {{
-                                        "{:,.2f}".format(cuenta.Monto_Movimiento) }}</td>
+                                        "{:,.2f}".format(cuenta.Monto_Movimiento or 0) }}</td>
                                     <td>
                                         <span
                                             class="badge bg-success bg-opacity-10 text-success border border-success border-opacity-25 rounded-pill px-2.5 py-1 fw-bold">
@@ -1165,13 +1241,20 @@
                         <h5 class="fw-bold text-slate-900 mb-0">
                             <i class="bi bi-cash-coin text-success me-2"></i>Historial de Pagos y Abonos Recibidos
                         </h5>
-                        <small class="text-slate-600">Registro detallado de pagos recaudados en ruta y caja
-                            general</small>
+                        <small class="text-slate-600">Registro unificado de pagos en ruta, oficina, pagos directos a CxC y cruces</small>
                     </div>
-                    <div class="d-flex align-items-center gap-2">
+                    <div class="d-flex flex-wrap align-items-center gap-2 no-print">
                         <input type="text" id="filtroAbonos"
                             class="form-control form-control-sm form-control-premium rounded-3"
-                            placeholder="Buscar en abonos..." style="width: 230px;">
+                            placeholder="Buscar en abonos..." style="width: 220px;">
+                        <a href="{{ url_for('admin.admin_estado_cuenta_cliente_pdf', id=cliente.ID_Cliente) }}"
+                            class="btn btn-outline-danger btn-sm rounded-3 fw-semibold" title="Descargar reporte PDF">
+                            <i class="bi bi-file-earmark-pdf me-1"></i> PDF
+                        </a>
+                        <a href="{{ url_for('admin.admin_estado_cuenta_cliente_excel', id=cliente.ID_Cliente) }}"
+                            class="btn btn-outline-success btn-sm rounded-3 fw-semibold" title="Descargar reporte Excel">
+                            <i class="bi bi-file-earmark-excel me-1"></i> Excel
+                        </a>
                     </div>
                 </div>
                 <div class="card-body p-0">
@@ -1197,7 +1280,7 @@
                                         abono.Fecha.strftime('%d/%m/%Y %H:%M') if abono.Fecha else 'N/A' }}</td>
                                     <td>
                                         <span
-                                            class="badge {% if abono.Origen == 'Ruta' %}bg-info bg-opacity-10 text-info border border-info border-opacity-25{% else %}bg-primary bg-opacity-10 text-primary border border-primary border-opacity-25{% endif %} rounded-pill px-2.5 py-1 small fw-bold">
+                                            class="badge {% if abono.Origen == 'Ruta' %}bg-info bg-opacity-10 text-info border border-info border-opacity-25{% elif abono.Origen == 'Directo CxC' %}bg-success bg-opacity-10 text-success border border-success border-opacity-25{% elif abono.Origen == 'Cruce de Cuentas' %}bg-warning bg-opacity-10 text-warning border border-warning border-opacity-25{% elif abono.Origen == 'Ajuste de Saldo' %}bg-secondary bg-opacity-10 text-secondary border border-secondary border-opacity-25{% else %}bg-primary bg-opacity-10 text-primary border border-primary border-opacity-25{% endif %} rounded-pill px-2.5 py-1 small fw-bold">
                                             {{ abono.Origen }}
                                         </span>
                                     </td>
@@ -1209,16 +1292,20 @@
                                         </span>
                                     </td>
                                     <td class="text-end font-monospace text-success fw-bold fs-6">
-                                        C$ {{ "{:,.2f}".format(abono.Monto_Aplicado) }}
+                                        C$ {{ "{:,.2f}".format(abono.Monto_Aplicado or 0) }}
                                     </td>
-                                    <td class="text-end font-monospace text-slate-500 small">C$ {{
-                                        "{:,.2f}".format(abono.Saldo_Anterior) }}</td>
-                                    <td class="text-end font-monospace text-slate-800 small fw-semibold">C$ {{
-                                        "{:,.2f}".format(abono.Saldo_Nuevo) }}</td>
+                                    <td class="text-end font-monospace text-slate-500 small">
+                                        {% if abono.Saldo_Anterior is not none %}C$ {{ "{:,.2f}".format(abono.Saldo_Anterior) }}{% else %}—{% endif %}
+                                    </td>
+                                    <td class="text-end font-monospace text-slate-800 small fw-semibold">
+                                        {% if abono.Saldo_Nuevo is not none %}C$ {{ "{:,.2f}".format(abono.Saldo_Nuevo) }}{% else %}—{% endif %}
+                                    </td>
                                     <td class="small">
                                         <span class="fw-bold text-slate-900">{{ abono.Vendedor or 'Sistema' }}</span>
                                         {% if abono.Ruta %}
                                         <small class="text-slate-500 d-block">Ruta: {{ abono.Ruta }}</small>
+                                        {% elif abono.Referencia %}
+                                        <small class="text-slate-500 d-block">{{ abono.Referencia[:60] }}</small>
                                         {% endif %}
                                     </td>
                                 </tr>
@@ -1226,10 +1313,21 @@
                             </tbody>
                             <tfoot class="table-light">
                                 <tr class="fw-bold">
-                                    <th colspan="4" class="text-end text-slate-800">TOTAL ABONOS MOSTRADOS:</th>
+                                    <th colspan="4" class="text-end text-slate-800">
+                                        {% if stats.abonos_mostrados_count < stats.total_abonos_count %}
+                                        TOTAL MOSTRADO ({{ stats.abonos_mostrados_count }} de {{ stats.total_abonos_count }}):
+                                        {% else %}
+                                        TOTAL ABONOS REGISTRADOS:
+                                        {% endif %}
+                                    </th>
                                     <th class="text-end font-monospace text-success fs-6">C$ {{
-                                        "{:,.2f}".format(stats.total_abonos_monto) }}</th>
-                                    <th colspan="3"></th>
+                                        "{:,.2f}".format(stats.total_abonos_monto_mostrados or 0) }}</th>
+                                    <th colspan="3" class="small text-slate-600">
+                                        {% if stats.abonos_mostrados_count < stats.total_abonos_count %}
+                                        Histórico total: <span class="font-monospace text-success">C$ {{ "{:,.2f}".format(stats.total_abonos_monto or 0) }}</span>
+                                        (<a href="{{ url_for('admin.admin_estado_cuenta_cliente', id=cliente.ID_Cliente) }}">ver todos en reporte</a>)
+                                        {% endif %}
+                                    </th>
                                 </tr>
                             </tfoot>
                         </table>
@@ -1424,7 +1522,7 @@
                         <div class="col-md-2">
                             <span class="text-slate-600 small d-block mb-1">Vencimiento:</span>
                             {% if anticipo.Fecha_Vencimiento %}
-                            {% if anticipo.Fecha_Vencimiento < today %} <span
+                            {% if anticipo.Esta_Vencido %} <span
                                 class="badge bg-danger text-white rounded-pill px-2.5 py-1 small">{{
                                 anticipo.Fecha_Vencimiento.strftime('%d/%m/%Y') }} (Vencido)</span>
                                 {% else %}
@@ -1441,20 +1539,20 @@
                     <!-- Barra de Progreso -->
                     <div class="progress rounded-pill mt-3" style="height: 18px;">
                         <div class="progress-bar bg-success progress-bar-striped"
-                            style="width: {{ anticipo.Porcentaje_Consumido }}%">
-                            <span class="fw-bold small">{{ anticipo.Porcentaje_Consumido }}% Consumido</span>
+                            style="width: {{ anticipo.Porcentaje_Consumido or 0 }}%">
+                            <span class="fw-bold small">{{ anticipo.Porcentaje_Consumido or 0 }}% Consumido</span>
                         </div>
-                        <div class="progress-bar bg-warning" style="width: {{ anticipo.Porcentaje_Restante }}%">
-                            <span class="fw-bold small text-slate-900">{{ anticipo.Porcentaje_Restante }}%
+                        <div class="progress-bar bg-warning" style="width: {{ anticipo.Porcentaje_Restante or 0 }}%">
+                            <span class="fw-bold small text-slate-900">{{ anticipo.Porcentaje_Restante or 0 }}%
                                 Restante</span>
                         </div>
                     </div>
 
                     <div class="d-flex justify-content-between small text-slate-600 mt-2 pt-2 border-top">
                         <span>Monto Pagado: <strong class="text-slate-900 font-monospace">C$ {{
-                                "{:,.2f}".format(anticipo.Monto_Pagado) }}</strong></span>
+                                "{:,.2f}".format(anticipo.Monto_Pagado or 0) }}</strong></span>
                         <span>Saldo a Favor Restante: <strong class="text-success font-monospace">C$ {{
-                                "{:,.2f}".format(anticipo.Saldo_Restante) }}</strong></span>
+                                "{:,.2f}".format(anticipo.Saldo_Restante or 0) }}</strong></span>
                     </div>
                 </div>
                 {% endfor %}
@@ -1609,7 +1707,8 @@
                     aria-label="Cerrar"></button>
             </div>
             <form method="POST" action="{{ url_for('admin.admin_editar_cliente', id=cliente.ID_Cliente) }}"
-                id="formEdicionRapida" novalidate>
+                id="formEdicionRapida">
+                <input type="hidden" name="return_to" value="detalle">
                 <div class="modal-body p-4">
 
                     <!-- Bloque Identificación -->
@@ -1637,13 +1736,13 @@
                         </div>
                         <div class="col-md-6">
                             <label for="edit_telefono" class="form-label-premium">Teléfono <span
-                                    class="text-danger">*</span></label>
+                                    class="text-muted small">(Opcional)</span></label>
                             <div class="input-group">
                                 <span class="input-group-text bg-light border-end-0"><i
                                         class="bi bi-telephone text-slate-500"></i></span>
                                 <input type="tel" name="telefono" id="edit_telefono"
                                     class="form-control form-control-premium" value="{{ cliente.Telefono or '' }}"
-                                    required maxlength="20">
+                                    maxlength="20">
                             </div>
                         </div>
                         <div class="col-12">
@@ -1715,6 +1814,17 @@
                                     value="{{ cliente.Saldo_Pendiente_Total or 0 }}">
                             </div>
                         </div>
+                        <div class="col-12">
+                            <label for="edit_proveedor_vinculado" class="form-label-premium">Proveedor Vinculado (Cruce de Cuentas)</label>
+                            <select name="id_proveedor_vinculado" id="edit_proveedor_vinculado" class="form-select form-select-premium">
+                                <option value="">Sin proveedor vinculado</option>
+                                {% for prov in proveedores %}
+                                <option value="{{ prov.ID_Proveedor }}" {% if cliente.ID_Proveedor_Vinculado==prov.ID_Proveedor %}selected{% endif %}>
+                                    {{ prov.Nombre }}{% if prov.RUC_CEDULA %} ({{ prov.RUC_CEDULA }}){% endif %}
+                                </option>
+                                {% endfor %}
+                            </select>
+                        </div>
                     </div>
 
                     <!-- Bloque Anticipos -->
@@ -1731,19 +1841,25 @@
                         <div id="edit_anticipo_container" class="mt-3 pt-3 border-top"
                             style="{% if not cliente.Anticipo_Activo %}display: none;{% endif %}">
                             <div class="row g-3">
-                                <div class="col-md-4">
+                                <div class="col-md-3">
                                     <label for="edit_limite" class="form-label-premium">Límite Cajas</label>
                                     <input type="number" class="form-control form-control-premium font-monospace"
                                         id="edit_limite" name="limite_anticipo_cajas"
                                         value="{{ cliente.Limite_Anticipo_Cajas or 0 }}" min="0">
                                 </div>
-                                <div class="col-md-4">
+                                <div class="col-md-3">
+                                    <label for="edit_cajas_consumidas" class="form-label-premium">Consumidas</label>
+                                    <input type="number" class="form-control form-control-premium font-monospace"
+                                        id="edit_cajas_consumidas" name="cajas_consumidas_anticipo"
+                                        value="{{ cliente.Cajas_Consumidas_Anticipo or 0 }}" min="0">
+                                </div>
+                                <div class="col-md-3">
                                     <label for="edit_saldo_ant" class="form-label-premium">Saldo a Favor (C$)</label>
                                     <input type="number" step="0.01"
                                         class="form-control form-control-premium font-monospace" id="edit_saldo_ant"
                                         name="saldo_anticipos" value="{{ cliente.Saldo_Anticipos or 0 }}" min="0">
                                 </div>
-                                <div class="col-md-4">
+                                <div class="col-md-3">
                                     <label for="edit_prod_ant" class="form-label-premium">Producto Asignado</label>
                                     <select class="form-select form-select-premium" id="edit_prod_ant"
                                         name="producto_anticipado">
@@ -2119,28 +2235,74 @@
                             return;
                         }
 
-                        var f = data.factura;
+                        var f = data.factura || {};
+                        var subtituloPartes = [];
+                        if (f.Ruta) subtituloPartes.push('Ruta: ' + f.Ruta);
+                        if (f.Observacion) subtituloPartes.push(f.Observacion);
+                        document.getElementById('modalSubtituloFactura').textContent = subtituloPartes.join(' • ') || 'Desglose de productos facturados';
                         document.getElementById('modalFechaFactura').textContent = f.Fecha_Str || 'N/A';
                         document.getElementById('modalVendedorFactura').textContent = f.Vendedor || 'Oficina Central';
 
                         var tipoBadge = document.getElementById('modalTipoFacturaBadge');
-                        var condicion = (f.Credito_Contado == 0 || (f.Credito_Contado == 1 && data.tipo == 'RUTA')) ? 'CONTADO' : 'CRÉDITO';
-                        tipoBadge.innerHTML = '<span class="badge bg-primary me-1">' + data.tipo + '</span><span class="badge bg-info text-dark">' + condicion + '</span>';
+                        tipoBadge.textContent = '';
+                        var esContado = (data.tipo === 'NORMAL' && Number(f.Credito_Contado) === 0) ||
+                            (data.tipo === 'RUTA' && Number(f.Credito_Contado) === 1);
+                        var condicion = esContado ? 'CONTADO' : 'CRÉDITO';
+                        var spanTipo = document.createElement('span');
+                        spanTipo.className = 'badge bg-primary me-1';
+                        spanTipo.textContent = data.tipo || '';
+                        var spanCond = document.createElement('span');
+                        spanCond.className = esContado ? 'badge bg-success' : 'badge bg-warning text-dark';
+                        spanCond.textContent = condicion;
+                        tipoBadge.appendChild(spanTipo);
+                        tipoBadge.appendChild(spanCond);
 
                         var tbody = document.getElementById('modalTbodyProductos');
-                        tbody.innerHTML = '';
+                        tbody.textContent = '';
 
-                        data.detalles.forEach(function (item) {
-                            var tr = document.createElement('tr');
-                            tr.innerHTML = '<td class="font-monospace small text-slate-600 fw-semibold">' + (item.COD_Producto || 'N/A') + '</td>' +
-                                '<td class="fw-bold text-slate-900">' + item.Producto + '</td>' +
-                                '<td class="text-center font-monospace">' + item.Cantidad + '</td>' +
-                                '<td class="text-end font-monospace">C$ ' + item.Precio_Unitario.toFixed(2) + '</td>' +
-                                '<td class="text-end font-monospace fw-bold text-slate-900">C$ ' + item.Total.toFixed(2) + '</td>';
-                            tbody.appendChild(tr);
-                        });
+                        var detalles = Array.isArray(data.detalles) ? data.detalles : [];
+                        if (detalles.length === 0) {
+                            var emptyTr = document.createElement('tr');
+                            var emptyTd = document.createElement('td');
+                            emptyTd.colSpan = 5;
+                            emptyTd.className = 'text-center text-slate-500 py-3';
+                            emptyTd.textContent = 'No se encontraron líneas de detalle para esta factura.';
+                            emptyTr.appendChild(emptyTd);
+                            tbody.appendChild(emptyTr);
+                        } else {
+                            detalles.forEach(function (item) {
+                                var tr = document.createElement('tr');
 
-                        document.getElementById('modalTotalCalculado').textContent = 'C$ ' + data.total_calculado.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+                                var tdCod = document.createElement('td');
+                                tdCod.className = 'font-monospace small text-slate-600 fw-semibold';
+                                tdCod.textContent = item.COD_Producto || 'N/A';
+
+                                var tdProd = document.createElement('td');
+                                tdProd.className = 'fw-bold text-slate-900';
+                                tdProd.textContent = item.Producto || 'Sin descripción';
+
+                                var tdCant = document.createElement('td');
+                                tdCant.className = 'text-center font-monospace';
+                                tdCant.textContent = Number(item.Cantidad || 0);
+
+                                var tdPrecio = document.createElement('td');
+                                tdPrecio.className = 'text-end font-monospace';
+                                tdPrecio.textContent = 'C$ ' + Number(item.Precio_Unitario || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+                                var tdSub = document.createElement('td');
+                                tdSub.className = 'text-end font-monospace fw-bold text-slate-900';
+                                tdSub.textContent = 'C$ ' + Number(item.Total || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+                                tr.appendChild(tdCod);
+                                tr.appendChild(tdProd);
+                                tr.appendChild(tdCant);
+                                tr.appendChild(tdPrecio);
+                                tr.appendChild(tdSub);
+                                tbody.appendChild(tr);
+                            });
+                        }
+
+                        document.getElementById('modalTotalCalculado').textContent = 'C$ ' + Number(data.total_calculado || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
                         document.getElementById('modalContenidoFactura').style.display = 'block';
                     })
                     .catch(function (err) {

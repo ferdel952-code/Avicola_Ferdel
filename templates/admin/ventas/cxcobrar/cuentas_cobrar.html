@@ -16,6 +16,13 @@
             <a href="{{ url_for('admin.admin_crear_abono') }}" class="btn btn-success btn-sm px-3 py-2 rounded-3 shadow-sm">
                 <i class="fas fa-money-check-alt me-1"></i> Abono Global
             </a>
+            <button type="button" class="btn {% if total_descuadrados and total_descuadrados > 0 %}btn-warning{% else %}btn-outline-warning{% endif %} btn-sm px-3 py-2 rounded-3 shadow-sm"
+                    id="btnAbrirConciliarSaldos" title="Descontar en facturas diferencias de clientes cuyo saldo ya fue editado">
+                <i class="fas fa-sliders-h me-1"></i> Conciliar Saldos
+                {% if total_descuadrados and total_descuadrados > 0 %}
+                <span class="badge bg-dark text-white ms-1">{{ total_descuadrados }}</span>
+                {% endif %}
+            </button>
             <a href="{{ url_for('admin.admin_historial_abonos') }}" class="btn btn-outline-primary btn-sm px-3 py-2 rounded-3">
                 <i class="fas fa-history me-1"></i> Historial de Abonos
             </a>
@@ -33,7 +40,7 @@
                     <div class="d-flex justify-content-between align-items-center">
                         <div>
                             <h6 class="text-muted mb-1 small text-uppercase fw-bold">Monto Total</h6>
-                            <h3 class="fw-bold text-slate-800 mb-0">C${{ total_pendiente | cantidad }}</h3>
+                            <h3 class="fw-bold text-slate-800 mb-0">{{ total_pendiente | currency }}</h3>
                         </div>
                         <div class="text-primary bg-primary bg-opacity-10 p-3 rounded-3">
                             <i class="fas fa-dollar-sign fa-lg"></i>
@@ -58,7 +65,7 @@
                     <div class="d-flex justify-content-between align-items-center">
                         <div>
                             <h6 class="text-muted mb-1 small text-uppercase fw-bold">Saldo Pendiente</h6>
-                            <h3 class="fw-bold text-slate-800 mb-0">C${{ total_saldo | cantidad }}</h3>
+                            <h3 class="fw-bold text-slate-800 mb-0">{{ total_saldo | currency }}</h3>
                         </div>
                         <div class="{% if filtro_actual == 'pagados' %}text-success bg-success{% else %}text-warning bg-warning{% endif %} bg-opacity-10 p-3 rounded-3">
                             <i class="fas {% if filtro_actual == 'pagados' %}fa-check-circle{% else %}fa-clock{% endif %} fa-lg"></i>
@@ -67,7 +74,7 @@
                     <div class="mt-2">
                         <small class="text-muted">
                             {% if filtro_actual == 'pagados' %}
-                                Ya pagado en total
+                                Sin saldo pendiente
                             {% else %}
                                 Saldo {{ 'filtrado' if filtro_actual != 'pendientes' else 'por cobrar' }}
                             {% endif %}
@@ -181,7 +188,7 @@
                        class="btn {% if filtro_actual == 'todos' %}btn-primary{% else %}btn-outline-primary bg-white{% endif %} btn-sm rounded-3 px-3">
                         <i class="fas fa-list me-1"></i>
                         Todos
-                        <span class="badge ms-1" style="color: inherit !important; background-color: rgba(0, 0, 0, 0.08) !important;">{{ cuentas|length if filtro_actual == 'todos' else (total_pendientes + total_vencidas + total_pagadas) }}</span>
+                        <span class="badge ms-1" style="color: inherit !important; background-color: rgba(0, 0, 0, 0.08) !important;">{{ total_todos }}</span>
                     </a>
                 </div>
 
@@ -189,7 +196,7 @@
                     <span class="input-group-text bg-white border-end-0 text-muted">
                         <i class="fas fa-search"></i>
                     </span>
-                    <input type="text" id="liveSearchInput" class="form-control form-control-premium border-start-0" placeholder="Buscar cliente...">
+                    <input type="text" id="liveSearchInput" class="form-control form-control-premium border-start-0" placeholder="Buscar cliente, documento o ID...">
                     <button class="btn btn-outline-secondary bg-white" type="button" id="clearSearchBtn" title="Limpiar búsqueda">
                         <i class="fas fa-times"></i>
                     </button>
@@ -215,7 +222,9 @@
                 </thead>
                 <tbody>
                     {% for cuenta in cuentas %}
-                    <tr>
+                    <tr data-row="cuenta"
+                        data-monto="{{ '%.2f'|format(cuenta.Monto_Movimiento or 0) }}"
+                        data-saldo="{{ '%.2f'|format(cuenta.Saldo_Pendiente or 0) }}">
                         <!-- ID -->
                         <td class="fw-bold text-primary">#{{ cuenta.ID_Movimiento }}</td>
                         
@@ -290,19 +299,19 @@
                             
                             <!-- Monto -->
                             <td class="text-end fw-bold">
-                                C${{ cuenta.Monto_Movimiento | cantidad }}
+                                {{ cuenta.Monto_Movimiento | currency }}
                             </td>
                             
                             <!-- Saldo -->
                             <td class="text-end">
                                 <div class="mb-1">
                                     <span class="fw-bold {% if cuenta.Saldo_Pendiente > 0 %}text-danger{% else %}text-success{% endif %}">
-                                        C${{ cuenta.Saldo_Pendiente | cantidad }}
+                                        {{ cuenta.Saldo_Pendiente | currency }}
                                     </span>
                                 </div>
                                 {% if cuenta.Saldo_Pendiente < cuenta.Monto_Movimiento and cuenta.Saldo_Pendiente > 0 %}
                                 <small class="text-muted">
-                                    Abonado: C${{ (cuenta.Monto_Movimiento - cuenta.Saldo_Pendiente) | cantidad }}
+                                    Abonado: {{ (cuenta.Monto_Movimiento - cuenta.Saldo_Pendiente) | currency }}
                                 </small>
                                 {% endif %}
                             </td>
@@ -317,7 +326,7 @@
                                         <span class="badge" style="color: #dc2626 !important; background-color: rgba(220, 38, 38, 0.08) !important; border: 1px solid rgba(220, 38, 38, 0.15) !important;">
                                             Vencido: {{ cuenta.DiasVencido }} días
                                         </span>
-                                    {% elif cuenta.DiasRestantes is not none and cuenta.DiasRestantes >= 0 %}
+                                    {% elif cuenta.EstadoCalculado == 'Pendiente' and cuenta.DiasRestantes is not none and cuenta.DiasRestantes >= 0 %}
                                         <span class="badge" style="color: #0891b2 !important; background-color: rgba(6, 182, 212, 0.08) !important; border: 1px solid rgba(6, 182, 212, 0.15) !important;">
                                             {{ cuenta.DiasRestantes }} días restantes
                                         </span>
@@ -368,7 +377,7 @@
                             </td>
                         </tr>
                         {% else %}
-                        <tr>
+                        <tr data-row="empty-default">
                             <td colspan="9" class="text-center py-5">
                                 {% if filtro_actual == 'pagados' %}
                                     <i class="fas fa-search fa-3x text-muted mb-3"></i>
@@ -387,18 +396,24 @@
                                     <h5 class="text-muted">¡Excelente!</h5>
                                     <p class="text-muted">No hay cuentas por cobrar pendientes</p>
                                 {% endif %}
-                                <a href="{{ url_for('admin.admin_cuentascobrar') }}" class="btn btn-outline-primary mt-2">
+                                <a href="{{ url_for('admin.admin_cuentascobrar', estado='todos') }}" class="btn btn-outline-primary mt-2">
                                     <i class="fas fa-eye me-1"></i>Ver todas las cuentas
                                 </a>
                             </td>
                         </tr>
                         {% endfor %}
+                        <tr id="emptySearchRow" style="display: none;">
+                            <td colspan="9" class="text-center py-4 text-muted">
+                                <i class="fas fa-search fa-2x mb-2 d-block"></i>
+                                No se encontraron cuentas que coincidan con la búsqueda.
+                            </td>
+                        </tr>
                     </tbody>
                     <tfoot class="table-light">
                         <tr>
                             <td colspan="4" class="text-end fw-bold">TOTALES:</td>
-                            <td class="text-end fw-bold">C${{ total_pendiente | cantidad }}</td>
-                            <td class="text-end fw-bold">C${{ total_saldo | cantidad }}</td>
+                            <td class="text-end fw-bold" id="tfootTotalMonto">{{ total_pendiente | currency }}</td>
+                            <td class="text-end fw-bold" id="tfootTotalSaldo">{{ total_saldo | currency }}</td>
                             <td colspan="3"></td>
                         </tr>
                     </tfoot>
@@ -411,7 +426,7 @@
                 <div class="d-flex align-items-center">
                     <div class="bg-white px-3 py-2 rounded-3 shadow-sm border border-slate-200" style="font-size: 0.875rem;">
                         <span class="text-slate-500">Mostrando</span>
-                        <span class="fw-bold text-slate-800 mx-1">15</span>
+                        <span class="fw-bold text-slate-800 mx-1" id="rangeVisibleInfo">0</span>
                         <span class="text-slate-500">de</span>
                         <span class="fw-bold text-primary mx-1" id="totalVisibleInfo">{{ cuentas|length }}</span>
                         <span class="text-slate-500">registros</span>
@@ -436,37 +451,131 @@
     </div>
 </div>
 
+<!-- Modal Conciliar Saldos Descuadrados -->
+<div class="modal fade" id="modalConciliarSaldos" tabindex="-1" aria-labelledby="modalConciliarSaldosLabel" aria-hidden="true">
+    <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content border-0 shadow-lg rounded-4">
+            <div class="modal-header bg-light border-bottom">
+                <div>
+                    <h5 class="modal-title fw-bold text-slate-800 mb-0" id="modalConciliarSaldosLabel">
+                        <i class="fas fa-sliders-h text-warning me-2"></i>Conciliar Saldos vs Facturas (Ajuste de Saldo)
+                    </h5>
+                    <small class="text-muted">Aplica un Ajuste de Saldo FIFO a las facturas más antiguas sin afectar caja ni reportes bancarios.</small>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body p-4">
+                <div class="alert alert-info bg-info bg-opacity-10 border border-info border-opacity-25 small mb-3">
+                    <i class="fas fa-info-circle me-1"></i>
+                    Se muestran los clientes cuya <strong>suma de facturas pendientes en CxC</strong> es mayor que su <strong>Saldo Pendiente Total</strong> actual.
+                    La diferencia se descontará automáticamente de las facturas vencidas y más antiguas registrando trazabilidad como <strong>Ajuste de Saldo</strong> (no genera entrada en caja ni suma a transferencias).
+                </div>
+                <div id="conciliarLoading" class="text-center py-4">
+                    <div class="spinner-border text-primary" role="status"></div>
+                    <p class="text-muted small mt-2 mb-0">Buscando saldos descuadrados...</p>
+                </div>
+                <div id="conciliarEmpty" class="text-center py-4 d-none">
+                    <i class="fas fa-check-circle fa-3x text-success mb-2"></i>
+                    <h6 class="fw-bold text-slate-800">¡Todo está cuadrado!</h6>
+                    <p class="text-muted small mb-0">No hay clientes con facturas CxC por encima de su saldo pendiente.</p>
+                </div>
+                <div id="conciliarTableWrap" class="table-responsive d-none">
+                    <table class="table table-sm table-hover align-middle mb-0">
+                        <thead class="table-light">
+                            <tr>
+                                <th>Cliente</th>
+                                <th class="text-center">Facturas Activas</th>
+                                <th class="text-end">Saldo en Ficha</th>
+                                <th class="text-end">Suma Facturas CxC</th>
+                                <th class="text-end">Diferencia a Ajustar</th>
+                                <th class="text-center">Acción</th>
+                            </tr>
+                        </thead>
+                        <tbody id="conciliarTableBody"></tbody>
+                        <tfoot class="table-light fw-bold">
+                            <tr>
+                                <td colspan="4" class="text-end">TOTAL DIFERENCIA:</td>
+                                <td class="text-end text-danger" id="conciliarTotalDif">C$0.00</td>
+                                <td></td>
+                            </tr>
+                        </tfoot>
+                    </table>
+                </div>
+            </div>
+            <div class="modal-footer bg-light border-top">
+                <button type="button" class="btn btn-outline-secondary btn-sm rounded-3 px-3" data-bs-dismiss="modal">Cerrar</button>
+                <button type="button" class="btn btn-warning btn-sm rounded-3 px-3 fw-bold d-none" id="btnConciliarTodos">
+                    <i class="fas fa-check-double me-1"></i>Conciliar Todos
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
 <script>
 document.addEventListener('DOMContentLoaded', function() {
     const searchInput = document.getElementById('liveSearchInput');
     const clearSearchBtn = document.getElementById('clearSearchBtn');
-    const tableRows = Array.from(document.querySelectorAll('#dataTable tbody tr'));
+    const tableRows = Array.from(document.querySelectorAll('#dataTable tbody tr[data-row="cuenta"]'));
+    const emptyDefaultRow = document.querySelector('#dataTable tbody tr[data-row="empty-default"]');
+    const emptySearchRow = document.getElementById('emptySearchRow');
     const paginationContainer = document.querySelector('.pagination-modern');
     const infoContainer = document.getElementById('totalVisibleInfo');
+    const rangeContainer = document.getElementById('rangeVisibleInfo');
     const headerBadge = document.getElementById('headerBadge');
+    const tfootTotalMonto = document.getElementById('tfootTotalMonto');
+    const tfootTotalSaldo = document.getElementById('tfootTotalSaldo');
     
     let currentPage = 1;
     const itemsPerPage = 15;
     let filteredRows = [...tableRows];
 
+    function formatCordobas(num) {
+        return 'C$' + (Number(num) || 0).toLocaleString('en-US', {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2
+        });
+    }
+
     function updateTable() {
-        // Ocultar todas
+        // Ocultar todas las filas de datos
         tableRows.forEach(row => row.style.display = 'none');
+        if (emptySearchRow) emptySearchRow.style.display = 'none';
+        if (emptyDefaultRow) emptyDefaultRow.style.display = tableRows.length === 0 ? '' : 'none';
         
-        // Mostrar subconjunto
+        const total = filteredRows.length;
         const start = (currentPage - 1) * itemsPerPage;
-        const end = start + itemsPerPage;
+        const end = Math.min(start + itemsPerPage, total);
         
-        for (let i = start; i < end && i < filteredRows.length; i++) {
+        for (let i = start; i < end; i++) {
             filteredRows[i].style.display = '';
         }
+
+        if (tableRows.length > 0 && total === 0 && emptySearchRow) {
+            emptySearchRow.style.display = '';
+        }
         
-        // Actualizar estadísticas
+        // Actualizar estadísticas y rango mostrado
+        if (rangeContainer) {
+            rangeContainer.textContent = total === 0 ? '0' : `${start + 1}-${end}`;
+        }
         if (infoContainer) {
-            infoContainer.textContent = filteredRows.length;
+            infoContainer.textContent = total;
         }
         if (headerBadge) {
-            headerBadge.textContent = filteredRows.length + ' registros';
+            headerBadge.textContent = total + (total === 1 ? ' registro' : ' registros');
+        }
+
+        // Actualizar totales del pie de tabla según filas filtradas
+        if (tfootTotalMonto && tfootTotalSaldo) {
+            let sumMonto = 0;
+            let sumSaldo = 0;
+            filteredRows.forEach(row => {
+                sumMonto += parseFloat(row.getAttribute('data-monto') || '0') || 0;
+                sumSaldo += parseFloat(row.getAttribute('data-saldo') || '0') || 0;
+            });
+            tfootTotalMonto.textContent = formatCordobas(sumMonto);
+            tfootTotalSaldo.textContent = formatCordobas(sumSaldo);
         }
         
         renderPagination();
@@ -520,15 +629,16 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     function filterTable() {
-        const searchTerm = searchInput.value.toLowerCase().trim();
+        const searchTerm = (searchInput ? searchInput.value : '').toLowerCase().trim();
         
-        filteredRows = tableRows.filter(row => {
-            if (row.cells.length > 1) {
-                const clienteText = row.cells[1].textContent.toLowerCase();
-                return clienteText.includes(searchTerm);
-            }
-            return false;
-        });
+        if (!searchTerm) {
+            filteredRows = [...tableRows];
+        } else {
+            filteredRows = tableRows.filter(row => {
+                const searchable = [0, 1, 2, 3].map(idx => row.cells[idx] ? row.cells[idx].textContent : '').join(' ').toLowerCase();
+                return searchable.includes(searchTerm);
+            });
+        }
         
         currentPage = 1;
         updateTable();
@@ -554,6 +664,136 @@ document.addEventListener('DOMContentLoaded', function() {
     
     // Inicializar
     updateTable();
+
+    // === CONCILIACIÓN DE SALDOS (AJUSTE DE SALDO FIFO SIN CAJA) ===
+    const btnAbrirConciliar = document.getElementById('btnAbrirConciliarSaldos');
+    const modalEl = document.getElementById('modalConciliarSaldos');
+    const loadingEl = document.getElementById('conciliarLoading');
+    const emptyEl = document.getElementById('conciliarEmpty');
+    const tableWrapEl = document.getElementById('conciliarTableWrap');
+    const tableBodyEl = document.getElementById('conciliarTableBody');
+    const totalDifEl = document.getElementById('conciliarTotalDif');
+    const btnConciliarTodos = document.getElementById('btnConciliarTodos');
+
+    function escapeHtml(str) {
+        return String(str || '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#039;');
+    }
+
+    async function cargarPreviewConciliacion() {
+        loadingEl.classList.remove('d-none');
+        emptyEl.classList.add('d-none');
+        tableWrapEl.classList.add('d-none');
+        btnConciliarTodos.classList.add('d-none');
+        tableBodyEl.innerHTML = '';
+
+        try {
+            const resp = await fetch("{{ url_for('admin.admin_conciliar_saldos_preview') }}", { credentials: 'same-origin' });
+            const data = await resp.json();
+            loadingEl.classList.add('d-none');
+
+            if (!data.success) {
+                Swal.fire('Error', data.error || 'No se pudo cargar la vista previa.', 'error');
+                return;
+            }
+
+            const clientes = data.clientes || [];
+            if (clientes.length === 0) {
+                emptyEl.classList.remove('d-none');
+                return;
+            }
+
+            tableBodyEl.innerHTML = clientes.map(c => `
+                <tr>
+                    <td>
+                        <div class="fw-bold text-slate-800">${escapeHtml(c.nombre)}</div>
+                        ${c.telefono ? `<small class="text-muted">${escapeHtml(c.telefono)}</small>` : ''}
+                    </td>
+                    <td class="text-center"><span class="badge bg-secondary">${c.cantidad_facturas}</span></td>
+                    <td class="text-end">${formatCordobas(c.saldo_cliente)}</td>
+                    <td class="text-end">${formatCordobas(c.saldo_cxc)}</td>
+                    <td class="text-end fw-bold text-danger">${formatCordobas(c.diferencia)}</td>
+                    <td class="text-center">
+                        <button type="button" class="btn btn-outline-warning btn-sm rounded-3 btn-conciliar-uno"
+                                data-id="${c.id_cliente}" data-nombre="${escapeHtml(c.nombre)}" data-dif="${c.diferencia}">
+                            <i class="fas fa-sliders-h me-1"></i>Conciliar
+                        </button>
+                    </td>
+                </tr>
+            `).join('');
+
+            totalDifEl.textContent = formatCordobas(data.total_diferencia);
+            tableWrapEl.classList.remove('d-none');
+            btnConciliarTodos.classList.remove('d-none');
+
+            tableBodyEl.querySelectorAll('.btn-conciliar-uno').forEach(btn => {
+                btn.addEventListener('click', function() {
+                    const idCli = this.getAttribute('data-id');
+                    const nombre = this.getAttribute('data-nombre');
+                    const dif = parseFloat(this.getAttribute('data-dif') || '0');
+                    ejecutarConciliacion(idCli, `¿Aplicar Ajuste de Saldo de ${formatCordobas(dif)} en las facturas de ${nombre} (sin afectar caja)?`);
+                });
+            });
+        } catch (err) {
+            loadingEl.classList.add('d-none');
+            Swal.fire('Error de conexión', 'No se pudo consultar la conciliación de saldos.', 'error');
+        }
+    }
+
+    async function ejecutarConciliacion(idCliente, textoConfirmacion) {
+        const confirm = await Swal.fire({
+            title: 'Confirmar Conciliación',
+            text: textoConfirmacion,
+            icon: 'warning',
+            showCancelButton: true,
+            confirmButtonText: 'Sí, conciliar',
+            cancelButtonText: 'Cancelar',
+            confirmButtonColor: '#d97706'
+        });
+        if (!confirm.isConfirmed) return;
+
+        Swal.fire({
+            title: 'Conciliando facturas...',
+            allowOutsideClick: false,
+            didOpen: () => Swal.showLoading()
+        });
+
+        try {
+            const resp = await fetch("{{ url_for('admin.admin_conciliar_saldos_ejecutar') }}", {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ id_cliente: idCliente })
+            });
+            const data = await resp.json();
+            if (data.success) {
+                await Swal.fire('¡Conciliación completada!', data.mensaje, 'success');
+                window.location.reload();
+            } else {
+                Swal.fire('Error', data.error || 'No se pudo completar la conciliación.', 'error');
+            }
+        } catch (err) {
+            Swal.fire('Error de conexión', 'No se pudo ejecutar la conciliación.', 'error');
+        }
+    }
+
+    if (btnAbrirConciliar && modalEl) {
+        const modalInstance = new bootstrap.Modal(modalEl);
+        btnAbrirConciliar.addEventListener('click', function() {
+            modalInstance.show();
+            cargarPreviewConciliacion();
+        });
+    }
+
+    if (btnConciliarTodos) {
+        btnConciliarTodos.addEventListener('click', function() {
+            ejecutarConciliacion('todos', '¿Aplicar Ajuste de Saldo FIFO a TODOS los clientes descuadrados listados (sin afectar caja ni reportes bancarios)?');
+        });
+    }
 });
 </script>
 {% endblock %}

@@ -47,9 +47,9 @@
                             </p>
                         </div>
                         <div class="col-md-6">
-                            <p><strong>Monto Total:</strong> <span class="fw-bold">C${{ cuenta.Monto_Movimiento | cantidad }}</span></p>
+                            <p><strong>Monto Total:</strong> <span class="fw-bold">{{ cuenta.Monto_Movimiento | currency }}</span></p>
                             <p><strong>Saldo Pendiente:</strong> 
-                                <span class="text-danger fw-bold" style="font-size: 1.2rem;">C${{ cuenta.Saldo_Pendiente | cantidad }}</span>
+                                <span class="text-danger fw-bold" style="font-size: 1.2rem;">{{ cuenta.Saldo_Pendiente | currency }}</span>
                             </p>
                             <p><strong>Fecha Vencimiento:</strong> 
                                 {% if cuenta.Fecha_Vencimiento %}
@@ -75,7 +75,7 @@
                                     </div>
                                     <div>
                                         <span class="fw-bold" style="font-size: 1.1rem; color: #d97706;">
-                                            C${{ "%.2f"|format(cuenta.Saldo_Total_Cliente) if cuenta.Saldo_Total_Cliente else "0.00" }}
+                                            {{ cuenta.Saldo_Total_Cliente | currency }}
                                         </span>
                                     </div>
                                 </div>
@@ -98,12 +98,12 @@
                                 <div class="progress-bar bg-success" role="progressbar" 
                                      style="width: {{ porcentaje }}%;" 
                                      aria-valuenow="{{ porcentaje }}" aria-valuemin="0" aria-valuemax="100">
-                                    {{ porcentaje | cantidad }}% Pagado
+                                    {{ "%.1f"|format(porcentaje) }}% Pagado
                                 </div>
                             </div>
                             <div class="d-flex justify-content-between mt-1">
-                                <small>Pagado: C${{ (cuenta.Monto_Movimiento - cuenta.Saldo_Pendiente) | cantidad }}</small>
-                                <small>Total: C${{ cuenta.Monto_Movimiento | cantidad }}</small>
+                                <small>Pagado: {{ (cuenta.Monto_Movimiento - cuenta.Saldo_Pendiente) | currency }}</small>
+                                <small>Total: {{ cuenta.Monto_Movimiento | currency }}</small>
                             </div>
                         </div>
                     </div>
@@ -129,15 +129,15 @@
                     </h6>
                 </div>
                 <div class="card-body">
-                    <form method="POST" action="{{ url_for('admin.admin_registrar_pago', id_movimiento=cuenta.ID_Movimiento) }}" id="formPago">
+                    <form method="POST" action="{{ url_for('admin.admin_registrar_pago', id_movimiento=cuenta.ID_Movimiento) }}" id="formPago" data-no-prevent-double="true">
                         <div class="form-group mb-3">
                             <label for="monto" class="form-label-premium fw-bold">Monto del Pago *</label>
                             <input type="number" class="form-control form-control-premium form-control-lg" id="monto" name="monto" 
-                                   step="0.01" min="0.01" max="{{ cuenta.Saldo_Pendiente | cantidad }}" 
+                                   step="0.01" min="0.01" max="{{ '%.2f'|format(cuenta.Saldo_Pendiente) }}" 
                                    required placeholder="0.00" style="font-size: 1.2rem;"
-                                   value="{{ "%.2f"|format(cuenta.Saldo_Pendiente) if cuenta.Saldo_Pendiente > 0 else '' }}">
+                                   value="{{ '%.2f'|format(cuenta.Saldo_Pendiente) if cuenta.Saldo_Pendiente > 0 else '' }}">
                             <small class="form-text text-muted d-block mt-1">
-                                Saldo disponible de esta cuenta: <span class="fw-bold text-danger">C${{ cuenta.Saldo_Pendiente | cantidad }}</span>
+                                Saldo disponible de esta cuenta: <span class="fw-bold text-danger">{{ cuenta.Saldo_Pendiente | currency }}</span>
                             </small>
                         </div>
 
@@ -215,22 +215,22 @@
                         <table class="table table-sm table-borderless">
                             <tr>
                                 <td>Monto Original Esta Cuenta:</td>
-                                <td class="text-right font-weight-bold text-slate-800">C${{ cuenta.Monto_Movimiento | cantidad }}</td>
+                                <td class="text-right font-weight-bold text-slate-800">{{ cuenta.Monto_Movimiento | currency }}</td>
                             </tr>
                             <tr>
                                 <td>Saldo Pendiente Esta Cuenta:</td>
-                                <td class="text-right font-weight-bold text-danger">C${{ cuenta.Saldo_Pendiente | cantidad }}</td>
+                                <td class="text-right font-weight-bold text-danger">{{ cuenta.Saldo_Pendiente | currency }}</td>
                             </tr>
                             <tr class="table-warning bg-warning bg-opacity-10">
                                 <td>Saldo TOTAL Cliente:</td>
                                 <td class="text-right font-weight-bold" style="color: #d97706;">
-                                    C${{ "%.2f"|format(cuenta.Saldo_Total_Cliente) if cuenta.Saldo_Total_Cliente else "0.00" }}
+                                    {{ cuenta.Saldo_Total_Cliente | currency }}
                                 </td>
                             </tr>
                             <tr>
                                 <td>Pagado Esta Cuenta:</td>
                                 <td class="text-right font-weight-bold text-success">
-                                    C${{ (cuenta.Monto_Movimiento - cuenta.Saldo_Pendiente) | cantidad }}
+                                    {{ (cuenta.Monto_Movimiento - cuenta.Saldo_Pendiente) | currency }}
                                 </td>
                             </tr>
                         </table>
@@ -242,12 +242,12 @@
                         <div id="simulacionSaldo" class="mt-2 p-2 bg-light rounded">
                             <p class="mb-1">
                                 <strong>Saldo de esta cuenta:</strong> 
-                                <span id="nuevoSaldo" class="font-weight-bold">C${{ cuenta.Saldo_Pendiente | cantidad }}</span>
+                                <span id="nuevoSaldo" class="font-weight-bold">{{ cuenta.Saldo_Pendiente | currency }}</span>
                             </p>
                             <p class="mb-1">
                                 <strong>Saldo TOTAL del cliente:</strong>
                                 <span id="nuevoSaldoTotalCliente" class="font-weight-bold">
-                                    C${{ "%.2f"|format(cuenta.Saldo_Total_Cliente) if cuenta.Saldo_Total_Cliente else "0.00" }}
+                                    {{ cuenta.Saldo_Total_Cliente | currency }}
                                 </span>
                             </p>
                             <p class="mb-0">
@@ -323,10 +323,22 @@ document.addEventListener('DOMContentLoaded', function() {
     const resumenDetallesContenido = document.getElementById('resumenDetallesContenido');
     const saldoMaximo = parseFloat({{ cuenta.Saldo_Pendiente }});
     const saldoTotalCliente = parseFloat({{ cuenta.Saldo_Total_Cliente if cuenta.Saldo_Total_Cliente else 0 }});
+    const cuentaVencida = {{ 'true' if (cuenta.Fecha_Vencimiento and cuenta.Fecha_Vencimiento < today) else 'false' }};
     const form = document.getElementById('formPago');
     const nuevoSaldoSpan = document.getElementById('nuevoSaldo');
     const nuevoSaldoTotalClienteSpan = document.getElementById('nuevoSaldoTotalCliente');
     const nuevoEstadoSpan = document.getElementById('nuevoEstado');
+
+    function normalizarTexto(txt) {
+        return (txt || '').toString().toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+    }
+
+    function formatearMoneda(val) {
+        return 'C$' + (Number(val) || 0).toLocaleString('en-US', {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2
+        });
+    }
     
     // Configuraciones por tipo de método de pago
     const configMetodos = {
@@ -381,7 +393,7 @@ document.addEventListener('DOMContentLoaded', function() {
             ],
             instrucciones: 'Ingrese los datos de la transferencia bancaria.'
         },
-        'DEPÓSITO': {
+        'DEPOSITO': {
             titulo: 'Detalles de Depósito Bancario',
             campos: [
                 {
@@ -499,7 +511,7 @@ document.addEventListener('DOMContentLoaded', function() {
     // Función para actualizar los campos de detalles
     function actualizarCamposDetalles() {
         const metodoSeleccionado = metodoSelect.options[metodoSelect.selectedIndex];
-        const metodoNombre = metodoSeleccionado.getAttribute('data-tipo');
+        const metodoNombre = normalizarTexto(metodoSeleccionado.getAttribute('data-tipo'));
         
         // Limpiar contenedor
         detallesContainer.innerHTML = '';
@@ -603,13 +615,12 @@ document.addEventListener('DOMContentLoaded', function() {
         detallesContainer.innerHTML = camposHTML;
         
         // Si es efectivo, agregar event listeners para calcular cambio
-        if (metodoNombre.includes('EFECTIVO')) {
+        if (metodoNombre.includes('EFECTIVO') || metodoNombre.includes('CASH')) {
             const recibidoInput = document.getElementById('efectivo_recibido');
             const cambioInput = document.getElementById('efectivo_cambio');
             
             if (recibidoInput && cambioInput) {
                 recibidoInput.addEventListener('input', calcularCambio);
-                montoInput.addEventListener('input', calcularCambio);
                 recibidoInput.addEventListener('blur', actualizarResumenDetalles);
             }
         } else {
@@ -646,11 +657,11 @@ document.addEventListener('DOMContentLoaded', function() {
     // Función para actualizar el resumen de detalles
     function actualizarResumenDetalles() {
         const metodoSeleccionado = metodoSelect.options[metodoSelect.selectedIndex];
-        const metodoNombre = metodoSeleccionado.getAttribute('data-tipo');
+        const metodoNombre = normalizarTexto(metodoSeleccionado.getAttribute('data-tipo'));
         
         let detallesHTML = '';
         
-        if (metodoNombre && metodoNombre.includes('EFECTIVO')) {
+        if (metodoNombre && (metodoNombre.includes('EFECTIVO') || metodoNombre.includes('CASH'))) {
             const recibido = document.getElementById('efectivo_recibido')?.value;
             const cambio = document.getElementById('efectivo_cambio')?.value;
             if (recibido) {
@@ -669,7 +680,7 @@ document.addEventListener('DOMContentLoaded', function() {
             if (banco) detallesHTML += `<p><strong>Banco:</strong> ${banco}</p>`;
             if (fecha) detallesHTML += `<p><strong>Fecha:</strong> ${fecha}</p>`;
         }
-        else if (metodoNombre && metodoNombre.includes('DEPÓSITO')) {
+        else if (metodoNombre && metodoNombre.includes('DEPOSITO')) {
             const numero = document.getElementById('deposito_numero')?.value;
             const banco = document.getElementById('deposito_banco')?.value;
             const fecha = document.getElementById('deposito_fecha')?.value;
@@ -722,11 +733,11 @@ document.addEventListener('DOMContentLoaded', function() {
     // Función para preparar detalles antes de enviar
     function prepararDetallesParaEnvio() {
         const metodoSeleccionado = metodoSelect.options[metodoSelect.selectedIndex];
-        const metodoNombre = metodoSeleccionado.getAttribute('data-tipo');
+        const metodoNombre = normalizarTexto(metodoSeleccionado.getAttribute('data-tipo'));
         
         let detalles = '';
         
-        if (metodoNombre && metodoNombre.includes('EFECTIVO')) {
+        if (metodoNombre && (metodoNombre.includes('EFECTIVO') || metodoNombre.includes('CASH'))) {
             const recibido = document.getElementById('efectivo_recibido')?.value;
             const cambio = document.getElementById('efectivo_cambio')?.value;
             if (recibido) {
@@ -745,7 +756,7 @@ document.addEventListener('DOMContentLoaded', function() {
             if (banco) detalles += (detalles ? ', ' : '') + `Banco: ${banco}`;
             if (fecha) detalles += (detalles ? ', ' : '') + `Fecha: ${fecha}`;
         }
-        else if (metodoNombre && metodoNombre.includes('DEPÓSITO')) {
+        else if (metodoNombre && metodoNombre.includes('DEPOSITO')) {
             const numero = document.getElementById('deposito_numero')?.value;
             const banco = document.getElementById('deposito_banco')?.value;
             const fecha = document.getElementById('deposito_fecha')?.value;
@@ -804,31 +815,31 @@ document.addEventListener('DOMContentLoaded', function() {
         let nuevoSaldo = saldoMaximo - montoPago;
         let nuevoSaldoTotalCliente = saldoTotalCliente - montoPago;
         
-        // Asegurar que no sea negativo
-        if (nuevoSaldo < 0) {
+        // Tolerancia de redondeo (consistente con el backend <= 0.01)
+        if (nuevoSaldo <= 0.01) {
             nuevoSaldo = 0;
         }
-        if (nuevoSaldoTotalCliente < 0) {
+        if (nuevoSaldoTotalCliente <= 0.01) {
             nuevoSaldoTotalCliente = 0;
         }
         
         // Actualizar display del nuevo saldo
-        nuevoSaldoSpan.textContent = 'C$' + nuevoSaldo.toFixed(2);
-        nuevoSaldoTotalClienteSpan.textContent = 'C$' + nuevoSaldoTotalCliente.toFixed(2);
+        nuevoSaldoSpan.textContent = formatearMoneda(nuevoSaldo);
+        nuevoSaldoTotalClienteSpan.textContent = formatearMoneda(nuevoSaldoTotalCliente);
         
         // Actualizar estado
         if (nuevoSaldo === 0) {
             nuevoEstadoSpan.className = 'badge';
             nuevoEstadoSpan.style = 'color: #16a34a !important; background-color: rgba(22, 163, 74, 0.08) !important; border: 1px solid rgba(22, 163, 74, 0.15) !important;';
             nuevoEstadoSpan.textContent = 'Pagada';
-        } else if (nuevoSaldo > 0) {
+        } else if (cuentaVencida) {
+            nuevoEstadoSpan.className = 'badge';
+            nuevoEstadoSpan.style = 'color: #dc2626 !important; background-color: rgba(220, 38, 38, 0.08) !important; border: 1px solid rgba(220, 38, 38, 0.15) !important;';
+            nuevoEstadoSpan.textContent = 'Vencida';
+        } else {
             nuevoEstadoSpan.className = 'badge';
             nuevoEstadoSpan.style = 'color: #d97706 !important; background-color: rgba(245, 158, 11, 0.08) !important; border: 1px solid rgba(245, 158, 11, 0.15) !important;';
             nuevoEstadoSpan.textContent = 'Pendiente';
-        } else {
-            nuevoEstadoSpan.className = 'badge';
-            nuevoEstadoSpan.style = 'color: #dc2626 !important; background-color: rgba(220, 38, 38, 0.08) !important; border: 1px solid rgba(220, 38, 38, 0.15) !important;';
-            nuevoEstadoSpan.textContent = 'Error';
         }
         
         // Cambiar color del nuevo saldo
@@ -878,21 +889,21 @@ document.addEventListener('DOMContentLoaded', function() {
         // Validaciones básicas
         if (monto <= 0) {
             e.preventDefault();
-            Swal.fire('❌ Por favor ingrese un monto válido (mayor a cero, '', 'info')');
+            Swal.fire('Monto inválido', 'Por favor ingrese un monto válido (mayor a cero).', 'warning');
             montoInput.focus();
             return false;
         }
         
-        if (monto > saldoMaximo) {
+        if (monto > saldoMaximo + 0.001) {
             e.preventDefault();
-            Swal.fire('❌ El monto no puede ser mayor al saldo pendiente (C$' + saldoMaximo.toFixed(2, '', 'info') + ')');
+            Swal.fire('Monto excedido', 'El monto no puede ser mayor al saldo pendiente (' + formatearMoneda(saldoMaximo) + ').', 'warning');
             montoInput.focus();
             return false;
         }
         
         if (!metodoPago) {
             e.preventDefault();
-            Swal.fire('❌ Por favor seleccione un método de pago', '', 'info');
+            Swal.fire('Método requerido', 'Por favor seleccione un método de pago.', 'warning');
             metodoSelect.focus();
             return false;
         }
@@ -902,29 +913,29 @@ document.addEventListener('DOMContentLoaded', function() {
         
         // Validaciones específicas por método
         const metodoSeleccionado = metodoSelect.options[metodoSelect.selectedIndex];
-        const metodoNombre = metodoSeleccionado.getAttribute('data-tipo') || '';
+        const metodoNombre = normalizarTexto(metodoSeleccionado.getAttribute('data-tipo'));
         
-        if (metodoNombre.includes('EFECTIVO')) {
+        if (metodoNombre.includes('EFECTIVO') || metodoNombre.includes('CASH')) {
             const recibido = parseFloat(document.getElementById('efectivo_recibido')?.value) || 0;
             if (!recibido || recibido <= 0) {
                 e.preventDefault();
-                Swal.fire('❌ Debe ingresar la cantidad recibida en efectivo', '', 'info');
-                document.getElementById('efectivo_recibido').focus();
+                Swal.fire('Dato requerido', 'Debe ingresar la cantidad recibida en efectivo.', 'warning');
+                document.getElementById('efectivo_recibido')?.focus();
                 return false;
             }
-            if (recibido < monto) {
+            if (recibido + 0.001 < monto) {
                 e.preventDefault();
-                Swal.fire('❌ La cantidad recibida no puede ser menor al monto del pago', '', 'info');
-                document.getElementById('efectivo_recibido').focus();
+                Swal.fire('Efectivo insuficiente', 'La cantidad recibida no puede ser menor al monto del pago.', 'warning');
+                document.getElementById('efectivo_recibido')?.focus();
                 return false;
             }
         }
-        else if (metodoNombre.includes('TRANSFERENCIA') || metodoNombre.includes('DEPÓSITO')) {
+        else if (metodoNombre.includes('TRANSFERENCIA') || metodoNombre.includes('DEPOSITO')) {
             const numero = document.getElementById('transferencia_numero')?.value || 
                           document.getElementById('deposito_numero')?.value;
             if (!numero || numero.trim() === '') {
                 e.preventDefault();
-                Swal.fire('❌ Debe ingresar el número de transacción o referencia', '', 'info');
+                Swal.fire('Referencia requerida', 'Debe ingresar el número de transacción o referencia.', 'warning');
                 const input = document.getElementById('transferencia_numero') || 
                              document.getElementById('deposito_numero');
                 input?.focus();
@@ -936,23 +947,23 @@ document.addEventListener('DOMContentLoaded', function() {
             const banco = document.getElementById('cheque_banco')?.value;
             if (!numero || numero.trim() === '') {
                 e.preventDefault();
-                Swal.fire('❌ Debe ingresar el número de cheque', '', 'info');
-                document.getElementById('cheque_numero').focus();
+                Swal.fire('Dato requerido', 'Debe ingresar el número de cheque.', 'warning');
+                document.getElementById('cheque_numero')?.focus();
                 return false;
             }
             if (!banco || banco.trim() === '') {
                 e.preventDefault();
-                Swal.fire('❌ Debe ingresar el nombre del banco', '', 'info');
-                document.getElementById('cheque_banco').focus();
+                Swal.fire('Dato requerido', 'Debe ingresar el nombre del banco.', 'warning');
+                document.getElementById('cheque_banco')?.focus();
                 return false;
             }
         }
         else if (metodoNombre.includes('TARJETA')) {
             const numero = document.getElementById('tarjeta_numero')?.value;
-            if (!numero || numero.trim() === '' || numero.length !== 4) {
+            if (!numero || numero.trim() === '' || numero.trim().length !== 4) {
                 e.preventDefault();
-                Swal.fire('❌ Debe ingresar los últimos 4 dígitos de la tarjeta', '', 'info');
-                document.getElementById('tarjeta_numero').focus();
+                Swal.fire('Dato requerido', 'Debe ingresar los últimos 4 dígitos de la tarjeta.', 'warning');
+                document.getElementById('tarjeta_numero')?.focus();
                 return false;
             }
         }
@@ -961,30 +972,32 @@ document.addEventListener('DOMContentLoaded', function() {
             const comprobante = document.getElementById('sinpe_comprobante')?.value;
             if (!numero || numero.trim() === '') {
                 e.preventDefault();
-                Swal.fire('❌ Debe ingresar el número de teléfono', '', 'info');
-                document.getElementById('sinpe_numero').focus();
+                Swal.fire('Dato requerido', 'Debe ingresar el número de teléfono.', 'warning');
+                document.getElementById('sinpe_numero')?.focus();
                 return false;
             }
             if (!comprobante || comprobante.trim() === '') {
                 e.preventDefault();
-                Swal.fire('❌ Debe ingresar el número de comprobante', '', 'info');
-                document.getElementById('sinpe_comprobante').focus();
+                Swal.fire('Dato requerido', 'Debe ingresar el número de comprobante.', 'warning');
+                document.getElementById('sinpe_comprobante')?.focus();
                 return false;
             }
         }
         
         // Confirmación final
-        const nuevoSaldo = saldoMaximo - monto;
-        const nuevoSaldoTotal = saldoTotalCliente - monto;
-        const estadoFinal = nuevoSaldo === 0 ? 'PAGADA' : 'PENDIENTE';
+        let nuevoSaldo = saldoMaximo - monto;
+        let nuevoSaldoTotal = saldoTotalCliente - monto;
+        if (nuevoSaldo <= 0.01) nuevoSaldo = 0;
+        if (nuevoSaldoTotal <= 0.01) nuevoSaldoTotal = 0;
+        const estadoFinal = nuevoSaldo === 0 ? 'PAGADA' : (cuentaVencida ? 'VENCIDA' : 'PENDIENTE');
         
         let confirmMessage = `¿Está seguro de registrar este pago?\n\n` +
-                            `Método: ${metodoSeleccionado.textContent}\n` +
-                            `Monto del pago: C$${monto.toFixed(2)}\n` +
-                            `Saldo anterior de esta cuenta: C$${saldoMaximo.toFixed(2)}\n` +
-                            `Nuevo saldo de esta cuenta: C$${nuevoSaldo.toFixed(2)}\n` +
-                            `Saldo TOTAL del cliente antes: C$${saldoTotalCliente.toFixed(2)}\n` +
-                            `Saldo TOTAL del cliente después: C$${nuevoSaldoTotal.toFixed(2)}\n` +
+                            `Método: ${metodoSeleccionado.textContent.trim()}\n` +
+                            `Monto del pago: ${formatearMoneda(monto)}\n` +
+                            `Saldo anterior de esta cuenta: ${formatearMoneda(saldoMaximo)}\n` +
+                            `Nuevo saldo de esta cuenta: ${formatearMoneda(nuevoSaldo)}\n` +
+                            `Saldo TOTAL del cliente antes: ${formatearMoneda(saldoTotalCliente)}\n` +
+                            `Saldo TOTAL del cliente después: ${formatearMoneda(nuevoSaldoTotal)}\n` +
                             `Estado final: ${estadoFinal}`;
         
         if (detalles) {

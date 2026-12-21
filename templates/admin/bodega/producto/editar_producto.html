@@ -72,6 +72,8 @@
 {% endblock %}
 
 {% block content %}
+{% set unidad_fmt = producto['Nombre_Unidad'] or producto['Abreviatura'] or 'Und' %}
+{% set estado_actual = (producto['Estado'] or 'activo')|lower %}
 <div class="container-fluid py-3">
     <!-- Encabezado -->
     <div class="historial-header d-flex flex-wrap justify-content-between align-items-center gap-3">
@@ -95,9 +97,9 @@
                 <div class="stats-icon text-primary bg-primary bg-opacity-10 mb-2">
                     <i class="fas fa-warehouse"></i>
                 </div>
-                <div class="stats-number">{{ producto.get('Existencias_Totales', 0) | cantidad }}</div>
+                <div class="stats-number">{{ producto.get('Existencias_Totales', 0) | cantidad(unidad_fmt) }}</div>
                 <div class="stats-label">Existencias Totales</div>
-                <small class="text-muted d-block mt-2 font-monospace">{{ producto['Abreviatura'] }}</small>
+                <small class="text-muted d-block mt-2 font-monospace">{{ producto['Abreviatura'] or '' }}</small>
             </div>
         </div>
         <div class="col-12 col-md-4">
@@ -105,9 +107,9 @@
                 <div class="stats-icon text-warning bg-warning bg-opacity-10 mb-2">
                     <i class="fas fa-chart-line"></i>
                 </div>
-                <div class="stats-number text-warning">{{ producto['Stock_Minimo'] | cantidad }}</div>
+                <div class="stats-number text-warning">{{ (producto['Stock_Minimo'] if producto['Stock_Minimo'] is not none else 0) | cantidad('Und') }}</div>
                 <div class="stats-label">Stock Mínimo</div>
-                <small class="text-muted d-block mt-2 font-monospace">{{ producto['Abreviatura'] }}</small>
+                <small class="text-muted d-block mt-2 font-monospace">{{ producto['Abreviatura'] or '' }}</small>
             </div>
         </div>
         <div class="col-12 col-md-4">
@@ -115,9 +117,9 @@
                 <div class="stats-icon text-success bg-success bg-opacity-10 mb-2">
                     <i class="fas fa-ruler"></i>
                 </div>
-                <div class="stats-number text-success">{{ producto['Nombre_Unidad'] }}</div>
+                <div class="stats-number text-success">{{ producto['Nombre_Unidad'] or 'Sin unidad' }}</div>
                 <div class="stats-label">Unidad de Medida</div>
-                <small class="text-muted d-block mt-2 font-monospace">{{ producto['Abreviatura'] }}</small>
+                <small class="text-muted d-block mt-2 font-monospace">{{ producto['Abreviatura'] or '' }}</small>
             </div>
         </div>
     </div>
@@ -128,7 +130,7 @@
             <h5 class="fw-bold text-slate-800 mb-0"><i class="fas fa-box text-primary me-2"></i>Información del Producto</h5>
         </div>
         <div class="card-body p-4">
-            <form method="POST" action="{{ url_for('admin.admin_editar_producto', id_producto=producto['ID_Producto']) }}">
+            <form id="editProductForm" method="POST" action="{{ url_for('admin.admin_editar_producto', id_producto=producto['ID_Producto']) }}">
                 <div class="row g-3">
                     <div class="col-md-6">
                         <label class="form-label-premium filter-label-premium">ID Producto</label>
@@ -147,7 +149,7 @@
                     <div class="col-12">
                         <label class="form-label-premium filter-label-premium required-star">Descripción</label>
                         <input type="text" class="form-control form-control-premium" name="Descripcion" 
-                               value="{{ producto['Descripcion'] }}" placeholder="Descripción del producto" required>
+                               value="{{ producto['Descripcion'] or '' }}" placeholder="Descripción del producto" required>
                         <div class="form-text">Nombre o descripción completa del producto</div>
                     </div>
                 </div>
@@ -158,10 +160,9 @@
                         <select class="form-select form-select-premium" name="Unidad_Medida" required>
                             <option value="">Seleccionar unidad</option>
                             {% for unidad in unidades %}
-                            <option value="{{ unidad['ID_Unidad'] }}" 
-                                    {% if producto['Unidad_Medida'] == unidad['ID_Unidad'] %}selected{% endif %}>
-                                {{ unidad['Descripcion'] }} 
-                                {% if unidad['Abreviatura'] %}({{ unidad['Abreviatura'] }}){% endif %}
+                            <option value="{{ unidad['id'] }}" 
+                                    {% if producto['Unidad_Medida'] is not none and producto['Unidad_Medida']|int == unidad['id']|int %}selected{% endif %}>
+                                {{ unidad['nombre'] }}{% if unidad['abreviatura'] %} ({{ unidad['abreviatura'] }}){% endif %}
                             </option>
                             {% endfor %}
                         </select>
@@ -171,9 +172,9 @@
                         <select class="form-select form-select-premium" name="ID_Categoria" required>
                             <option value="">Seleccionar categoría</option>
                             {% for categoria in categorias %}
-                            <option value="{{ categoria['ID_Categoria'] }}" 
-                                    {% if producto['ID_Categoria'] == categoria['ID_Categoria'] %}selected{% endif %}>
-                                {{ categoria['Descripcion'] }}
+                            <option value="{{ categoria['id'] }}" 
+                                    {% if producto['ID_Categoria'] is not none and producto['ID_Categoria']|int == categoria['id']|int %}selected{% endif %}>
+                                {{ categoria['nombre'] }}
                             </option>
                             {% endfor %}
                         </select>
@@ -186,7 +187,7 @@
                         <div class="input-group">
                             <span class="input-group-text bg-light text-muted border-end-0">C$</span>
                             <input type="number" class="form-control form-control-premium border-start-0" name="Precio_Mercado" 
-                                   value="{{ producto['Precio_Mercado'] or 0 }}" step="0.01" min="0">
+                                   value="{{ producto['Precio_Mercado'] if producto['Precio_Mercado'] is not none else 0 }}" step="0.01" min="0">
                         </div>
                         <div class="form-text">Precio de venta al público general</div>
                     </div>
@@ -195,7 +196,7 @@
                         <div class="input-group">
                             <span class="input-group-text bg-light text-muted border-end-0">C$</span>
                             <input type="number" class="form-control form-control-premium border-start-0" name="Precio_Mayorista" 
-                                   value="{{ producto['Precio_Mayorista'] or 0 }}" step="0.01" min="0">
+                                   value="{{ producto['Precio_Mayorista'] if producto['Precio_Mayorista'] is not none else 0 }}" step="0.01" min="0">
                         </div>
                         <div class="form-text">Precio para compras al por mayor</div>
                     </div>
@@ -204,7 +205,7 @@
                         <div class="input-group">
                             <span class="input-group-text bg-light text-muted border-end-0">C$</span>
                             <input type="number" class="form-control form-control-premium border-start-0" name="Precio_Ruta" 
-                                   value="{{ producto['Precio_Ruta'] or 0 }}" step="0.01" min="0">
+                                   value="{{ producto['Precio_Ruta'] if producto['Precio_Ruta'] is not none else 0 }}" step="0.01" min="0">
                         </div>
                         <div class="form-text">Precio especial para rutas de venta</div>
                     </div>
@@ -214,7 +215,7 @@
                     <div class="col-md-4">
                         <label class="form-label-premium filter-label-premium">Stock Mínimo</label>
                         <input type="number" class="form-control form-control-premium" name="Stock_Minimo" 
-                               value="{{ producto['Stock_Minimo'] or 5 }}" step="0.01" min="0">
+                               value="{{ producto['Stock_Minimo'] if producto['Stock_Minimo'] is not none else 5 }}" step="0.01" min="0">
                         <div class="form-text">Nivel mínimo de inventario</div>
                     </div>
                     <div class="col-md-4">
@@ -222,9 +223,9 @@
                         <select class="form-select form-select-premium" name="ID_Empresa" required>
                             <option value="">Seleccionar empresa</option>
                             {% for empresa in empresas %}
-                            <option value="{{ empresa['ID_Empresa'] }}" 
-                                    {% if producto['ID_Empresa'] == empresa['ID_Empresa'] %}selected{% endif %}>
-                                {{ empresa['Nombre_Empresa'] }}
+                            <option value="{{ empresa['id'] }}" 
+                                    {% if producto['ID_Empresa'] is not none and producto['ID_Empresa']|int == empresa['id']|int %}selected{% endif %}>
+                                {{ empresa['nombre'] }}
                             </option>
                             {% endfor %}
                         </select>
@@ -232,8 +233,8 @@
                     <div class="col-md-4">
                         <label class="form-label-premium filter-label-premium">Estado</label>
                         <select class="form-select form-select-premium" name="Estado">
-                            <option value="activo" {% if producto['Estado'] == 'activo' %}selected{% endif %}>Activo</option>
-                            <option value="inactivo" {% if producto['Estado'] == 'inactivo' %}selected{% endif %}>Inactivo</option>
+                            <option value="activo" {% if estado_actual == 'activo' %}selected{% endif %}>Activo</option>
+                            <option value="inactivo" {% if estado_actual == 'inactivo' %}selected{% endif %}>Inactivo</option>
                         </select>
                         <div class="form-text">Estado del producto en el sistema</div>
                     </div>
@@ -244,11 +245,16 @@
                 <div class="row mt-4">
                     <div class="col-12">
                         <hr class="my-4">
-                        <div class="d-flex justify-content-between align-items-center mb-3">
+                        <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
                             <h6 class="fw-bold text-slate-800 mb-0"><i class="fas fa-warehouse text-primary me-2"></i>Inventario por Bodega</h6>
-                            <button type="button" class="btn btn-sm btn-outline-primary rounded-3" data-bs-toggle="modal" data-bs-target="#modalTransferirStock">
-                                <i class="fas fa-exchange-alt me-1"></i> Transferir Stock
-                            </button>
+                            <div class="d-flex gap-2">
+                                <button type="button" class="btn btn-sm btn-outline-success rounded-3" data-bs-toggle="modal" data-bs-target="#modalAsignarBodega">
+                                    <i class="fas fa-plus me-1"></i> Asignar a Bodega
+                                </button>
+                                <button type="button" class="btn btn-sm btn-outline-primary rounded-3" data-bs-toggle="modal" data-bs-target="#modalTransferirStock">
+                                    <i class="fas fa-exchange-alt me-1"></i> Transferir Stock
+                                </button>
+                            </div>
                         </div>
                         <div class="table-responsive">
                             <table class="table table-hover table-modern align-middle mb-0">
@@ -261,12 +267,14 @@
                                 </thead>
                                 <tbody>
                                     {% for inventario in inventario_bodegas %}
-                                    <tr class="{% if inventario['Existencias']|float <= producto['Stock_Minimo']|float %}table-light text-muted{% endif %}">
+                                    {% set inv_exist = (inventario['Existencias'] or 0)|float %}
+                                    {% set stock_min_num = (producto['Stock_Minimo'] or 0)|float %}
+                                    <tr class="{% if inv_exist <= stock_min_num %}table-light text-muted{% endif %}">
                                         <td><strong>{{ inventario['Nombre_Bodega'] }}</strong></td>
                                         <td>{{ inventario['Nombre_Empresa'] }}</td>
                                         <td>
-                                            <span class="fw-semibold text-slate-800">{{ inventario['Existencias'] | cantidad }} {{ producto['Abreviatura'] }}</span>
-                                            {% if inventario['Existencias']|float <= producto['Stock_Minimo']|float %}
+                                            <span class="fw-semibold text-slate-800">{{ inventario['Existencias'] | cantidad(unidad_fmt) }} {{ producto['Abreviatura'] or '' }}</span>
+                                            {% if inv_exist <= stock_min_num %}
                                             <span class="badge-stock badge-critical ms-2"><i class="fas fa-exclamation-triangle me-1"></i>Stock Bajo</span>
                                             {% endif %}
                                          </td>
@@ -313,7 +321,7 @@
                                     <small class="text-muted d-block">Fecha creación:</small>
                                     <span class="fw-semibold text-slate-700">
                                         {% if producto['Fecha_Creacion'] %}
-                                            {{ producto['Fecha_Creacion'].strftime('%d/%m/%Y %H:%M') }}
+                                            {{ producto['Fecha_Creacion'] | datetime('%d/%m/%Y %H:%M') }}
                                         {% else %}
                                             N/A
                                         {% endif %}
@@ -355,14 +363,14 @@
                 <h5 class="modal-title" id="modalTransferirStockLabel"><i class="fas fa-exchange-alt text-primary me-2"></i>Transferir Stock</h5>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
-            <form method="POST" action="{{ url_for('admin.admin_transferir_producto_bodega', id_producto=producto['ID_Producto']) }}">
+            <form id="transferStockForm" method="POST" action="{{ url_for('admin.admin_transferir_producto_bodega', id_producto=producto['ID_Producto']) }}">
                 <div class="modal-body">
                     <div class="mb-3">
                         <label class="form-label required-star">Bodega Origen</label>
                         <select class="form-select" name="id_bodega_origen" required>
                             <option value="">Seleccione bodega origen...</option>
                             {% for inv in inventario_bodegas %}
-                                <option value="{{ inv['ID_Bodega'] }}">{{ inv['Nombre_Bodega'] }} (Disp: {{ inv['Existencias'] | cantidad }})</option>
+                                <option value="{{ inv['ID_Bodega'] }}">{{ inv['Nombre_Bodega'] }} (Disp: {{ inv['Existencias'] | cantidad(unidad_fmt) }})</option>
                             {% endfor %}
                         </select>
                     </div>
@@ -376,7 +384,7 @@
                         </select>
                     </div>
                     <div class="mb-3">
-                        <label class="form-label required-star">Cantidad a Transferir ({{ producto['Abreviatura'] }})</label>
+                        <label class="form-label required-star">Cantidad a Transferir ({{ producto['Abreviatura'] or 'Und' }})</label>
                         <input type="number" class="form-control" name="cantidad" step="0.01" min="0.01" required>
                     </div>
                     <div class="mb-3">
@@ -416,7 +424,7 @@
                         </select>
                     </div>
                     <div class="mb-3">
-                        <label class="form-label required-star">Cantidad Inicial ({{ producto['Abreviatura'] }})</label>
+                        <label class="form-label required-star">Cantidad Inicial ({{ producto['Abreviatura'] or 'Und' }})</label>
                         <input type="number" class="form-control" name="cantidad" step="0.01" min="0" value="0" required>
                         <div class="form-text">Puede ser 0 si solo desea asignar la bodega.</div>
                     </div>
@@ -435,7 +443,7 @@
 <script>
 document.addEventListener('DOMContentLoaded', function() {
     // Validación del formulario antes de enviar
-    const form = document.querySelector('form');
+    const form = document.getElementById('editProductForm');
     if (form) {
         form.addEventListener('submit', function(e) {
             const descripcion = form.querySelector('input[name="Descripcion"]');
@@ -528,18 +536,44 @@ document.addEventListener('DOMContentLoaded', function() {
         return new bootstrap.Tooltip(tooltipTriggerEl);
     });
     
+    // Validación del formulario de transferencia
+    const transferForm = document.getElementById('transferStockForm');
+    if (transferForm) {
+        transferForm.addEventListener('submit', function(e) {
+            const origen = transferForm.querySelector('select[name="id_bodega_origen"]').value;
+            const destino = transferForm.querySelector('select[name="id_bodega_destino"]').value;
+            if (origen && destino && origen === destino) {
+                e.preventDefault();
+                mostrarAlerta('La bodega origen y destino no pueden ser la misma', 'danger');
+                return false;
+            }
+            return true;
+        });
+    }
+
     // Advertencia de stock bajo en las tarjetas
-    const existenciasTotales = parseFloat('{{ producto.get("Existencias_Totales", 0) }}');
-    const stockMinimo = parseFloat('{{ producto["Stock_Minimo"] }}');
+    const existenciasTotales = {{ (producto.get('Existencias_Totales') or 0)|float }};
+    const stockMinimo = {{ (producto['Stock_Minimo'] if producto['Stock_Minimo'] is not none else 0)|float }};
+    const existenciasDisplay = {{ (producto.get('Existencias_Totales', 0) | cantidad(unidad_fmt))|tojson }};
+    const stockMinimoDisplay = {{ ((producto['Stock_Minimo'] if producto['Stock_Minimo'] is not none else 0) | cantidad('Und'))|tojson }};
+    const unidadAbrev = {{ (producto['Abreviatura'] or '')|tojson }};
     
     if (existenciasTotales <= stockMinimo && existenciasTotales > 0) {
         const alertDiv = document.createElement('div');
         alertDiv.className = 'alert alert-warning alert-dismissible fade show mb-4';
-        alertDiv.innerHTML = `
-            <i class="fas fa-exclamation-triangle me-2"></i>
-            <strong>¡Atención!</strong> Las existencias totales (${existenciasTotales.toFixed(2)} ${'{{ producto["Abreviatura"] }}'}) están en o por debajo del stock mínimo (${stockMinimo.toFixed(2)} ${'{{ producto["Abreviatura"] }}'}).
-            <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
-        `;
+        const icon = document.createElement('i');
+        icon.className = 'fas fa-exclamation-triangle me-2';
+        const strong = document.createElement('strong');
+        strong.textContent = '¡Atención!';
+        const suffix = unidadAbrev ? ` ${unidadAbrev}` : '';
+        const textNode = document.createTextNode(
+            ` Las existencias totales (${existenciasDisplay}${suffix}) están en o por debajo del stock mínimo (${stockMinimoDisplay}${suffix}).`
+        );
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.className = 'btn-close';
+        closeBtn.setAttribute('data-bs-dismiss', 'alert');
+        alertDiv.append(icon, strong, textNode, closeBtn);
         const container = document.querySelector('.container-fluid');
         if (container) {
             container.insertBefore(alertDiv, container.firstChild);

@@ -9,6 +9,7 @@ from datetime import date, datetime, time, timedelta
 from config.database import get_db_cursor
 from auth.decorators import admin_required, admin_or_bodega_required
 from helpers.bitacora import bitacora_decorator
+from helpers.ajuste_saldo import obtener_clientes_descuadrados, aplicar_ajuste_saldo_fifo
 from .. import admin_bp
 from ..utils import get_empresa_id
 
@@ -54,8 +55,8 @@ def admin_cuentascobrar():
                     cl.Telefono as TelefonoCliente,
                     c.Observacion,
                     c.Fecha_Vencimiento,
-                    c.Monto_Movimiento,
-                    c.Saldo_Pendiente,
+                    COALESCE(c.Monto_Movimiento, 0) as Monto_Movimiento,
+                    COALESCE(c.Saldo_Pendiente, 0) as Saldo_Pendiente,
                     c.ID_Factura,
                     c.ID_FacturaRuta,
                     -- Número de documento según el tipo
@@ -76,9 +77,9 @@ def admin_cuentascobrar():
                     c.Estado as EstadoDB,
                     -- Calcular estado actual basado en saldo y fecha
                     CASE 
-                        WHEN c.Saldo_Pendiente = 0 THEN 'Pagado'
-                        WHEN c.Fecha_Vencimiento < CURDATE() AND c.Saldo_Pendiente > 0 THEN 'Vencido'
-                        WHEN c.Saldo_Pendiente > 0 THEN 'Pendiente'
+                        WHEN COALESCE(c.Saldo_Pendiente, 0) = 0 THEN 'Pagado'
+                        WHEN c.Fecha_Vencimiento < CURDATE() AND COALESCE(c.Saldo_Pendiente, 0) > 0 THEN 'Vencido'
+                        WHEN COALESCE(c.Saldo_Pendiente, 0) > 0 THEN 'Pendiente'
                         ELSE 'Desconocido'
                     END as EstadoCalculado,
                     DATEDIFF(CURDATE(), c.Fecha_Vencimiento) as DiasVencido,
@@ -101,26 +102,28 @@ def admin_cuentascobrar():
             # === OBTENER TOTALES GLOBALES ===
             cursor.execute("""
                 SELECT 
-                    SUM(CASE WHEN Saldo_Pendiente = 0 THEN 1 ELSE 0 END) as total_pagadas,
-                    SUM(CASE WHEN Saldo_Pendiente > 0 AND Fecha_Vencimiento < CURDATE() THEN 1 ELSE 0 END) as total_vencidas,
-                    SUM(CASE WHEN Saldo_Pendiente > 0 AND (Fecha_Vencimiento >= CURDATE() OR Fecha_Vencimiento IS NULL) AND Estado != 'Pagada' THEN 1 ELSE 0 END) as total_pendientes
+                    COUNT(*) as total_todos,
+                    SUM(CASE WHEN COALESCE(Saldo_Pendiente, 0) = 0 THEN 1 ELSE 0 END) as total_pagadas,
+                    SUM(CASE WHEN COALESCE(Saldo_Pendiente, 0) > 0 AND Fecha_Vencimiento < CURDATE() AND Estado != 'Pagada' THEN 1 ELSE 0 END) as total_vencidas,
+                    SUM(CASE WHEN COALESCE(Saldo_Pendiente, 0) > 0 AND Estado != 'Pagada' THEN 1 ELSE 0 END) as total_pendientes
                 FROM cuentas_por_cobrar
                 WHERE Estado != 'Anulada'
                   AND ID_Empresa = %s
             """, (id_empresa,))
-            stats = cursor.fetchone()
-            global_pagadas = int(stats['total_pagadas'] or 0)
-            global_vencidas = int(stats['total_vencidas'] or 0)
-            global_pendientes = int(stats['total_pendientes'] or 0)
+            stats = cursor.fetchone() or {}
+            global_todos = int(stats.get('total_todos') or 0)
+            global_pagadas = int(stats.get('total_pagadas') or 0)
+            global_vencidas = int(stats.get('total_vencidas') or 0)
+            global_pendientes = int(stats.get('total_pendientes') or 0)
             
             # Aplicar filtros según el parámetro
             if filtro_estado == 'pagados':
-                query += " AND c.Saldo_Pendiente = 0"
+                query += " AND COALESCE(c.Saldo_Pendiente, 0) = 0"
             elif filtro_estado in ('vencidos', 'vencidas'):
                 filtro_estado = 'vencidos'
-                query += " AND c.Fecha_Vencimiento < CURDATE() AND c.Saldo_Pendiente > 0"
+                query += " AND c.Fecha_Vencimiento < CURDATE() AND COALESCE(c.Saldo_Pendiente, 0) > 0 AND c.Estado != 'Pagada'"
             elif filtro_estado == 'pendientes':
-                query += " AND c.Saldo_Pendiente > 0 AND c.Estado != 'Pagada'"
+                query += " AND COALESCE(c.Saldo_Pendiente, 0) > 0 AND c.Estado != 'Pagada'"
             # 'todos' no necesita filtro adicional
             
             # Ordenar según el filtro
@@ -164,27 +167,9 @@ def admin_cuentascobrar():
             cuentas = cursor.fetchall()
             
             # Calcular totales del filtro usando TODAS las cuentas filtradas
-            total_pendiente = sum(cuenta['Monto_Movimiento'] for cuenta in cuentas)
-            total_saldo = sum(cuenta['Saldo_Pendiente'] for cuenta in cuentas)
-            
-            # Las estadísticas se obtuvieron al inicio con una consulta global.
-            
-            # Obtener clientes con saldo pendiente
-            cursor.execute("""
-                SELECT 
-                    c.ID_Cliente, 
-                    c.Nombre, 
-                    SUM(cc.Saldo_Pendiente) as Saldo_Total 
-                FROM clientes c
-                JOIN cuentas_por_cobrar cc ON c.ID_Cliente = cc.ID_Cliente
-                WHERE cc.Saldo_Pendiente > 0 
-                  AND cc.Estado IN ('Pendiente', 'Vencida')
-                  AND c.ID_Empresa = %s
-                  AND cc.ID_Empresa = %s
-                GROUP BY c.ID_Cliente, c.Nombre
-                ORDER BY c.Nombre
-            """, (id_empresa, id_empresa))
-            clientes_pendientes = cursor.fetchall()
+            total_pendiente = sum(Decimal(str(cuenta['Monto_Movimiento'] or 0)) for cuenta in cuentas)
+            total_saldo = sum(Decimal(str(cuenta['Saldo_Pendiente'] or 0)) for cuenta in cuentas)
+            clientes_descuadrados = obtener_clientes_descuadrados(cursor, id_empresa)
             
             return render_template('admin/ventas/cxcobrar/cuentas_cobrar.html',
                                  cuentas=cuentas,
@@ -192,10 +177,11 @@ def admin_cuentascobrar():
                                  total_saldo=total_saldo,
                                  hoy=hoy,
                                  filtro_actual=filtro_estado,
+                                 total_todos=global_todos,
                                  total_pagadas=global_pagadas,
                                  total_vencidas=global_vencidas,
                                  total_pendientes=global_pendientes,
-                                 clientes_pendientes=clientes_pendientes)
+                                 total_descuadrados=len(clientes_descuadrados))
     except Exception:
         logger.exception("Error al cargar cuentas por cobrar")
         flash("Error interno al cargar cuentas por cobrar", "danger")
@@ -250,17 +236,21 @@ def admin_registrar_pago(id_movimiento):
                                     return redirect(url_for('admin.admin_registrar_pago', id_movimiento=id_movimiento))
                         except Exception:
                             logger.warning("No se pudo parsear detalles de efectivo en pago CxC %s", id_movimiento)
-                elif metodo_normalizado in ['TRANSFERENCIA', 'DEPOSITO', 'TRANSFERENCIA BANCARIA', 'DEPOSITO BANCARIO', 'TRANSFERENCIA/DEPOSITO']:
+                elif 'TRANSFERENCIA' in metodo_normalizado or 'DEPOSITO' in metodo_normalizado:
                     if not detalles_metodo.strip():
                         flash("Para pagos por transferencia/depósito debe proporcionar el número de transacción o referencia", "danger")
                         return redirect(url_for('admin.admin_registrar_pago', id_movimiento=id_movimiento))
-                elif metodo_normalizado in ['CHEQUE', 'CHEQUES']:
+                elif 'CHEQUE' in metodo_normalizado:
                     if not detalles_metodo.strip():
                         flash("Para pagos con cheque debe proporcionar los detalles del cheque (número, banco, etc.)", "danger")
                         return redirect(url_for('admin.admin_registrar_pago', id_movimiento=id_movimiento))
                 elif 'TARJETA' in metodo_normalizado or metodo_normalizado in ['CREDITO', 'DEBITO', 'VISA', 'MASTERCARD']:
                     if not detalles_metodo.strip():
                         flash("Para pagos con tarjeta debe proporcionar los detalles de la transacción (autorización, últimos dígitos, etc.)", "danger")
+                        return redirect(url_for('admin.admin_registrar_pago', id_movimiento=id_movimiento))
+                elif 'SINPE' in metodo_normalizado:
+                    if not detalles_metodo.strip():
+                        flash("Para pagos por SINPE debe proporcionar el teléfono y comprobante", "danger")
                         return redirect(url_for('admin.admin_registrar_pago', id_movimiento=id_movimiento))
 
                 # Bloquear cuenta por cobrar perteneciente a la empresa
@@ -286,7 +276,7 @@ def admin_registrar_pago(id_movimiento):
                     flash("No se puede registrar pago en una cuenta anulada", "danger")
                     return redirect(url_for('admin.admin_detalle_cuentacobrar', id_movimiento=id_movimiento))
                 
-                # Bloquear fila del cliente
+                # Bloquear fila del cliente y preservar eventual saldo manual sin documento en CxC
                 id_cliente = resultado['ID_Cliente']
                 cursor.execute("""
                     SELECT ID_Cliente, Nombre, Saldo_Pendiente_Total
@@ -296,6 +286,20 @@ def admin_registrar_pago(id_movimiento):
                 """, (id_cliente, id_empresa))
                 cliente_data = cursor.fetchone()
                 nombre_cliente = cliente_data['Nombre'] if cliente_data else f'Cliente ID: {id_cliente}'
+                
+                saldo_manual_previo = Decimal('0')
+                if cliente_data:
+                    cursor.execute("""
+                        SELECT COALESCE(SUM(Saldo_Pendiente), 0) AS saldo_cxc_antes
+                        FROM cuentas_por_cobrar
+                        WHERE ID_Cliente = %s
+                          AND ID_Empresa = %s
+                          AND Estado IN ('Pendiente', 'Vencida')
+                    """, (id_cliente, id_empresa))
+                    saldo_antes_row = cursor.fetchone()
+                    saldo_cxc_antes = Decimal(str(saldo_antes_row['saldo_cxc_antes'] if saldo_antes_row else 0))
+                    saldo_cliente_antes = Decimal(str(cliente_data['Saldo_Pendiente_Total'] or 0))
+                    saldo_manual_previo = max(Decimal('0'), saldo_cliente_antes - saldo_cxc_antes)
                 
                 saldo_actual = Decimal(str(resultado['Saldo_Pendiente'] or 0))
                 
@@ -345,7 +349,7 @@ def admin_registrar_pago(id_movimiento):
                     WHERE ID_Movimiento = %s AND ID_Empresa = %s
                 """, (float(nuevo_saldo), nuevo_estado, id_movimiento, id_empresa))
                 
-                # Recalcular y sincronizar saldo pendiente consolidado del cliente desde CxC
+                # Recalcular y sincronizar saldo pendiente consolidado del cliente desde CxC (preservando saldo manual)
                 if cliente_data:
                     cursor.execute("""
                         SELECT COALESCE(SUM(Saldo_Pendiente), 0) AS saldo_real
@@ -355,7 +359,8 @@ def admin_registrar_pago(id_movimiento):
                           AND Estado IN ('Pendiente', 'Vencida')
                     """, (id_cliente, id_empresa))
                     saldo_real_row = cursor.fetchone()
-                    nuevo_saldo_cliente = Decimal(str(saldo_real_row['saldo_real'] if saldo_real_row else 0))
+                    saldo_cxc_restante = Decimal(str(saldo_real_row['saldo_real'] if saldo_real_row else 0))
+                    nuevo_saldo_cliente = saldo_cxc_restante + saldo_manual_previo
                     
                     cursor.execute("""
                         UPDATE clientes 
@@ -383,15 +388,6 @@ def admin_registrar_pago(id_movimiento):
                         current_user.id,
                         f'PAGO-CXC-{id_pago:05d}'
                     ))
-                
-                if detalles_metodo.strip():
-                    cursor.execute("""
-                        UPDATE pagos_cuentascobrar 
-                        SET Comentarios = CONCAT(COALESCE(Comentarios, ''), 
-                            CASE WHEN COALESCE(Comentarios, '') != '' THEN ' | ' ELSE '' END,
-                            'Detalles: ', %s)
-                        WHERE ID_Pago = %s
-                    """, (detalles_metodo[:200], id_pago))
                 
                 if nuevo_estado == "Pagada":
                     flash(f"✅ PAGO COMPLETO REGISTRADO. La cuenta ha sido marcada como PAGADA. Monto: C${float(monto_pago):,.2f}", "success")
@@ -441,17 +437,25 @@ def admin_registrar_pago(id_movimiento):
                 flash("⚠️ Esta cuenta está anulada, no se pueden registrar pagos", "warning")
                 return redirect(url_for('admin.admin_detalle_cuentacobrar', id_movimiento=id_movimiento))
             
-            if cuenta['Saldo_Pendiente']:
-                cuenta['Saldo_Pendiente'] = float(cuenta['Saldo_Pendiente'])
-            if cuenta['Monto_Movimiento']:
-                cuenta['Monto_Movimiento'] = float(cuenta['Monto_Movimiento'])
-            if cuenta.get('Saldo_Total_Cliente'):
-                cuenta['Saldo_Total_Cliente'] = float(cuenta['Saldo_Total_Cliente'])
+            cuenta = dict(cuenta)
+            cuenta['Saldo_Pendiente'] = float(cuenta['Saldo_Pendiente'] or 0)
+            cuenta['Monto_Movimiento'] = float(cuenta['Monto_Movimiento'] or 0)
+            cuenta['Saldo_Total_Cliente'] = float(cuenta.get('Saldo_Total_Cliente') or 0)
+            if isinstance(cuenta.get('Fecha_Vencimiento'), datetime):
+                cuenta['Fecha_Vencimiento'] = cuenta['Fecha_Vencimiento'].date()
+            if isinstance(cuenta.get('Fecha'), datetime):
+                cuenta['Fecha'] = cuenta['Fecha'].date()
             
-            cursor.execute("SELECT ID_MetodoPago, Nombre FROM metodos_pago ORDER BY Nombre")
+            cursor.execute("""
+                SELECT ID_MetodoPago, Nombre
+                FROM metodos_pago
+                WHERE LOWER(Nombre) NOT LIKE '%%cruce%%'
+                  AND LOWER(Nombre) NOT LIKE '%%ajuste%%'
+                ORDER BY Nombre
+            """)
             metodos_pago = cursor.fetchall()
             
-            today = datetime.now().date()
+            today = date.today()
             
             return render_template('admin/ventas/cxcobrar/registrar_pago.html',
                                  cuenta=cuenta, 
@@ -485,6 +489,8 @@ def admin_detalle_cuentacobrar(id_movimiento):
                     c.ID_Empresa,
                     COALESCE(c.Saldo_Pendiente, 0) as Saldo_Pendiente,
                     c.ID_Factura,
+                    c.ID_FacturaRuta,
+                    c.Estado as EstadoDB,
                     c.ID_Usuario_Creacion,
                     COALESCE(cl.Nombre, 'Cliente no encontrado') as NombreCliente,
                     COALESCE(cl.RUC_CEDULA, 'N/A') as CedulaCliente,
@@ -493,20 +499,23 @@ def admin_detalle_cuentacobrar(id_movimiento):
                     COALESCE(e.Nombre_Empresa, 'N/A') as Nombre_Empresa,
                     CASE 
                         WHEN f.ID_Factura IS NOT NULL THEN CONCAT('FAC-', LPAD(f.ID_Factura, 5, '0'))
+                        WHEN fr.ID_FacturaRuta IS NOT NULL THEN CONCAT('RUTA-', LPAD(fr.ID_FacturaRuta, 5, '0'))
                         WHEN c.Num_Documento IS NOT NULL AND c.Num_Documento != '' THEN c.Num_Documento
                         ELSE 'N/A'
                     END as NumeroFactura,
-                    f.Fecha as Fecha_Factura,  -- Fecha sin formatear
+                    COALESCE(f.Fecha, fr.Fecha) as Fecha_Factura,  -- Fecha sin formatear
                     COALESCE(u.NombreUsuario, 'N/A') as UsuarioCreacion,
                     -- Estado de la cuenta
                     CASE 
+                        WHEN c.Estado = 'Anulada' THEN 'Anulada'
                         WHEN COALESCE(c.Saldo_Pendiente, 0) = 0 THEN 'Cancelado'
                         WHEN c.Fecha_Vencimiento < CURDATE() AND COALESCE(c.Saldo_Pendiente, 0) > 0 THEN 'Vencido'
                         ELSE 'Pendiente'
                     END as Estado,
                     -- Días vencidos
                     CASE 
-                        WHEN c.Fecha_Vencimiento IS NOT NULL 
+                        WHEN c.Estado != 'Anulada'
+                             AND c.Fecha_Vencimiento IS NOT NULL 
                              AND c.Fecha_Vencimiento < CURDATE() 
                              AND COALESCE(c.Saldo_Pendiente, 0) > 0 
                         THEN DATEDIFF(CURDATE(), c.Fecha_Vencimiento)
@@ -516,6 +525,7 @@ def admin_detalle_cuentacobrar(id_movimiento):
                 LEFT JOIN clientes cl ON c.ID_Cliente = cl.ID_Cliente
                 LEFT JOIN empresa e ON c.ID_Empresa = e.ID_Empresa
                 LEFT JOIN facturacion f ON c.ID_Factura = f.ID_Factura
+                LEFT JOIN facturacion_ruta fr ON c.ID_FacturaRuta = fr.ID_FacturaRuta
                 LEFT JOIN usuarios u ON c.ID_Usuario_Creacion = u.ID_Usuario
                 WHERE c.ID_Movimiento = %s AND c.ID_Empresa = %s
             """, (id_movimiento, id_empresa))
@@ -592,11 +602,23 @@ def admin_detalle_cuentacobrar(id_movimiento):
             cuenta['Fecha_ISO'] = formatear_fecha_iso(cuenta['Fecha'])
             cuenta['Fecha_Vencimiento_ISO'] = formatear_fecha_iso(cuenta['Fecha_Vencimiento'])
             cuenta['FechaFactura_ISO'] = formatear_fecha_iso(cuenta['Fecha_Factura'])
-            
-            # DEBUG: Verificar datos
+
+            # Etiqueta legible para Tipo_Movimiento
+            if cuenta.get('ID_Factura'):
+                cuenta['Tipo_Movimiento_Label'] = 'Crédito Factura Local'
+            elif cuenta.get('ID_FacturaRuta'):
+                cuenta['Tipo_Movimiento_Label'] = 'Crédito Factura en Ruta'
+            elif (cuenta.get('Num_Documento') or '').upper().startswith('SALDO-'):
+                cuenta['Tipo_Movimiento_Label'] = 'Saldo Inicial / Manual'
+            elif str(cuenta.get('Tipo_Movimiento')) == '1':
+                cuenta['Tipo_Movimiento_Label'] = 'Cargo / Crédito Local'
+            elif str(cuenta.get('Tipo_Movimiento')) == '2':
+                cuenta['Tipo_Movimiento_Label'] = 'Cargo / Crédito en Ruta'
+            else:
+                cuenta['Tipo_Movimiento_Label'] = str(cuenta.get('Tipo_Movimiento') or 'N/A')
             
             # ==================================================
-            # HISTORIAL UNIFICADO (PAGOS + ABONOS)
+            # HISTORIAL UNIFICADO (PAGOS + ABONOS, SIN DUPLICAR CRUCES)
             # ==================================================
             cursor.execute("""
                 SELECT 
@@ -621,6 +643,8 @@ def admin_detalle_cuentacobrar(id_movimiento):
                 LEFT JOIN metodos_pago mp ON p.ID_MetodoPago = mp.ID_MetodoPago
                 LEFT JOIN usuarios u ON p.ID_Usuario_Creacion = u.ID_Usuario
                 WHERE p.ID_Movimiento = %s
+                  AND COALESCE(p.Detalles_Metodo, '') NOT LIKE '%%Cruce de Cuentas%%'
+                  AND COALESCE(p.Comentarios, '') NOT LIKE '%%Cruce de Cuentas%%'
                 
                 UNION ALL
                 
@@ -630,12 +654,12 @@ def admin_detalle_cuentacobrar(id_movimiento):
                     a.ID_Detalle as id_registro,
                     a.ID_CuentaCobrar as ID_Movimiento,
                     a.Monto_Aplicado as Monto,
-                    NULL as ID_MetodoPago,
+                    a.ID_MetodoPago,
                     CONCAT('Abono registrado en caja/ruta. ID Mov Caja: ', COALESCE(a.ID_Movimiento_Caja, 0)) as Descripcion,
                     NULL as Detalles_Metodo,
                     a.ID_Usuario as ID_Usuario_Creacion,
                     a.Fecha,
-                    'Abono en ruta' as MetodoPago,
+                    COALESCE(mp2.Nombre, 'Abono en ruta') as MetodoPago,
                     COALESCE(u2.NombreUsuario, 'Usuario no disponible') as UsuarioRegistro,
                     a.Saldo_Anterior,
                     a.Saldo_Nuevo,
@@ -644,18 +668,27 @@ def admin_detalle_cuentacobrar(id_movimiento):
                     a.ID_Cliente
                 FROM abonos_detalle a
                 LEFT JOIN usuarios u2 ON a.ID_Usuario = u2.ID_Usuario
+                LEFT JOIN metodos_pago mp2 ON a.ID_MetodoPago = mp2.ID_MetodoPago
                 WHERE a.ID_CuentaCobrar = %s
                 
                 UNION ALL
                 
                 SELECT 
                     'abono' as tipo_registro,
-                    'abono_admin' as origen_abono,
+                    CASE
+                        WHEN ag.caja_movimientos LIKE '%%Cruce%%' THEN 'cruce'
+                        WHEN ag.caja_movimientos LIKE '%%AJUSTE%%' THEN 'ajuste'
+                        ELSE 'abono_admin'
+                    END as origen_abono,
                     ag.ID_Detalle as id_registro,
                     ag.ID_CuentaCobrar as ID_Movimiento,
                     ag.Monto_Aplicado as Monto,
                     ag.ID_MetodoPago,
-                    CONCAT('Abono global admin. Mov Caja: ', COALESCE(ag.caja_movimientos, 'SIN CAJA')) as Descripcion,
+                    CASE
+                        WHEN ag.caja_movimientos LIKE '%%Cruce%%' THEN 'Compensación por Cruce de Cuentas'
+                        WHEN ag.caja_movimientos LIKE '%%AJUSTE%%' THEN 'Ajuste / conciliación de saldo (sin afectación a caja)'
+                        ELSE CONCAT('Abono global admin. Ref: ', COALESCE(ag.caja_movimientos, 'SIN_CAJA'))
+                    END as Descripcion,
                     NULL as Detalles_Metodo,
                     ag.ID_Usuario as ID_Usuario_Creacion,
                     ag.Fecha,
@@ -696,13 +729,23 @@ def admin_detalle_cuentacobrar(id_movimiento):
                 
                 # Configurar tipo de registro para mostrar en template
                 if registro_dict['tipo_registro'] == 'abono':
-                    if registro_dict.get('origen_abono') == 'abono_admin':
+                    if registro_dict.get('origen_abono') == 'cruce':
+                        registro_dict['TipoDisplay'] = '🔄 Cruce de cuentas'
+                        registro_dict['Icono'] = 'bi-arrow-left-right'
+                        registro_dict['ColorBadge'] = 'info'
+                    elif registro_dict.get('origen_abono') == 'ajuste':
+                        registro_dict['TipoDisplay'] = '🔧 Ajuste de saldo'
+                        registro_dict['Icono'] = 'bi-sliders'
+                        registro_dict['ColorBadge'] = 'warning'
+                    elif registro_dict.get('origen_abono') == 'abono_admin':
                         registro_dict['TipoDisplay'] = '💵 Abono administrativo'
+                        registro_dict['Icono'] = 'bi-cash-stack'
+                        registro_dict['ColorBadge'] = 'success'
                     else:
-                        registro_dict['TipoDisplay'] = '💵 Abono en ruta'
+                        registro_dict['TipoDisplay'] = '🚚 Abono en ruta'
+                        registro_dict['Icono'] = 'bi-truck'
+                        registro_dict['ColorBadge'] = 'success'
                     registro_dict['MontoFormateado'] = f"{float(registro_dict['Monto']):,.2f}"
-                    registro_dict['Icono'] = 'bi-cash-stack'
-                    registro_dict['ColorBadge'] = 'success'
                 else:
                     registro_dict['TipoDisplay'] = '💰 Pago registrado'
                     registro_dict['MontoFormateado'] = f"{float(registro_dict['Monto']):,.2f}"
@@ -1075,7 +1118,8 @@ def admin_crear_abono():
                     })
                     saldo_manual_regularizado = saldo_manual
 
-                caja_mov_ref = "SIN_CAJA"
+                fecha_registro = datetime.now()
+                caja_mov_ref = f"SIN_CAJA-{fecha_registro.strftime('%Y%m%d%H%M%S')}-{id_cliente}"
                 if es_efectivo:
                     cursor.execute("""
                         SELECT COALESCE(SUM(CASE
@@ -1096,8 +1140,9 @@ def admin_crear_abono():
                     cursor.execute("""
                         INSERT INTO caja_movimientos 
                         (Fecha, Tipo_Movimiento, Descripcion, Monto, ID_Usuario, Estado, Referencia_Documento)
-                        VALUES (NOW(), 'ENTRADA', %s, %s, %s, 'ACTIVO', %s)
+                        VALUES (%s, 'ENTRADA', %s, %s, %s, 'ACTIVO', %s)
                     """, (
+                        fecha_registro,
                         concepto_caja,
                         float(monto_aplicado),
                         id_usuario,
@@ -1105,7 +1150,7 @@ def admin_crear_abono():
                     ))
 
                     id_movimiento_caja = cursor.lastrowid
-                    caja_mov_ref = f"ADMIN-{id_movimiento_caja}" if id_movimiento_caja else "SIN_CAJA"
+                    caja_mov_ref = f"ADMIN-{id_movimiento_caja}" if id_movimiento_caja else caja_mov_ref
 
                 # Distribución del abono en cascada entre las facturas y/o saldo manual regularizado
                 monto_restante = monto_aplicado
@@ -1155,7 +1200,7 @@ def admin_crear_abono():
                         INSERT INTO abonos_general
                         (ID_Usuario, ID_Cliente, ID_CuentaCobrar, Monto_Aplicado, 
                         Saldo_Anterior, Saldo_Nuevo, Fecha, ID_MetodoPago, caja_movimientos)
-                        VALUES (%s, %s, %s, %s, %s, %s, NOW(), %s, %s)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
                     """, (
                         id_usuario,
                         id_cliente,
@@ -1163,6 +1208,7 @@ def admin_crear_abono():
                         float(monto_aplicar),
                         float(saldo_anterior),
                         float(saldo_nuevo),
+                        fecha_registro,
                         id_metodo_pago,
                         caja_mov_ref
                     ))
@@ -1246,7 +1292,13 @@ def admin_crear_abono():
             """, (id_empresa, id_empresa))
             clientes = cursor.fetchall()
             
-            cursor.execute("SELECT ID_MetodoPago, Nombre FROM metodos_pago ORDER BY Nombre")
+            cursor.execute("""
+                SELECT ID_MetodoPago, Nombre
+                FROM metodos_pago
+                WHERE LOWER(Nombre) NOT LIKE '%%cruce%%'
+                  AND LOWER(Nombre) NOT LIKE '%%ajuste%%'
+                ORDER BY Nombre
+            """)
             metodos_pago = cursor.fetchall()
             
             today = datetime.now().strftime('%Y-%m-%d')
@@ -1264,80 +1316,171 @@ def admin_crear_abono():
 @admin_bp.route('/admin/ventas/cxcobrar/abono/recibo/<int:id_abono>')
 @admin_required
 def admin_abono_recibo(id_abono):
-    """Genera el recibo del abono global seleccionado usando saldos históricos."""
+    """Genera el recibo del abono (admin o ruta) usando saldos globales históricos."""
     try:
         id_empresa = get_empresa_id()
         auto_print = request.args.get('autoPrint', '0') == '1'
+        origen = (request.args.get('origen') or 'admin').strip().lower()
         
         with get_db_cursor(commit=False) as cursor:
-            cursor.execute("""
-                SELECT 
-                    ag.ID_Detalle as id_abono,
-                    ag.Monto_Aplicado,
-                    ag.Saldo_Anterior,
-                    ag.Saldo_Nuevo,
-                    ag.Fecha,
-                    ag.caja_movimientos,
-                    ag.ID_Cliente,
-                    ag.ID_Usuario,
-                    ag.ID_MetodoPago,
-                    c.Nombre as cliente_nombre,
-                    c.RUC_CEDULA as cliente_ruc,
-                    c.Saldo_Pendiente_Total as saldo_actual_cliente,
-                    u.NombreUsuario as usuario_nombre,
-                    mp.Nombre as metodo_pago_nombre,
-                    e.Nombre_Empresa as empresa_nombre,
-                    e.RUC as empresa_ruc,
-                    e.Direccion as empresa_direccion,
-                    e.Telefono as empresa_telefono
-                FROM abonos_general ag
-                INNER JOIN clientes c ON ag.ID_Cliente = c.ID_Cliente
-                INNER JOIN usuarios u ON ag.ID_Usuario = u.ID_Usuario
-                LEFT JOIN metodos_pago mp ON ag.ID_MetodoPago = mp.ID_MetodoPago
-                LEFT JOIN empresa e ON c.ID_Empresa = e.ID_Empresa
-                WHERE ag.ID_Detalle = %s AND c.ID_Empresa = %s
-            """, (id_abono, id_empresa))
-            
-            abono = cursor.fetchone()
-            
-            if not abono:
-                flash('Abono no encontrado', 'danger')
-                return redirect(url_for('admin.admin_cuentascobrar'))
-                
-            # Agrupar las filas del mismo movimiento de abono y sumar sus saldos históricos
-            if abono['caja_movimientos'] and abono['caja_movimientos'] != 'SIN_CAJA':
+            if origen == 'ruta':
                 cursor.execute("""
-                    SELECT
-                        COALESCE(SUM(Monto_Aplicado), 0) as total_abonado,
-                        COALESCE(SUM(Saldo_Anterior), 0) as total_saldo_anterior,
-                        COALESCE(SUM(Saldo_Nuevo), 0) as total_saldo_nuevo
-                    FROM abonos_general
-                    WHERE caja_movimientos = %s AND ID_Cliente = %s
-                """, (abono['caja_movimientos'], abono['ID_Cliente']))
+                    SELECT 
+                        ad.ID_Detalle as id_abono,
+                        ad.Monto_Aplicado,
+                        ad.Saldo_Anterior,
+                        ad.Saldo_Nuevo,
+                        ad.Fecha,
+                        ad.ID_Movimiento_Caja,
+                        ad.ID_CuentaCobrar,
+                        ad.ID_Cliente,
+                        ad.ID_Usuario,
+                        ad.ID_MetodoPago,
+                        c.Nombre as cliente_nombre,
+                        c.RUC_CEDULA as cliente_ruc,
+                        c.Saldo_Pendiente_Total as saldo_actual_cliente,
+                        u.NombreUsuario as usuario_nombre,
+                        mp.Nombre as metodo_pago_nombre,
+                        e.Nombre_Empresa as empresa_nombre,
+                        e.RUC as empresa_ruc,
+                        e.Direccion as empresa_direccion,
+                        e.Telefono as empresa_telefono
+                    FROM abonos_detalle ad
+                    INNER JOIN clientes c ON ad.ID_Cliente = c.ID_Cliente
+                    INNER JOIN usuarios u ON ad.ID_Usuario = u.ID_Usuario
+                    LEFT JOIN metodos_pago mp ON ad.ID_MetodoPago = mp.ID_MetodoPago
+                    LEFT JOIN empresa e ON c.ID_Empresa = e.ID_Empresa
+                    WHERE ad.ID_Detalle = %s AND c.ID_Empresa = %s
+                """, (id_abono, id_empresa))
+                abono = cursor.fetchone()
+                if not abono:
+                    flash('Abono en ruta no encontrado', 'danger')
+                    return redirect(url_for('admin.admin_cuentascobrar'))
+
+                if abono.get('ID_Movimiento_Caja'):
+                    cursor.execute("""
+                        SELECT ID_CuentaCobrar, Monto_Aplicado, Saldo_Anterior, Saldo_Nuevo
+                        FROM abonos_detalle
+                        WHERE ID_Movimiento_Caja = %s AND ID_Cliente = %s
+                    """, (abono['ID_Movimiento_Caja'], abono['ID_Cliente']))
+                else:
+                    cursor.execute("""
+                        SELECT ID_CuentaCobrar, Monto_Aplicado, Saldo_Anterior, Saldo_Nuevo
+                        FROM abonos_detalle
+                        WHERE ID_Cliente = %s AND ID_Usuario = %s AND Fecha = %s
+                    """, (abono['ID_Cliente'], abono['ID_Usuario'], abono['Fecha']))
+                lote_rows = cursor.fetchall() or []
+                ruta_label = 'Cobro en Ruta'
+                prefijo_recibo = 'REC-RUT'
             else:
                 cursor.execute("""
-                    SELECT
-                        COALESCE(SUM(Monto_Aplicado), 0) as total_abonado,
-                        COALESCE(SUM(Saldo_Anterior), 0) as total_saldo_anterior,
-                        COALESCE(SUM(Saldo_Nuevo), 0) as total_saldo_nuevo
-                    FROM abonos_general
-                    WHERE ID_Cliente = %s
-                      AND ID_Usuario = %s
-                      AND Fecha = %s
-                """, (abono['ID_Cliente'], abono['ID_Usuario'], abono['Fecha']))
-                
-            total_result = cursor.fetchone() or {}
-            monto_total = float(total_result.get('total_abonado') or abono['Monto_Aplicado'] or 0)
-            
-            # Usar Saldo_Anterior y Saldo_Nuevo históricos guardados en abonos_general
-            if total_result.get('total_saldo_anterior') is not None:
-                saldo_anterior = float(total_result['total_saldo_anterior'])
-                saldo_actual = float(total_result.get('total_saldo_nuevo') or 0)
+                    SELECT 
+                        ag.ID_Detalle as id_abono,
+                        ag.Monto_Aplicado,
+                        ag.Saldo_Anterior,
+                        ag.Saldo_Nuevo,
+                        ag.Fecha,
+                        ag.caja_movimientos,
+                        ag.ID_CuentaCobrar,
+                        ag.ID_Cliente,
+                        ag.ID_Usuario,
+                        ag.ID_MetodoPago,
+                        c.Nombre as cliente_nombre,
+                        c.RUC_CEDULA as cliente_ruc,
+                        c.Saldo_Pendiente_Total as saldo_actual_cliente,
+                        u.NombreUsuario as usuario_nombre,
+                        mp.Nombre as metodo_pago_nombre,
+                        e.Nombre_Empresa as empresa_nombre,
+                        e.RUC as empresa_ruc,
+                        e.Direccion as empresa_direccion,
+                        e.Telefono as empresa_telefono
+                    FROM abonos_general ag
+                    INNER JOIN clientes c ON ag.ID_Cliente = c.ID_Cliente
+                    INNER JOIN usuarios u ON ag.ID_Usuario = u.ID_Usuario
+                    LEFT JOIN metodos_pago mp ON ag.ID_MetodoPago = mp.ID_MetodoPago
+                    LEFT JOIN empresa e ON c.ID_Empresa = e.ID_Empresa
+                    WHERE ag.ID_Detalle = %s AND c.ID_Empresa = %s
+                """, (id_abono, id_empresa))
+                abono = cursor.fetchone()
+                if not abono:
+                    flash('Abono no encontrado', 'danger')
+                    return redirect(url_for('admin.admin_cuentascobrar'))
+
+                caja_ref = abono.get('caja_movimientos') or ''
+                if caja_ref and caja_ref != 'SIN_CAJA':
+                    cursor.execute("""
+                        SELECT ID_CuentaCobrar, Monto_Aplicado, Saldo_Anterior, Saldo_Nuevo
+                        FROM abonos_general
+                        WHERE caja_movimientos = %s AND ID_Cliente = %s
+                    """, (caja_ref, abono['ID_Cliente']))
+                else:
+                    cursor.execute("""
+                        SELECT ID_CuentaCobrar, Monto_Aplicado, Saldo_Anterior, Saldo_Nuevo
+                        FROM abonos_general
+                        WHERE ID_Cliente = %s
+                          AND ID_Usuario = %s
+                          AND Fecha = %s
+                    """, (abono['ID_Cliente'], abono['ID_Usuario'], abono['Fecha']))
+                lote_rows = cursor.fetchall() or []
+                ruta_label = 'Administración (Pago Global)'
+                prefijo_recibo = 'REC-ADM'
+
+            if lote_rows:
+                monto_total = sum(float(r.get('Monto_Aplicado') or 0) for r in lote_rows)
+                lote_saldo_anterior = sum(float(r.get('Saldo_Anterior') or 0) for r in lote_rows)
+                lote_saldo_nuevo = sum(float(r.get('Saldo_Nuevo') or 0) for r in lote_rows)
+                touched_cxc_ids = [r['ID_CuentaCobrar'] for r in lote_rows if r.get('ID_CuentaCobrar') is not None]
             else:
-                saldo_anterior = float(abono.get('Saldo_Anterior') or 0)
-                saldo_actual = float(abono.get('Saldo_Nuevo') or 0)
+                monto_total = float(abono.get('Monto_Aplicado') or 0)
+                lote_saldo_anterior = float(abono.get('Saldo_Anterior') or 0)
+                lote_saldo_nuevo = float(abono.get('Saldo_Nuevo') or 0)
+                touched_cxc_ids = [abono['ID_CuentaCobrar']] if abono.get('ID_CuentaCobrar') is not None else []
+
+            # Sumar saldo histórico de otras cuentas activas del cliente no tocadas en este lote
+            fecha_ref_sql = abono['Fecha']
+            if touched_cxc_ids:
+                placeholders = ','.join(['%s'] * len(touched_cxc_ids))
+                not_in_clause = f"AND cxc.ID_Movimiento NOT IN ({placeholders})"
+                extra_params = tuple(touched_cxc_ids)
+            else:
+                not_in_clause = ""
+                extra_params = ()
+
+            cursor.execute(f"""
+                SELECT COALESCE(SUM(
+                    GREATEST(0, COALESCE(cxc.Monto_Movimiento, 0) - (
+                        (SELECT COALESCE(SUM(p2.Monto), 0)
+                         FROM pagos_cuentascobrar p2
+                         WHERE p2.ID_Movimiento = cxc.ID_Movimiento
+                           AND p2.Fecha <= %s
+                           AND COALESCE(p2.Detalles_Metodo, '') NOT LIKE '%%Cruce de Cuentas%%'
+                           AND COALESCE(p2.Comentarios, '') NOT LIKE '%%Cruce de Cuentas%%')
+                        +
+                        (SELECT COALESCE(SUM(ad2.Monto_Aplicado), 0)
+                         FROM abonos_detalle ad2
+                         WHERE ad2.ID_CuentaCobrar = cxc.ID_Movimiento
+                           AND ad2.Fecha <= %s)
+                        +
+                        (SELECT COALESCE(SUM(ag2.Monto_Aplicado), 0)
+                         FROM abonos_general ag2
+                         WHERE ag2.ID_CuentaCobrar = cxc.ID_Movimiento
+                           AND ag2.Fecha <= %s)
+                    ))
+                ), 0) AS saldo_otras_facturas
+                FROM cuentas_por_cobrar cxc
+                WHERE cxc.ID_Cliente = %s
+                  AND cxc.ID_Empresa = %s
+                  AND cxc.Estado != 'Anulada'
+                  AND cxc.Fecha <= DATE(%s)
+                  {not_in_clause}
+            """, (fecha_ref_sql, fecha_ref_sql, fecha_ref_sql, abono['ID_Cliente'], id_empresa, fecha_ref_sql) + extra_params)
+            otras_row = cursor.fetchone() or {}
+            saldo_otras = float(otras_row.get('saldo_otras_facturas') or 0)
+
+            saldo_anterior = max(0.0, lote_saldo_anterior + saldo_otras)
+            saldo_actual = max(0.0, lote_saldo_nuevo + saldo_otras)
             
-            metodo_pago = abono['metodo_pago_nombre'] or 'NO ESPECIFICADO'
+            metodo_pago = abono['metodo_pago_nombre'] or ('Efectivo (Ruta)' if origen == 'ruta' else 'NO ESPECIFICADO')
             
             fecha_abono = abono['Fecha']
             if isinstance(fecha_abono, str):
@@ -1346,7 +1489,7 @@ def admin_abono_recibo(id_abono):
                 except Exception:
                     fecha_abono = datetime.now()
             
-            numero_recibo = f"REC-ADM-{fecha_abono.strftime('%Y%m%d')}-{abono['id_abono']:05d}"
+            numero_recibo = f"{prefijo_recibo}-{fecha_abono.strftime('%Y%m%d')}-{abono['id_abono']:05d}"
             
             ticket_data = {
                 'numero_recibo': numero_recibo,
@@ -1355,7 +1498,7 @@ def admin_abono_recibo(id_abono):
                 'cliente': abono['cliente_nombre'],
                 'cliente_ruc': abono['cliente_ruc'] or 'N/A',
                 'vendedor': abono['usuario_nombre'],
-                'ruta': 'Administración (Pago Global)',
+                'ruta': ruta_label,
                 'metodo_pago': metodo_pago,
                 'saldo_anterior_formateado': f"C${saldo_anterior:,.2f}",
                 'monto_total_formateado': f"C${monto_total:,.2f}",
@@ -1427,14 +1570,16 @@ def admin_pago_recibo(id_pago):
             monto_pago = float(pago['monto_pago'] or 0)
             monto_original = float(pago['factura_monto_original'] or 0)
             
-            # Calcular saldo histórico de la factura al momento exacto de este pago
+            # Calcular saldo histórico de la factura al momento exacto de este pago (sin duplicar cruces)
             if monto_original > 0:
                 cursor.execute("""
                     SELECT
                         (SELECT COALESCE(SUM(p2.Monto), 0)
                          FROM pagos_cuentascobrar p2
                          WHERE p2.ID_Movimiento = %s
-                           AND (p2.Fecha < %s OR (p2.Fecha = %s AND p2.ID_Pago < %s)))
+                           AND (p2.Fecha < %s OR (p2.Fecha = %s AND p2.ID_Pago < %s))
+                           AND COALESCE(p2.Detalles_Metodo, '') NOT LIKE '%%Cruce de Cuentas%%'
+                           AND COALESCE(p2.Comentarios, '') NOT LIKE '%%Cruce de Cuentas%%')
                         +
                         (SELECT COALESCE(SUM(ad.Monto_Aplicado), 0)
                          FROM abonos_detalle ad
@@ -1462,6 +1607,13 @@ def admin_pago_recibo(id_pago):
                     fecha_pago = datetime.strptime(fecha_pago, '%Y-%m-%d %H:%M:%S')
                 except Exception:
                     fecha_pago = datetime.now()
+
+            comentario_base = (pago['Comentarios'] or '').strip()
+            detalle_met = (pago['Detalles_Metodo'] or '').strip()
+            if comentario_base and detalle_met and detalle_met not in comentario_base:
+                comentarios_ticket = f"{comentario_base} | {detalle_met}"
+            else:
+                comentarios_ticket = comentario_base or detalle_met
             
             ticket_data = {
                 'id_pago': pago['id_pago'],
@@ -1471,7 +1623,7 @@ def admin_pago_recibo(id_pago):
                 'documento': pago['factura_documento'],
                 'vendedor': pago['usuario_nombre'],
                 'metodo_pago': metodo_pago,
-                'comentarios': pago['Comentarios'] or pago['Detalles_Metodo'] or '',
+                'comentarios': comentarios_ticket,
                 'saldo_anterior_formateado': f"C${saldo_anterior:,.2f}",
                 'monto_pago_formateado': f"C${monto_pago:,.2f}",
                 'nuevo_saldo_formateado': f"C${saldo_actual:,.2f}",
@@ -1535,6 +1687,8 @@ def admin_historial_abonos():
                 INNER JOIN usuarios u ON p.ID_Usuario_Creacion = u.ID_Usuario
                 LEFT JOIN metodos_pago mp ON p.ID_MetodoPago = mp.ID_MetodoPago
                 WHERE cxc.ID_Empresa = %s
+                  AND COALESCE(p.Detalles_Metodo, '') NOT LIKE '%%Cruce de Cuentas%%'
+                  AND COALESCE(p.Comentarios, '') NOT LIKE '%%Cruce de Cuentas%%'
             """
             params_pago = [id_empresa]
             
@@ -1557,8 +1711,9 @@ def admin_historial_abonos():
                     ag.Monto_Aplicado as monto,
                     ag.Fecha,
                     CASE 
+                        WHEN ag.caja_movimientos LIKE '%%Cruce%%' THEN CONCAT('Cruce de cuentas - Doc: ', COALESCE(cxc2.Num_Documento, 'N/A'))
                         WHEN ag.ID_CuentaCobrar IS NULL THEN 'Abono libre / Saldo a cuenta'
-                        ELSE CONCAT('Abono en cascada a Doc: ', cxc2.Num_Documento)
+                        ELSE CONCAT('Abono en cascada a Doc: ', COALESCE(cxc2.Num_Documento, 'N/A'))
                     END as descripcion,
                     COALESCE(mp2.Nombre, 'No especificado') as metodo_pago,
                     u2.NombreUsuario as usuario_registro,
@@ -1571,6 +1726,7 @@ def admin_historial_abonos():
                 LEFT JOIN metodos_pago mp2 ON ag.ID_MetodoPago = mp2.ID_MetodoPago
                 LEFT JOIN cuentas_por_cobrar cxc2 ON ag.ID_CuentaCobrar = cxc2.ID_Movimiento
                 WHERE c2.ID_Empresa = %s
+                  AND COALESCE(ag.caja_movimientos, '') NOT LIKE '%%AJUSTE%%'
             """
             params_abono = [id_empresa]
             
@@ -1583,10 +1739,43 @@ def admin_historial_abonos():
             if id_cliente:
                 query += " AND c2.ID_Cliente = %s"
                 params_abono.append(id_cliente)
+
+            query += """
+                UNION ALL
+
+                SELECT
+                    'abono_ruta' as tipo_registro,
+                    ad.ID_Detalle as id_registro,
+                    ad.Monto_Aplicado as monto,
+                    ad.Fecha,
+                    CONCAT('Abono en ruta - Doc: ', COALESCE(cxc3.Num_Documento, 'N/A')) as descripcion,
+                    COALESCE(mp3.Nombre, 'Efectivo (Ruta)') as metodo_pago,
+                    u3.NombreUsuario as usuario_registro,
+                    c3.Nombre as cliente_nombre,
+                    COALESCE(cxc3.Num_Documento, 'Saldo ruta') as documento_afectado,
+                    c3.ID_Cliente
+                FROM abonos_detalle ad
+                INNER JOIN clientes c3 ON ad.ID_Cliente = c3.ID_Cliente
+                INNER JOIN usuarios u3 ON ad.ID_Usuario = u3.ID_Usuario
+                LEFT JOIN metodos_pago mp3 ON ad.ID_MetodoPago = mp3.ID_MetodoPago
+                LEFT JOIN cuentas_por_cobrar cxc3 ON ad.ID_CuentaCobrar = cxc3.ID_Movimiento
+                WHERE c3.ID_Empresa = %s
+            """
+            params_ruta = [id_empresa]
+
+            if fecha_inicio:
+                query += " AND DATE(ad.Fecha) >= %s"
+                params_ruta.append(fecha_inicio)
+            if fecha_fin:
+                query += " AND DATE(ad.Fecha) <= %s"
+                params_ruta.append(fecha_fin)
+            if id_cliente:
+                query += " AND c3.ID_Cliente = %s"
+                params_ruta.append(id_cliente)
                 
             query += " ORDER BY Fecha DESC"
             
-            all_params = params_pago + params_abono
+            all_params = params_pago + params_abono + params_ruta
             cursor.execute(query, all_params)
             registros_raw = cursor.fetchall()
             
@@ -1599,14 +1788,14 @@ def admin_historial_abonos():
             
             for reg in registros_raw:
                 reg_dict = dict(reg)
-                monto = Decimal(str(reg_dict['monto']))
+                monto = Decimal(str(reg_dict['monto'] or 0))
                 total_recaudado += monto
                 
-                # Clasificar por método de pago para resúmenes
-                mp_upper = reg_dict['metodo_pago'].upper()
-                if 'EFECTIVO' in mp_upper or 'CASH' in mp_upper:
+                # Clasificar por método de pago normalizado (sin acentos)
+                mp_norm = _normalizar_texto_metodo(reg_dict['metodo_pago'])
+                if _es_metodo_efectivo(reg_dict['metodo_pago']):
                     total_cash += monto
-                elif 'TRANSFERENCIA' in mp_upper or 'DEPOSITO' in mp_upper:
+                elif 'TRANSFERENCIA' in mp_norm or 'DEPOSITO' in mp_norm or 'SINPE' in mp_norm:
                     total_transfer += monto
                 else:
                     total_other += monto
@@ -1635,3 +1824,133 @@ def admin_historial_abonos():
         logger.exception("Error al cargar historial de abonos")
         flash("Error interno al cargar historial de abonos", "danger")
         return redirect(url_for('admin.admin_cuentascobrar'))
+
+
+@admin_bp.route('/admin/ventas/cxcobrar/conciliar-saldos/preview', methods=['GET'])
+@admin_required
+def admin_conciliar_saldos_preview():
+    """Devuelve los clientes cuyas facturas CxC activas superan su Saldo_Pendiente_Total."""
+    try:
+        id_empresa = get_empresa_id()
+        with get_db_cursor(commit=False) as cursor:
+            rows = obtener_clientes_descuadrados(cursor, id_empresa)
+            clientes_list = []
+            total_diferencia = Decimal('0')
+            for r in rows:
+                dif = Decimal(str(r.get('Diferencia') or 0))
+                total_diferencia += dif
+                clientes_list.append({
+                    'id_cliente': r['ID_Cliente'],
+                    'nombre': r['Nombre'],
+                    'telefono': r.get('Telefono') or '',
+                    'saldo_cliente': float(r.get('Saldo_Cliente') or 0),
+                    'saldo_cxc': float(r.get('Saldo_CxC') or 0),
+                    'cantidad_facturas': int(r.get('Cantidad_Facturas') or 0),
+                    'diferencia': float(dif)
+                })
+            return jsonify({
+                'success': True,
+                'clientes': clientes_list,
+                'total_clientes': len(clientes_list),
+                'total_diferencia': float(total_diferencia)
+            })
+    except Exception:
+        logger.exception("Error obteniendo vista previa de conciliación de saldos")
+        return jsonify({'success': False, 'error': 'Error interno al consultar saldos descuadrados'}), 500
+
+
+@admin_bp.route('/admin/ventas/cxcobrar/conciliar-saldos/ejecutar', methods=['POST'])
+@admin_required
+@bitacora_decorator("CONCILIAR-SALDOS-CXC")
+def admin_conciliar_saldos_ejecutar():
+    """
+    Aplica Ajuste de Saldo FIFO (sin afectar caja ni reportes bancarios) a uno o
+    todos los clientes donde SUM(cuentas_por_cobrar) > clientes.Saldo_Pendiente_Total.
+    """
+    try:
+        id_empresa = get_empresa_id()
+        id_usuario = current_user.id
+        payload = request.get_json(silent=True) or {}
+        id_cliente_raw = payload.get('id_cliente') or request.form.get('id_cliente')
+
+        id_cliente_unico = None
+        if id_cliente_raw and str(id_cliente_raw).strip().lower() != 'todos':
+            try:
+                id_cliente_unico = int(id_cliente_raw)
+            except (ValueError, TypeError):
+                return jsonify({'success': False, 'error': 'ID de cliente inválido'}), 400
+
+        with get_db_cursor(commit=True) as cursor:
+            if id_cliente_unico is not None:
+                cursor.execute("""
+                    SELECT ID_Cliente, Nombre, COALESCE(Saldo_Pendiente_Total, 0) AS Saldo_Cliente
+                    FROM clientes
+                    WHERE ID_Cliente = %s AND ID_Empresa = %s
+                    FOR UPDATE
+                """, (id_cliente_unico, id_empresa))
+                cli = cursor.fetchone()
+                if not cli:
+                    return jsonify({'success': False, 'error': 'Cliente no encontrado'}), 404
+                objetivos = [cli]
+            else:
+                descuadrados = obtener_clientes_descuadrados(cursor, id_empresa)
+                objetivos = []
+                for row in descuadrados:
+                    cursor.execute("""
+                        SELECT ID_Cliente, Nombre, COALESCE(Saldo_Pendiente_Total, 0) AS Saldo_Cliente
+                        FROM clientes
+                        WHERE ID_Cliente = %s AND ID_Empresa = %s
+                        FOR UPDATE
+                    """, (row['ID_Cliente'], id_empresa))
+                    cli = cursor.fetchone()
+                    if cli:
+                        objetivos.append(cli)
+
+            clientes_conciliados = 0
+            total_facturas_afectadas = 0
+            total_facturas_canceladas = 0
+            total_ajustado = Decimal('0')
+
+            for cli in objetivos:
+                res = aplicar_ajuste_saldo_fifo(
+                    cursor,
+                    id_cliente=cli['ID_Cliente'],
+                    id_empresa=id_empresa,
+                    id_usuario=id_usuario,
+                    nuevo_saldo_objetivo=cli['Saldo_Cliente']
+                )
+                if res.get('aplicado'):
+                    clientes_conciliados += 1
+                    total_facturas_afectadas += int(res.get('facturas_afectadas') or 0)
+                    total_facturas_canceladas += int(res.get('facturas_canceladas') or 0)
+                    total_ajustado += Decimal(str(res.get('monto_ajustado') or 0))
+                    cursor.execute("""
+                        UPDATE clientes
+                        SET Saldo_Pendiente_Total = %s,
+                            Fecha_Ultimo_Movimiento = NOW()
+                        WHERE ID_Cliente = %s AND ID_Empresa = %s
+                    """, (res['saldo_cxc_final'], cli['ID_Cliente'], id_empresa))
+
+            if clientes_conciliados == 0:
+                return jsonify({
+                    'success': True,
+                    'clientes_conciliados': 0,
+                    'mensaje': 'No había diferencias pendientes por conciliar.'
+                })
+
+            return jsonify({
+                'success': True,
+                'clientes_conciliados': clientes_conciliados,
+                'facturas_afectadas': total_facturas_afectadas,
+                'facturas_canceladas': total_facturas_canceladas,
+                'total_ajustado': float(total_ajustado),
+                'mensaje': (
+                    f"Conciliación completada: {clientes_conciliados} cliente(s), "
+                    f"{total_facturas_afectadas} factura(s) ajustada(s) "
+                    f"({total_facturas_canceladas} cancelada(s)) por C${float(total_ajustado):,.2f} "
+                    f"sin afectar caja."
+                )
+            })
+    except Exception:
+        logger.exception("Error al ejecutar conciliación de saldos CxC")
+        return jsonify({'success': False, 'error': 'Error interno al conciliar saldos'}), 500

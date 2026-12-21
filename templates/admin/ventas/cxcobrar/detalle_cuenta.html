@@ -14,7 +14,7 @@
         </div>
         <div class="d-flex gap-2 flex-wrap">
             <a href="{{ url_for('admin.admin_registrar_pago', id_movimiento=cuenta.ID_Movimiento) }}" 
-               class="btn btn-outline-success btn-sm px-3 py-2 rounded-3 {% if cuenta.Estado == 'Cancelado' %}disabled{% endif %}">
+               class="btn btn-outline-success btn-sm px-3 py-2 rounded-3 {% if cuenta.Estado in ['Cancelado', 'Anulada'] %}disabled{% endif %}">
                 <i class="bi bi-cash-stack me-1"></i>Registrar Pago
             </a>
             <a href="{{ url_for('admin.admin_cuentascobrar') }}" class="btn btn-outline-secondary btn-sm px-3 py-2 rounded-3">
@@ -27,8 +27,8 @@
     {% if tiene_inconsistencia %}
     <div class="alert alert-warning alert-dismissible fade show bg-warning bg-opacity-10 text-warning border border-warning border-opacity-20" role="alert">
         <i class="bi bi-exclamation-triangle-fill me-2"></i>
-        <strong>Advertencia:</strong> Existe una diferencia de ${{ diferencia | cantidad }} entre los cálculos. 
-        <br><small>Saldo en sistema: ${{ saldo_pendiente_formateado | cantidad }} | Saldo teórico: ${{ saldo_teorico | cantidad }}</small>
+        <strong>Advertencia:</strong> Existe una diferencia de {{ diferencia | currency }} entre los cálculos. 
+        <br><small>Saldo en sistema: {{ saldo_pendiente_formateado | currency }} | Saldo teórico: {{ saldo_teorico | currency }}</small>
         <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
     </div>
     {% endif %}
@@ -42,7 +42,7 @@
                         <i class="bi bi-info-circle-fill me-1 text-primary"></i>
                         Información de la Cuenta
                     </h6>
-                    <span class="badge" style="color: {% if cuenta.Estado == 'Cancelado' %}#16a34a{% elif cuenta.Estado == 'Vencido' %}#dc2626{% else %}#d97706{% endif %} !important; background-color: {% if cuenta.Estado == 'Cancelado' %}rgba(22, 163, 74, 0.08){% elif cuenta.Estado == 'Vencido' %}rgba(220, 38, 38, 0.08){% else %}rgba(245, 158, 11, 0.08){% endif %} !important; border: 1px solid {% if cuenta.Estado == 'Cancelado' %}rgba(22, 163, 74, 0.15){% elif cuenta.Estado == 'Vencido' %}rgba(220, 38, 38, 0.15){% else %}rgba(245, 158, 11, 0.15){% endif %} !important;">
+                    <span class="badge" style="color: {% if cuenta.Estado == 'Cancelado' %}#16a34a{% elif cuenta.Estado == 'Vencido' %}#dc2626{% elif cuenta.Estado == 'Anulada' %}#475569{% else %}#d97706{% endif %} !important; background-color: {% if cuenta.Estado == 'Cancelado' %}rgba(22, 163, 74, 0.08){% elif cuenta.Estado == 'Vencido' %}rgba(220, 38, 38, 0.08){% elif cuenta.Estado == 'Anulada' %}rgba(71, 85, 105, 0.08){% else %}rgba(245, 158, 11, 0.08){% endif %} !important; border: 1px solid {% if cuenta.Estado == 'Cancelado' %}rgba(22, 163, 74, 0.15){% elif cuenta.Estado == 'Vencido' %}rgba(220, 38, 38, 0.15){% elif cuenta.Estado == 'Anulada' %}rgba(71, 85, 105, 0.15){% else %}rgba(245, 158, 11, 0.15){% endif %} !important;">
                         {{ cuenta.Estado }}
                         {% if cuenta.Estado == 'Vencido' %} ({{ cuenta.DiasVencido }} días){% endif %}
                     </span>
@@ -87,7 +87,7 @@
                         <div class="col-md-6">
                             <div class="pb-2 border-bottom border-light">
                                 <span class="small text-muted d-block mb-1"><i class="bi bi-arrow-left-right me-1"></i>Tipo Movimiento</span>
-                                <span class="text-slate-800 text-break">{{ cuenta.Tipo_Movimiento }}</span>
+                                <span class="text-slate-800 text-break">{{ cuenta.Tipo_Movimiento_Label }}</span>
                             </div>
                         </div>
 
@@ -165,20 +165,20 @@
                     <div class="row text-center g-2">
                         <div class="col-4">
                             <div class="border-end">
-                                <h4 class="text-primary fw-bold">C${{ monto_movimiento_formateado | cantidad }}</h4>
+                                <h4 class="text-primary fw-bold">{{ monto_movimiento_formateado | currency }}</h4>
                                 <small class="text-muted">Monto Total</small>
                             </div>
                         </div>
                         <div class="col-4">
                             <div class="border-end">
-                                <h4 class="text-success fw-bold">C${{ total_pagado | cantidad }}</h4>
+                                <h4 class="text-success fw-bold">{{ total_pagado | currency }}</h4>
                                 <small class="text-muted">Total Pagado</small>
                             </div>
                         </div>
                         <div class="col-4">
                             <div>
                                 <h4 class="{% if saldo_pendiente_formateado > 0 %}text-warning{% else %}text-success{% endif %} fw-bold">
-                                    C${{ saldo_pendiente_formateado | cantidad }}
+                                    {{ saldo_pendiente_formateado | currency }}
                                 </h4>
                                 <small class="text-muted">Saldo Pendiente</small>
                             </div>
@@ -189,7 +189,7 @@
                     <div class="mt-4">
                         <div class="d-flex justify-content-between mb-1">
                             <small class="text-muted">Progreso de Pago</small>
-                            <small class="text-muted"><strong>{{ porcentaje_pagado | cantidad }}%</strong></small>
+                            <small class="text-muted"><strong>{{ "%.1f"|format(porcentaje_pagado) }}%</strong></small>
                         </div>
                         <div class="progress" style="height: 15px;">
                             <div class="progress-bar bg-success" 
@@ -210,14 +210,14 @@
                                     <i class="bi bi-credit-card"></i> Pagos: {{ cantidad_pagos }}
                                 </span>
                                 <br>
-                                <span class="text-muted">C${{ total_pagos | cantidad }}</span>
+                                <span class="text-muted">{{ total_pagos | currency }}</span>
                             </div>
                             <div class="col-6">
                                 <span class="badge" style="color: #16a34a !important; background-color: rgba(22, 163, 74, 0.08) !important; border: 1px solid rgba(22, 163, 74, 0.15) !important;">
                                     <i class="bi bi-cash-stack"></i> Abonos: {{ cantidad_abonos }}
                                 </span>
                                 <br>
-                                <span class="text-muted">C${{ total_abonos | cantidad }}</span>
+                                <span class="text-muted">{{ total_abonos | currency }}</span>
                             </div>
                         </div>
                     </div>
@@ -274,31 +274,43 @@
                                 <small class="text-muted">{{ movimiento.FechaSolo }}</small>
                             </td>
                             <td>
-                                <span class="badge" style="color: {% if movimiento.ColorBadge == 'success' %}#16a34a{% elif movimiento.ColorBadge == 'danger' %}#dc2626{% elif movimiento.ColorBadge == 'info' %}#0891b2{% else %}#4f46e5{% endif %} !important; background-color: {% if movimiento.ColorBadge == 'success' %}rgba(22, 163, 74, 0.08){% elif movimiento.ColorBadge == 'danger' %}rgba(220, 38, 38, 0.08){% elif movimiento.ColorBadge == 'info' %}rgba(6, 182, 212, 0.08){% else %}rgba(79, 70, 229, 0.08){% endif %} !important; border: 1px solid {% if movimiento.ColorBadge == 'success' %}rgba(22, 163, 74, 0.15){% elif movimiento.ColorBadge == 'danger' %}rgba(220, 38, 38, 0.15){% elif movimiento.ColorBadge == 'info' %}rgba(6, 182, 212, 0.15){% else %}rgba(79, 70, 229, 0.15){% endif %} !important;">
+                                <span class="badge" style="color: {% if movimiento.ColorBadge == 'success' %}#16a34a{% elif movimiento.ColorBadge == 'danger' %}#dc2626{% elif movimiento.ColorBadge == 'info' %}#0891b2{% elif movimiento.ColorBadge == 'warning' %}#d97706{% else %}#4f46e5{% endif %} !important; background-color: {% if movimiento.ColorBadge == 'success' %}rgba(22, 163, 74, 0.08){% elif movimiento.ColorBadge == 'danger' %}rgba(220, 38, 38, 0.08){% elif movimiento.ColorBadge == 'info' %}rgba(6, 182, 212, 0.08){% elif movimiento.ColorBadge == 'warning' %}rgba(245, 158, 11, 0.08){% else %}rgba(79, 70, 229, 0.08){% endif %} !important; border: 1px solid {% if movimiento.ColorBadge == 'success' %}rgba(22, 163, 74, 0.15){% elif movimiento.ColorBadge == 'danger' %}rgba(220, 38, 38, 0.15){% elif movimiento.ColorBadge == 'info' %}rgba(6, 182, 212, 0.15){% elif movimiento.ColorBadge == 'warning' %}rgba(245, 158, 11, 0.15){% else %}rgba(79, 70, 229, 0.15){% endif %} !important;">
                                     <i class="bi {{ movimiento.Icono }}"></i>
                                     {{ movimiento.TipoDisplay }}
                                 </span>
                             </td>
                             <td class="fw-bold text-success">
-                                C${{ movimiento.Monto | cantidad }}
+                                {{ movimiento.Monto | currency }}
                             </td>
                             <td>
                                 {% if movimiento.tipo_registro == 'pago' %}
                                     <span class="badge" style="color: #0891b2 !important; background-color: rgba(6, 182, 212, 0.08) !important; border: 1px solid rgba(6, 182, 212, 0.15) !important;">{{ movimiento.MetodoPago }}</span>
-                                {% else %}
+                                {% elif movimiento.origen_abono == 'abono_ruta' %}
                                     <span class="badge" style="color: #16a34a !important; background-color: rgba(22, 163, 74, 0.08) !important; border: 1px solid rgba(22, 163, 74, 0.15) !important;">
-                                        <i class="bi bi-truck"></i> Abono en ruta
+                                        <i class="bi bi-truck me-1"></i>{{ movimiento.MetodoPago }}
                                     </span>
                                     {% if movimiento.ID_Movimiento_Caja %}
                                         <br><small class="text-muted">Mov Caja: {{ movimiento.ID_Movimiento_Caja }}</small>
                                     {% endif %}
+                                {% elif movimiento.origen_abono == 'cruce' %}
+                                    <span class="badge" style="color: #0891b2 !important; background-color: rgba(6, 182, 212, 0.08) !important; border: 1px solid rgba(6, 182, 212, 0.15) !important;">
+                                        <i class="bi bi-arrow-left-right me-1"></i>{{ movimiento.MetodoPago }}
+                                    </span>
+                                {% elif movimiento.origen_abono == 'ajuste' %}
+                                    <span class="badge" style="color: #d97706 !important; background-color: rgba(245, 158, 11, 0.08) !important; border: 1px solid rgba(245, 158, 11, 0.15) !important;">
+                                        <i class="bi bi-sliders me-1"></i>{{ movimiento.MetodoPago }}
+                                    </span>
+                                {% else %}
+                                    <span class="badge" style="color: #16a34a !important; background-color: rgba(22, 163, 74, 0.08) !important; border: 1px solid rgba(22, 163, 74, 0.15) !important;">
+                                        <i class="bi bi-cash-stack me-1"></i>{{ movimiento.MetodoPago }}
+                                    </span>
                                 {% endif %}
                             </td>
                             <td>
                                 {% if movimiento.tipo_registro == 'pago' %}
                                     <div>
                                         <strong>Comentarios:</strong> {{ movimiento.Descripcion or 'N/A' }}
-                                        {% if movimiento.Detalles_Metodo %}
+                                        {% if movimiento.Detalles_Metodo and movimiento.Detalles_Metodo not in (movimiento.Descripcion or '') %}
                                             <br><small class="text-muted">Detalles: {{ movimiento.Detalles_Metodo }}</small>
                                         {% endif %}
                                     </div>
@@ -317,8 +329,8 @@
                             <td>
                                 {% if movimiento.tipo_registro == 'abono' %}
                                     <small class="text-muted">
-                                        Anterior: C${{ movimiento.Saldo_Anterior | cantidad }}<br>
-                                        Nuevo: C${{ movimiento.Saldo_Nuevo | cantidad }}
+                                        Anterior: {{ movimiento.Saldo_Anterior | currency }}<br>
+                                        Nuevo: {{ movimiento.Saldo_Nuevo | currency }}
                                     </small>
                                 {% else %}
                                     <span class="text-muted">--</span>
@@ -326,8 +338,16 @@
                             </td>
                             <td>
                                 {% if movimiento.tipo_registro == 'pago' %}
-                                    <button class="btn btn-sm btn-outline-primary" 
-                                            onclick="verDetallePago({{ movimiento.id_registro }})"
+                                    <button type="button" class="btn btn-sm btn-outline-primary" 
+                                            onclick="verDetalleMovimiento(this)"
+                                            data-id="{{ movimiento.id_registro }}"
+                                            data-tipo="{{ movimiento.TipoDisplay }}"
+                                            data-fecha="{{ movimiento.FechaFormateada }}"
+                                            data-monto="{{ movimiento.Monto | currency }}"
+                                            data-metodo="{{ movimiento.MetodoPago }}"
+                                            data-usuario="{{ movimiento.UsuarioRegistro }}"
+                                            data-descripcion="{{ movimiento.Descripcion or 'Sin comentarios' }}"
+                                            data-detalles="{{ movimiento.Detalles_Metodo or '' }}"
                                             title="Ver detalles del pago"
                                             data-bs-toggle="tooltip">
                                         <i class="bi bi-eye"></i>
@@ -339,18 +359,36 @@
                                         <i class="bi bi-printer"></i>
                                     </a>
                                 {% else %}
-                                    <button class="btn btn-sm btn-outline-success" 
-                                            onclick="verDetalleAbono({{ movimiento.id_registro }})"
+                                    <button type="button" class="btn btn-sm btn-outline-success" 
+                                            onclick="verDetalleMovimiento(this)"
+                                            data-id="{{ movimiento.id_registro }}"
+                                            data-tipo="{{ movimiento.TipoDisplay }}"
+                                            data-fecha="{{ movimiento.FechaFormateada }}"
+                                            data-monto="{{ movimiento.Monto | currency }}"
+                                            data-metodo="{{ movimiento.MetodoPago }}"
+                                            data-usuario="{{ movimiento.UsuarioRegistro }}"
+                                            data-descripcion="{{ movimiento.Descripcion or 'Sin descripción' }}"
+                                            data-saldo-anterior="{{ movimiento.Saldo_Anterior | currency }}"
+                                            data-saldo-nuevo="{{ movimiento.Saldo_Nuevo | currency }}"
                                             title="Ver detalles del abono"
                                             data-bs-toggle="tooltip">
                                         <i class="bi bi-eye"></i>
                                     </button>
+                                    {% if movimiento.origen_abono == 'abono_ruta' %}
+                                    <a class="btn btn-sm btn-outline-info ms-1" 
+                                       href="{{ url_for('admin.admin_abono_recibo', id_abono=movimiento.id_registro, origen='ruta') }}"
+                                       title="Imprimir Recibo de Abono en Ruta"
+                                       data-bs-toggle="tooltip">
+                                        <i class="bi bi-printer"></i>
+                                    </a>
+                                    {% elif movimiento.origen_abono != 'ajuste' %}
                                     <a class="btn btn-sm btn-outline-info ms-1" 
                                        href="{{ url_for('admin.admin_abono_recibo', id_abono=movimiento.id_registro) }}"
                                        title="Imprimir Recibo de Abono"
                                        data-bs-toggle="tooltip">
                                         <i class="bi bi-printer"></i>
                                     </a>
+                                    {% endif %}
                                 {% endif %}
                             </td>
                         </tr>
@@ -359,14 +397,14 @@
                     <tfoot class="table-light">
                         <tr class="fw-bold">
                             <td colspan="3" class="text-end">TOTAL MOVIMIENTOS:</td>
-                            <td class="text-success">C${{ total_pagado | cantidad }}</td>
+                            <td class="text-success">{{ total_pagado | currency }}</td>
                             <td colspan="5"></td>
                         </tr>
                         <tr class="fw-bold">
                             <td colspan="3" class="text-end">DETALLE:</td>
                             <td colspan="6">
-                                <span class="text-primary">Pagos: C${{ total_pagos | cantidad }}</span> | 
-                                <span class="text-success">Abonos: C${{ total_abonos | cantidad }}</span>
+                                <span class="text-primary">Pagos: {{ total_pagos | currency }}</span> | 
+                                <span class="text-success">Abonos: {{ total_abonos | currency }}</span>
                             </td>
                         </tr>
                     </tfoot>
@@ -377,7 +415,7 @@
                 <i class="bi bi-receipt fs-1 text-muted mb-3 d-block"></i>
                 <h5 class="text-muted">No hay movimientos registrados</h5>
                 <p class="text-muted">Esta cuenta no tiene pagos ni abonos registrados aún.</p>
-                <a href="{{ url_for('admin.admin_registrar_pago', id_movimiento=cuenta.ID_Movimiento) }}" class="btn btn-outline-success {% if cuenta.Estado == 'Cancelado' %}disabled{% endif %}">
+                <a href="{{ url_for('admin.admin_registrar_pago', id_movimiento=cuenta.ID_Movimiento) }}" class="btn btn-outline-success {% if cuenta.Estado in ['Cancelado', 'Anulada'] %}disabled{% endif %}">
                     <i class="bi bi-cash-stack me-1"></i>Registrar Primer Pago
                 </a>
             </div>
@@ -391,7 +429,7 @@
             <h6 class="text-muted mb-3 fw-bold">Acciones Disponibles</h6>
             <div class="d-flex flex-wrap justify-content-center gap-2" role="group">
                 <a href="{{ url_for('admin.admin_registrar_pago', id_movimiento=cuenta.ID_Movimiento) }}" 
-                   class="btn btn-outline-success rounded-3 px-3 {% if cuenta.Estado == 'Cancelado' %}disabled{% endif %}">
+                   class="btn btn-outline-success rounded-3 px-3 {% if cuenta.Estado in ['Cancelado', 'Anulada'] %}disabled{% endif %}">
                     <i class="bi bi-cash-stack me-1"></i>Registrar Pago
                 </a>
                 <a href="{{ url_for('admin.admin_cuentascobrar') }}" class="btn btn-outline-secondary rounded-3 px-3">
@@ -403,9 +441,9 @@
                 </a>
                 {% endif %}
                 <button type="button" class="btn btn-outline-warning rounded-3 px-3" 
-                        onclick="enviarRecordatorio({{ cuenta.ID_Movimiento }})"
-                        {% if cuenta.Estado == 'Cancelado' %}disabled{% endif %}>
-                    <i class="bi bi-envelope me-1"></i>Recordatorio
+                        onclick="enviarRecordatorio()"
+                        {% if cuenta.Estado in ['Cancelado', 'Anulada'] %}disabled{% endif %}>
+                    <i class="bi bi-whatsapp me-1"></i>Recordatorio
                 </button>
             </div>
         </div>
@@ -418,12 +456,12 @@
 document.addEventListener('DOMContentLoaded', function() {
     // Inicializar tooltips de Bootstrap 5
     var tooltipTriggerList = [].slice.call(document.querySelectorAll('[data-bs-toggle="tooltip"]'))
-    var tooltipList = tooltipTriggerList.map(function (tooltipTriggerEl) {
+    tooltipTriggerList.map(function (tooltipTriggerEl) {
         return new bootstrap.Tooltip(tooltipTriggerEl)
     });
     
-    // Inicializar DataTable si existe la tabla
-    if ($('#dataTable').length) {
+    // Inicializar DataTable solo si la librería está cargada
+    if (typeof $ !== 'undefined' && $.fn && $.fn.DataTable && $('#dataTable').length) {
         $('#dataTable').DataTable({
             "order": [[1, "desc"]],
             "language": {
@@ -438,86 +476,102 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 });
 
-// Función para ver detalle de pago
-function verDetallePago(id_pago) {
+function escapeHtml(str) {
+    return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+}
+
+// Función para ver detalle real de pago o abono
+function verDetalleMovimiento(btn) {
+    const id = btn.dataset.id || '';
+    const tipo = btn.dataset.tipo || 'Movimiento';
+    const fecha = btn.dataset.fecha || '';
+    const monto = btn.dataset.monto || '';
+    const metodo = btn.dataset.metodo || '';
+    const usuario = btn.dataset.usuario || '';
+    const descripcion = btn.dataset.descripcion || '';
+    const detalles = btn.dataset.detalles || '';
+    const saldoAnterior = btn.dataset.saldoAnterior || '';
+    const saldoNuevo = btn.dataset.saldoNuevo || '';
+
+    let html = `
+        <div class="text-start small">
+            <p class="mb-2"><strong>ID Registro:</strong> #${escapeHtml(id)}</p>
+            <p class="mb-2"><strong>Fecha:</strong> ${escapeHtml(fecha)}</p>
+            <p class="mb-2"><strong>Monto:</strong> <span class="fw-bold text-success">${escapeHtml(monto)}</span></p>
+            <p class="mb-2"><strong>Método de Pago:</strong> ${escapeHtml(metodo)}</p>
+            <p class="mb-2"><strong>Registrado por:</strong> ${escapeHtml(usuario)}</p>
+            <p class="mb-2"><strong>Descripción:</strong> ${escapeHtml(descripcion)}</p>
+    `;
+    if (detalles) {
+        html += `<p class="mb-2"><strong>Detalles del método:</strong> ${escapeHtml(detalles)}</p>`;
+    }
+    if (saldoAnterior || saldoNuevo) {
+        html += `<p class="mb-0"><strong>Saldo:</strong> ${escapeHtml(saldoAnterior)} &rarr; ${escapeHtml(saldoNuevo)}</p>`;
+    }
+    html += '</div>';
+
     Swal.fire({
-        title: 'Detalle del Pago',
-        html: `
-            <div class="text-start">
-                <p><strong>ID Pago:</strong> ${id_pago}</p>
-                <p>Esta funcionalidad mostrará los detalles completos del pago.</p>
-                <p class="text-muted"><small>Funcionalidad en desarrollo</small></p>
-            </div>
-        `,
+        title: tipo,
+        html: html,
         icon: 'info',
-        confirmButtonText: 'Entendido',
+        confirmButtonText: 'Cerrar',
         confirmButtonColor: '#4f46e5'
     });
 }
 
-// Función para ver detalle de abono
-function verDetalleAbono(id_detalle) {
-    Swal.fire({
-        title: 'Detalle del Abono en Ruta',
-        html: `
-            <div class="text-start">
-                <p><strong>ID Detalle Abono:</strong> ${id_detalle}</p>
-                <p>Abono registrado desde el módulo de caja/ruta.</p>
-                <p class="text-muted"><small>Para ver más detalles, consulte el módulo de movimientos de caja.</small></p>
-            </div>
-        `,
-        icon: 'success',
-        confirmButtonText: 'Entendido',
-        confirmButtonColor: '#16a34a'
-    });
-}
+// Función para enviar recordatorio real por WhatsApp o copiar mensaje
+function enviarRecordatorio() {
+    const telefonoRaw = {{ (cuenta.TelefonoCliente or '') | tojson }};
+    const clienteNombre = {{ (cuenta.NombreCliente or '') | tojson }};
+    const documento = {{ (cuenta.Num_Documento or '') | tojson }};
+    const saldoFmt = {{ (saldo_pendiente_formateado | currency) | tojson }};
+    const mensajeDefault = `Estimado(a) ${clienteNombre}, le recordamos amablemente que mantiene un saldo pendiente de ${saldoFmt} correspondiente al documento ${documento}. ¡Muchas gracias!`;
+    const digitosTel = String(telefonoRaw).replace(/\D/g, '');
+    const tieneTel = digitosTel.length >= 8;
 
-// Función para enviar recordatorio
-function enviarRecordatorio(id_movimiento) {
     Swal.fire({
-        title: 'Enviar Recordatorio',
+        title: 'Enviar Recordatorio de Pago',
         html: `
             <div class="text-start">
-                <p>Se enviará un recordatorio al cliente:</p>
-                <p><strong>Cliente:</strong> {{ cuenta.NombreCliente }}</p>
-                <p><strong>Saldo Pendiente:</strong> C${{ saldo_pendiente_formateado | cantidad }}</p>
-                <p><strong>Documento:</strong> {{ cuenta.Num_Documento }}</p>
-                <div class="form-group mt-3">
-                    <label for="mensaje" class="form-label">Mensaje personalizado (opcional):</label>
-                    <textarea id="mensaje" class="form-control" rows="3" 
-                              placeholder="Ej: Le recordamos el pago pendiente de su cuenta..."></textarea>
+                <p class="mb-1"><strong>Cliente:</strong> ${escapeHtml(clienteNombre)}</p>
+                <p class="mb-1"><strong>Teléfono:</strong> ${escapeHtml(telefonoRaw || 'Sin teléfono registrado')}</p>
+                <p class="mb-1"><strong>Saldo Pendiente:</strong> ${escapeHtml(saldoFmt)}</p>
+                <p class="mb-2"><strong>Documento:</strong> ${escapeHtml(documento)}</p>
+                <div class="form-group mt-2">
+                    <label for="mensajeRecordatorio" class="form-label small fw-bold">Mensaje:</label>
+                    <textarea id="mensajeRecordatorio" class="form-control" rows="4">${escapeHtml(mensajeDefault)}</textarea>
                 </div>
             </div>
         `,
         icon: 'question',
         showCancelButton: true,
-        confirmButtonText: 'Enviar Recordatorio',
+        showDenyButton: true,
+        confirmButtonText: tieneTel ? 'Abrir WhatsApp' : 'Copiar Mensaje',
+        denyButtonText: 'Copiar Mensaje',
         cancelButtonText: 'Cancelar',
-        confirmButtonColor: '#d97706',
-        cancelButtonColor: '#475569',
-        preConfirm: () => {
-            return {
-                mensaje: document.getElementById('mensaje').value
-            };
-        }
+        confirmButtonColor: '#16a34a',
+        denyButtonColor: '#4f46e5',
+        cancelButtonColor: '#64748b',
+        preConfirm: () => document.getElementById('mensajeRecordatorio').value,
+        preDeny: () => document.getElementById('mensajeRecordatorio').value
     }).then((result) => {
-        if (result.isConfirmed) {
-            Swal.fire({
-                title: 'Enviando...',
-                text: 'Por favor espere',
-                allowOutsideClick: false,
-                didOpen: () => {
-                    Swal.showLoading();
-                }
-            });
-            
-            setTimeout(() => {
-                Swal.fire(
-                    '¡Éxito!',
-                    'El recordatorio ha sido enviado exitosamente.',
-                    'success'
-                );
-            }, 1500);
+        const msg = result.value || mensajeDefault;
+        if (result.isConfirmed && tieneTel) {
+            const telWa = digitosTel.length === 8 ? '505' + digitosTel : digitosTel;
+            window.open(`https://wa.me/${telWa}?text=${encodeURIComponent(msg)}`, '_blank', 'noopener');
+        } else if (result.isConfirmed || result.isDenied) {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(msg).then(() => {
+                    Swal.fire('Copiado', 'El mensaje de recordatorio fue copiado al portapapeles.', 'success');
+                });
+            } else {
+                Swal.fire('Mensaje listo', msg, 'info');
+            }
         }
     });
 }

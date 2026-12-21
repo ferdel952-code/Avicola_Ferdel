@@ -1335,7 +1335,8 @@
         <div class="nav flex-column">
             {% set ep = request.endpoint or '' %}
             {% if current_user.rol == 'Administrador' %}
-            {% set ventas_active = ('reporte' not in ep) and (ep in ['admin.admin_ventas_salidas', 'admin.admin_crear_venta', 'admin.admin_facturas_ventas', 'admin.admin_pedidos_venta', 'admin.admin_clientes_anticipos', 'admin.admin_cuentascobrar'] or 'ventas' in ep or 'factura' in ep or 'pedido' in ep or 'anticipo' in ep or 'cuentascobrar' in ep) %}
+            {% set cxc_endpoints = ['admin.admin_cuentascobrar', 'admin.admin_detalle_cuentacobrar', 'admin.admin_registrar_pago', 'admin.admin_crear_abono', 'admin.admin_historial_abonos'] %}
+            {% set ventas_active = ('reporte' not in ep) and (ep in ['admin.admin_ventas_salidas', 'admin.admin_crear_venta', 'admin.admin_facturas_ventas', 'admin.admin_pedidos_venta', 'admin.admin_clientes_anticipos'] + cxc_endpoints or 'ventas' in ep or 'factura' in ep or 'pedido' in ep or 'anticipo' in ep or 'cuentascobrar' in ep) %}
             {% set rutas_active = ep in ['admin.admin_asignacion_rutas', 'admin.admin_monitoreo_vendedores'] %}
             {% set compras_active = ('reporte' not in ep) and (ep in ['admin.admin_compras_entradas', 'admin.admin_cuentas_por_pagar', 'admin.admin_gastos_operativos', 'admin.registrar_gasto'] or 'compras' in ep or 'cuentas_por_pagar' in ep or 'gastos_operativos' in ep) %}
             {% set bodega_active = ep.startswith('bodega.') %}
@@ -1377,7 +1378,7 @@
                         href="{{ url_for('admin.admin_clientes_anticipos') }}">
                         <i class="bi bi-cash-coin"></i> Anticipos de Clientes
                     </a>
-                    <a class="nav-link {% if ep == 'admin.admin_cuentascobrar' %}active{% endif %}"
+                    <a class="nav-link {% if ep in cxc_endpoints %}active{% endif %}"
                         href="{{ url_for('admin.admin_cuentascobrar') }}">
                         <i class="bi bi-wallet2"></i> Cuentas por Cobrar
                     </a>

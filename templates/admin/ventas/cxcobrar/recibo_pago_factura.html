@@ -305,6 +305,14 @@
 
     <script src="{{ url_for('static', filename='js/html2canvas.min.js') }}"></script>
     <script>
+        function mostrarAlerta(msg) {
+            if (typeof Swal !== 'undefined') {
+                Swal.fire(msg, '', 'info');
+            } else {
+                alert(msg);
+            }
+        }
+
         function imprimirRapidoRawBT(event) {
             const btn = event ? event.currentTarget : null;
             let originalText = '';
@@ -316,7 +324,7 @@
 
             const element = document.querySelector('.ticket');
             if (!element) {
-                Swal.fire("Error: No se encontró el contenedor del ticket.", '', 'info');
+                mostrarAlerta("Error: No se encontró el contenedor del ticket.");
                 if (btn) {
                     btn.disabled = false;
                     btn.innerHTML = originalText;
@@ -386,7 +394,7 @@
                 window.location.href = url;
             }).catch(err => {
                 console.error("Error al capturar ticket:", err);
-                Swal.fire("Error al generar imagen de ticket para Bluetooth: " + err.message, '', 'info');
+                mostrarAlerta("Error al generar imagen de ticket para Bluetooth: " + err.message);
                 if (btn) {
                     btn.disabled = false;
                     btn.innerHTML = originalText;

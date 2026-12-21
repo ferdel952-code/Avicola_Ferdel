@@ -564,7 +564,7 @@ def reporte_estado_resultados():
                 WHERE ag.Fecha >= %s
                   AND ag.Fecha < %s
                   AND c.ID_Empresa = %s
-                  AND COALESCE(ag.caja_movimientos, '') != 'Cruce de Cuentas'
+                  AND COALESCE(ag.caja_movimientos, '') NOT IN ('Cruce de Cuentas', 'AJUSTE_SALDO')
                 UNION ALL
                 SELECT pc.Monto AS Monto
                 FROM pagos_cuentascobrar pc
@@ -2353,7 +2353,7 @@ def reporte_diario():
             WHERE ag.Fecha >= %s
               AND ag.Fecha < DATE_ADD(%s, INTERVAL 1 DAY)
               AND c.ID_Empresa = %s
-              AND COALESCE(ag.caja_movimientos, '') != 'Cruce de Cuentas'
+              AND COALESCE(ag.caja_movimientos, '') NOT IN ('Cruce de Cuentas', 'AJUSTE_SALDO')
 
             UNION ALL
 
@@ -2747,7 +2747,7 @@ def reporte_diario():
                 INNER JOIN clientes c3 ON ag.ID_Cliente = c3.ID_Cliente
                 WHERE ag.Fecha >= %s AND ag.Fecha < DATE_ADD(%s, INTERVAL 1 DAY)
                   AND c3.ID_Empresa = %s
-                  AND COALESCE(ag.caja_movimientos, '') != 'Cruce de Cuentas'
+                  AND COALESCE(ag.caja_movimientos, '') NOT IN ('Cruce de Cuentas', 'AJUSTE_SALDO')
             )
             ORDER BY Saldo_Actual DESC, c.Nombre ASC
         """, [
@@ -2923,7 +2923,7 @@ def reporte_diario():
                 WHERE ag.Fecha >= %s
                   AND ag.Fecha < DATE_ADD(%s, INTERVAL 1 DAY)
                   AND c.ID_Empresa = %s
-                  AND COALESCE(ag.caja_movimientos, '') != 'Cruce de Cuentas'
+                  AND COALESCE(ag.caja_movimientos, '') NOT IN ('Cruce de Cuentas', 'AJUSTE_SALDO')
                   AND (ag.ID_MetodoPago = 1 OR mp.Nombre LIKE '%%Efectivo%%' OR ag.ID_MetodoPago IS NULL)
                 
                 UNION ALL
@@ -3299,7 +3299,7 @@ def reporte_competencia_vendedores():
                 WHERE ag.Fecha >= %s
                   AND ag.Fecha < DATE_ADD(%s, INTERVAL 1 DAY)
                   AND c.ID_Empresa = %s
-                  AND COALESCE(ag.caja_movimientos, '') != 'Cruce de Cuentas'
+                  AND COALESCE(ag.caja_movimientos, '') NOT IN ('Cruce de Cuentas', 'AJUSTE_SALDO')
                   {filter_abonos_no_ruta}
                 
                 UNION ALL

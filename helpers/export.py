@@ -182,6 +182,780 @@ def exportar_pdf(datos, nombre_archivo):
     response.headers['Content-type'] = 'application/pdf'
     return response
 
+
+
+def exportar_pdf_estado_cuenta_cliente(context, nombre_archivo):
+    """Exportar Estado de Cuenta formal del cliente (facturas pendientes, abonos y saldo) a PDF usando ReportLab."""
+    import os
+    from xml.sax.saxutils import escape
+    from reportlab.lib.pagesizes import letter
+    from reportlab.lib import colors
+    from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, Image as RLImage
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+
+    buffer = io.BytesIO()
+    doc = SimpleDocTemplate(
+        buffer,
+        pagesize=letter,
+        rightMargin=30,
+        leftMargin=30,
+        topMargin=28,
+        bottomMargin=32
+    )
+
+    story = []
+    styles = getSampleStyleSheet()
+
+    def esc(val):
+        return escape(str(val if val is not None else ''))
+
+    def fmt_money(val):
+        try:
+            return f"C$ {float(val or 0):,.2f}"
+        except (ValueError, TypeError):
+            return "C$ 0.00"
+
+    def fmt_date(val, with_time=False):
+        if not val:
+            return "-"
+        if hasattr(val, 'strftime'):
+            return val.strftime('%d/%m/%Y %H:%M' if with_time else '%d/%m/%Y')
+        return str(val)
+
+    # Estilos tipográficos
+    empresa_style = ParagraphStyle(
+        'EmpresaTitle', parent=styles['Normal'], fontName='Helvetica-Bold',
+        fontSize=13, leading=16, textColor=colors.HexColor('#0f172a')
+    )
+    empresa_meta_style = ParagraphStyle(
+        'EmpresaMeta', parent=styles['Normal'], fontName='Helvetica',
+        fontSize=8, leading=11, textColor=colors.HexColor('#475569')
+    )
+    doc_title_style = ParagraphStyle(
+        'DocTitle', parent=styles['Normal'], fontName='Helvetica-Bold',
+        fontSize=14, leading=17, textColor=colors.HexColor('#2c5e2e'), alignment=2
+    )
+    doc_meta_style = ParagraphStyle(
+        'DocMeta', parent=styles['Normal'], fontName='Helvetica',
+        fontSize=8, leading=11, textColor=colors.HexColor('#475569'), alignment=2
+    )
+    section_style = ParagraphStyle(
+        'SectionTitle', parent=styles['Heading2'], fontName='Helvetica-Bold',
+        fontSize=10.5, leading=13, textColor=colors.HexColor('#0f172a'),
+        spaceBefore=12, spaceAfter=5
+    )
+    th_left = ParagraphStyle(
+        'THLeft', parent=styles['Normal'], fontName='Helvetica-Bold',
+        fontSize=7.5, leading=9.5, textColor=colors.whitesmoke, alignment=0
+    )
+    th_right = ParagraphStyle(
+        'THRight', parent=styles['Normal'], fontName='Helvetica-Bold',
+        fontSize=7.5, leading=9.5, textColor=colors.whitesmoke, alignment=2
+    )
+    th_center = ParagraphStyle(
+        'THCenter', parent=styles['Normal'], fontName='Helvetica-Bold',
+        fontSize=7.5, leading=9.5, textColor=colors.whitesmoke, alignment=1
+    )
+    td_left = ParagraphStyle(
+        'TDLeft', parent=styles['Normal'], fontName='Helvetica',
+        fontSize=7.5, leading=9.5, textColor=colors.HexColor('#1e293b'), alignment=0
+    )
+    td_left_bold = ParagraphStyle(
+        'TDLeftBold', parent=styles['Normal'], fontName='Helvetica-Bold',
+        fontSize=7.5, leading=9.5, textColor=colors.HexColor('#0f172a'), alignment=0
+    )
+    td_right = ParagraphStyle(
+        'TDRight', parent=styles['Normal'], fontName='Helvetica',
+        fontSize=7.5, leading=9.5, textColor=colors.HexColor('#1e293b'), alignment=2
+    )
+    td_right_bold = ParagraphStyle(
+        'TDRightBold', parent=styles['Normal'], fontName='Helvetica-Bold',
+        fontSize=7.5, leading=9.5, textColor=colors.HexColor('#0f172a'), alignment=2
+    )
+    td_right_danger = ParagraphStyle(
+        'TDRightDanger', parent=styles['Normal'], fontName='Helvetica-Bold',
+        fontSize=7.5, leading=9.5, textColor=colors.HexColor('#b91c1c'), alignment=2
+    )
+    td_right_success = ParagraphStyle(
+        'TDRightSuccess', parent=styles['Normal'], fontName='Helvetica-Bold',
+        fontSize=7.5, leading=9.5, textColor=colors.HexColor('#047857'), alignment=2
+    )
+    td_center = ParagraphStyle(
+        'TDCenter', parent=styles['Normal'], fontName='Helvetica',
+        fontSize=7.5, leading=9.5, textColor=colors.HexColor('#1e293b'), alignment=1
+    )
+    kpi_label_style = ParagraphStyle(
+        'KPILabel', parent=styles['Normal'], fontName='Helvetica-Bold',
+        fontSize=7, leading=9, textColor=colors.HexColor('#475569'), alignment=1
+    )
+    kpi_val_style = ParagraphStyle(
+        'KPIVal', parent=styles['Normal'], fontName='Helvetica-Bold',
+        fontSize=11, leading=13, textColor=colors.HexColor('#0f172a'), alignment=1
+    )
+    kpi_val_danger = ParagraphStyle(
+        'KPIValDanger', parent=styles['Normal'], fontName='Helvetica-Bold',
+        fontSize=11, leading=13, textColor=colors.HexColor('#b91c1c'), alignment=1
+    )
+    kpi_val_success = ParagraphStyle(
+        'KPIValSuccess', parent=styles['Normal'], fontName='Helvetica-Bold',
+        fontSize=11, leading=13, textColor=colors.HexColor('#047857'), alignment=1
+    )
+    nota_style = ParagraphStyle(
+        'NotaFooter', parent=styles['Normal'], fontName='Helvetica-Oblique',
+        fontSize=7.5, leading=10, textColor=colors.HexColor('#475569')
+    )
+
+    empresa = context.get('empresa') or {}
+    cliente = context.get('cliente') or {}
+    resumen = context.get('resumen') or {}
+    cuentas_pendientes = context.get('cuentas_pendientes') or []
+    historial_abonos = context.get('historial_abonos') or []
+    cuentas_saldadas = context.get('cuentas_saldadas') or []
+    incluir_saldadas = context.get('incluir_saldadas', False)
+    fecha_inicio = context.get('fecha_inicio') or ''
+    fecha_fin = context.get('fecha_fin') or ''
+    fecha_emision = context.get('fecha_emision') or datetime.now().strftime('%d/%m/%Y %H:%M')
+
+    # 1. Encabezado corporativo
+    nombre_empresa = empresa.get('Nombre_Empresa') or 'FERDEL'
+    emp_lines = [f"<b>{esc(nombre_empresa)}</b>"]
+    if empresa.get('RUC'):
+        emp_lines.append(f"RUC: {esc(empresa.get('RUC'))}")
+    if empresa.get('Telefono'):
+        emp_lines.append(f"Tel: {esc(empresa.get('Telefono'))}")
+    if empresa.get('Direccion'):
+        emp_lines.append(esc(empresa.get('Direccion')))
+
+    logo_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'static', 'ferdel.png')
+    left_block = Paragraph("<br/>".join(emp_lines), empresa_meta_style)
+    if os.path.exists(logo_path):
+        try:
+            logo_img = RLImage(logo_path, width=48, height=48)
+            left_block = Table(
+                [[logo_img, Paragraph(f"<font size='12'><b>{esc(nombre_empresa)}</b></font><br/>" + "<br/>".join(emp_lines[1:]), empresa_meta_style)]],
+                colWidths=[54, doc.width * 0.50 - 54]
+            )
+            left_block.setStyle(TableStyle([
+                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                ('LEFTPADDING', (0, 0), (-1, -1), 0),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 4),
+                ('TOPPADDING', (0, 0), (-1, -1), 0),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
+            ]))
+        except Exception:
+            left_block = Paragraph(f"<font size='12'><b>{esc(nombre_empresa)}</b></font><br/>" + "<br/>".join(emp_lines[1:]), empresa_meta_style)
+    else:
+        left_block = Paragraph(f"<font size='12'><b>{esc(nombre_empresa)}</b></font><br/>" + "<br/>".join(emp_lines[1:]), empresa_meta_style)
+
+    periodo_txt = "Histórico completo"
+    if fecha_inicio and fecha_fin:
+        periodo_txt = f"Del {esc(fecha_inicio)} al {esc(fecha_fin)}"
+    elif fecha_inicio:
+        periodo_txt = f"Desde {esc(fecha_inicio)}"
+    elif fecha_fin:
+        periodo_txt = f"Hasta {esc(fecha_fin)}"
+
+    right_block = Paragraph(
+        f"<font size='13' color='#2c5e2e'><b>ESTADO DE CUENTA</b></font><br/>"
+        f"<b>Fecha de emisión:</b> {esc(fecha_emision)}<br/>"
+        f"<b>Período abonos:</b> {periodo_txt}<br/>"
+        f"<b>Estado crediticio:</b> {esc(resumen.get('estado_crediticio', 'N/A'))}",
+        doc_meta_style
+    )
+
+    header_table = Table([[left_block, right_block]], colWidths=[doc.width * 0.52, doc.width * 0.48])
+    header_table.setStyle(TableStyle([
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('LINEBELOW', (0, 0), (-1, 0), 1.5, colors.HexColor('#2c5e2e')),
+        ('BOTTOMPADDING', (0, 0), (-1, 0), 8),
+        ('LEFTPADDING', (0, 0), (-1, -1), 0),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+    ]))
+    story.append(header_table)
+    story.append(Spacer(1, 10))
+
+    # 2. Datos del Cliente
+    cliente_info_data = [
+        [
+            Paragraph(f"<b>Cliente:</b> {esc(cliente.get('Nombre', 'N/A'))}", td_left),
+            Paragraph(f"<b>RUC / Cédula:</b> {esc(cliente.get('RUC_CEDULA') or 'No registrado')}", td_left),
+        ],
+        [
+            Paragraph(f"<b>Teléfono:</b> {esc(cliente.get('Telefono') or 'No registrado')}", td_left),
+            Paragraph(f"<b>Ruta asignada:</b> {esc(cliente.get('Nombre_Ruta') or 'Sin ruta')}", td_left),
+        ],
+        [
+            Paragraph(f"<b>Dirección:</b> {esc(cliente.get('Direccion') or 'No registrada')}", td_left),
+            Paragraph(f"<b>Código Cliente:</b> #{esc(cliente.get('ID_Cliente', ''))}  |  <b>Perfil:</b> {esc(cliente.get('perfil_cliente') or 'N/A')}", td_left),
+        ]
+    ]
+    t_cliente = Table(cliente_info_data, colWidths=[doc.width * 0.55, doc.width * 0.45])
+    t_cliente.setStyle(TableStyle([
+        ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#f8fafc')),
+        ('BOX', (0, 0), (-1, -1), 0.75, colors.HexColor('#cbd5e1')),
+        ('TOPPADDING', (0, 0), (-1, -1), 4),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+        ('LEFTPADDING', (0, 0), (-1, -1), 8),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 8),
+    ]))
+    story.append(t_cliente)
+    story.append(Spacer(1, 10))
+
+    # 3. Tarjetas KPI de Resumen
+    saldo_total = float(resumen.get('saldo_total') or 0)
+    monto_vencido = float(resumen.get('monto_vencido') or 0)
+    total_abonado = float(resumen.get('total_abonos_monto') or 0)
+    cant_pend = int(resumen.get('total_facturas_pendientes') or 0)
+    cant_venc = int(resumen.get('facturas_vencidas') or 0)
+    cant_abonos = int(resumen.get('total_abonos_count') or 0)
+
+    kpi_table = Table([
+        [
+            Paragraph("SALDO PENDIENTE TOTAL", kpi_label_style),
+            Paragraph("MONTO VENCIDO", kpi_label_style),
+            Paragraph("TOTAL ABONADO", kpi_label_style),
+            Paragraph("FACTURAS PENDIENTES", kpi_label_style),
+        ],
+        [
+            Paragraph(fmt_money(saldo_total), kpi_val_danger if saldo_total > 0 else kpi_val_success),
+            Paragraph(fmt_money(monto_vencido), kpi_val_danger if monto_vencido > 0 else kpi_val_success),
+            Paragraph(fmt_money(total_abonado), kpi_val_success),
+            Paragraph(f"{cant_pend} ({cant_venc} venc.)", kpi_val_style),
+        ],
+        [
+            Paragraph("Saldo total a pagar", ParagraphStyle('KS', parent=kpi_label_style, fontName='Helvetica', fontSize=6.5)),
+            Paragraph("Requiere atención" if monto_vencido > 0 else "Al día", ParagraphStyle('KS2', parent=kpi_label_style, fontName='Helvetica', fontSize=6.5)),
+            Paragraph(f"{cant_abonos} abono(s) registrado(s)", ParagraphStyle('KS3', parent=kpi_label_style, fontName='Helvetica', fontSize=6.5)),
+            Paragraph("Documentos con saldo", ParagraphStyle('KS4', parent=kpi_label_style, fontName='Helvetica', fontSize=6.5)),
+        ]
+    ], colWidths=[doc.width * 0.25] * 4)
+    kpi_table.setStyle(TableStyle([
+        ('BACKGROUND', (0, 0), (-1, -1), colors.white),
+        ('BOX', (0, 0), (0, -1), 0.8, colors.HexColor('#cbd5e1')),
+        ('BOX', (1, 0), (1, -1), 0.8, colors.HexColor('#cbd5e1')),
+        ('BOX', (2, 0), (2, -1), 0.8, colors.HexColor('#cbd5e1')),
+        ('BOX', (3, 0), (3, -1), 0.8, colors.HexColor('#cbd5e1')),
+        ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#f1f5f9')),
+        ('TOPPADDING', (0, 0), (-1, -1), 5),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+    ]))
+    story.append(kpi_table)
+
+    saldo_sin_doc = float(resumen.get('saldo_sin_documento') or 0)
+    if saldo_sin_doc > 0.01:
+        story.append(Spacer(1, 6))
+        aviso_table = Table([[Paragraph(
+            f"<b>Nota de conciliación:</b> Del saldo pendiente total ({fmt_money(saldo_total)}), "
+            f"{fmt_money(resumen.get('saldo_documentado', 0))} corresponden a facturas pendientes listadas abajo "
+            f"y {fmt_money(saldo_sin_doc)} corresponden a saldo inicial / manual sin documento asignado.",
+            ParagraphStyle('WarnNote', parent=td_left, fontSize=7.5, textColor=colors.HexColor('#92400e'))
+        )]], colWidths=[doc.width])
+        aviso_table.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#fffbeb')),
+            ('BOX', (0, 0), (-1, -1), 0.75, colors.HexColor('#f59e0b')),
+            ('TOPPADDING', (0, 0), (-1, -1), 5),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
+            ('LEFTPADDING', (0, 0), (-1, -1), 8),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 8),
+        ]))
+        story.append(aviso_table)
+
+    # 4. Sección 1: Facturas Pendientes de Pago
+    story.append(Paragraph("1. FACTURAS PENDIENTES DE PAGO", section_style))
+    if cuentas_pendientes:
+        pend_rows = [[
+            Paragraph("N° Documento", th_left),
+            Paragraph("Emisión", th_center),
+            Paragraph("Vencimiento", th_center),
+            Paragraph("Mora", th_center),
+            Paragraph("Monto Original", th_right),
+            Paragraph("Abonado", th_right),
+            Paragraph("Saldo Pendiente", th_right),
+            Paragraph("Estado", th_center),
+        ]]
+        sum_orig = 0.0
+        sum_abon = 0.0
+        sum_pend = 0.0
+        for c in cuentas_pendientes:
+            orig = float(c.get('Monto_Movimiento') or 0)
+            pend = float(c.get('Saldo_Pendiente') or 0)
+            abon = float(c.get('Monto_Abonado') if c.get('Monto_Abonado') is not None else max(0.0, orig - pend))
+            sum_orig += orig
+            sum_abon += abon
+            sum_pend += pend
+            dias_mora = int(c.get('Dias_Vencido') or 0)
+            mora_txt = f"{dias_mora} d" if dias_mora > 0 else "Al día"
+            estado_txt = c.get('Estado_Efectivo') or c.get('Estado') or 'Pendiente'
+            pend_rows.append([
+                Paragraph(esc(c.get('Num_Documento') or f"CXC-{c.get('ID_Movimiento', '')}"), td_left_bold),
+                Paragraph(fmt_date(c.get('Fecha')), td_center),
+                Paragraph(fmt_date(c.get('Fecha_Vencimiento')), td_center),
+                Paragraph(esc(mora_txt), td_center),
+                Paragraph(fmt_money(orig), td_right),
+                Paragraph(fmt_money(abon), td_right_success),
+                Paragraph(fmt_money(pend), td_right_danger),
+                Paragraph(esc(estado_txt), td_center),
+            ])
+        pend_rows.append([
+            Paragraph("TOTAL FACTURAS PENDIENTES", td_left_bold),
+            Paragraph("", td_center),
+            Paragraph("", td_center),
+            Paragraph(f"{len(cuentas_pendientes)} doc.", td_center),
+            Paragraph(fmt_money(sum_orig), td_right_bold),
+            Paragraph(fmt_money(sum_abon), td_right_success),
+            Paragraph(fmt_money(sum_pend), td_right_danger),
+            Paragraph("", td_center),
+        ])
+
+        w_pend = [
+            doc.width * 0.16, doc.width * 0.105, doc.width * 0.115, doc.width * 0.08,
+            doc.width * 0.14, doc.width * 0.135, doc.width * 0.155, doc.width * 0.11
+        ]
+        t_pend = Table(pend_rows, colWidths=w_pend, repeatRows=1)
+        t_pend.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#0f172a')),
+            ('ROWBACKGROUNDS', (0, 1), (-1, -2), [colors.white, colors.HexColor('#f8fafc')]),
+            ('BACKGROUND', (0, -1), (-1, -1), colors.HexColor('#e2e8f0')),
+            ('LINEABOVE', (0, -1), (-1, -1), 1, colors.HexColor('#475569')),
+            ('GRID', (0, 0), (-1, -1), 0.4, colors.HexColor('#cbd5e1')),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('TOPPADDING', (0, 0), (-1, -1), 4),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+            ('LEFTPADDING', (0, 0), (-1, -1), 4),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 4),
+        ]))
+        story.append(t_pend)
+    else:
+        ok_box = Table([[Paragraph(
+            "<b>Sin facturas pendientes:</b> Este cliente no registra facturas con saldo pendiente a la fecha.",
+            ParagraphStyle('OKBox', parent=td_left, textColor=colors.HexColor('#065f46'))
+        )]], colWidths=[doc.width])
+        ok_box.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#ecfdf5')),
+            ('BOX', (0, 0), (-1, -1), 0.6, colors.HexColor('#10b981')),
+            ('TOPPADDING', (0, 0), (-1, -1), 6),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
+            ('LEFTPADDING', (0, 0), (-1, -1), 8),
+        ]))
+        story.append(ok_box)
+
+    # 5. Sección 2: Historial de Abonos y Pagos Recibidos
+    story.append(Paragraph("2. HISTORIAL DE ABONOS Y PAGOS RECIBIDOS", section_style))
+    if historial_abonos:
+        ab_rows = [[
+            Paragraph("Fecha / Hora", th_center),
+            Paragraph("Documento", th_left),
+            Paragraph("Origen", th_center),
+            Paragraph("Método Pago", th_left),
+            Paragraph("Cobrador", th_left),
+            Paragraph("Monto Abonado", th_right),
+            Paragraph("Saldo Nuevo", th_right),
+        ]]
+        sum_abonos = 0.0
+        for ab in historial_abonos:
+            monto = float(ab.get('Monto_Aplicado') or 0)
+            sum_abonos += monto
+            saldo_nuevo_txt = fmt_money(ab.get('Saldo_Nuevo')) if ab.get('Saldo_Nuevo') is not None else "-"
+            ab_rows.append([
+                Paragraph(fmt_date(ab.get('Fecha'), with_time=True), td_center),
+                Paragraph(esc(ab.get('Documento') or '-'), td_left_bold),
+                Paragraph(esc(ab.get('Origen') or 'General'), td_center),
+                Paragraph(esc(ab.get('Metodo_Pago') or 'Efectivo'), td_left),
+                Paragraph(esc(ab.get('Vendedor') or 'Sistema'), td_left),
+                Paragraph(fmt_money(monto), td_right_success),
+                Paragraph(saldo_nuevo_txt, td_right),
+            ])
+        ab_rows.append([
+            Paragraph("TOTAL ABONOS EN REPORTE", td_left_bold),
+            Paragraph(f"{len(historial_abonos)} pago(s)", td_left),
+            Paragraph("", td_center),
+            Paragraph("", td_left),
+            Paragraph("", td_left),
+            Paragraph(fmt_money(sum_abonos), td_right_success),
+            Paragraph("", td_right),
+        ])
+
+        w_ab = [
+            doc.width * 0.15, doc.width * 0.15, doc.width * 0.13, doc.width * 0.15,
+            doc.width * 0.14, doc.width * 0.14, doc.width * 0.14
+        ]
+        t_ab = Table(ab_rows, colWidths=w_ab, repeatRows=1)
+        t_ab.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#2c5e2e')),
+            ('ROWBACKGROUNDS', (0, 1), (-1, -2), [colors.white, colors.HexColor('#f8fafc')]),
+            ('BACKGROUND', (0, -1), (-1, -1), colors.HexColor('#e2e8f0')),
+            ('LINEABOVE', (0, -1), (-1, -1), 1, colors.HexColor('#475569')),
+            ('GRID', (0, 0), (-1, -1), 0.4, colors.HexColor('#cbd5e1')),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('TOPPADDING', (0, 0), (-1, -1), 4),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+            ('LEFTPADDING', (0, 0), (-1, -1), 4),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 4),
+        ]))
+        story.append(t_ab)
+    else:
+        story.append(Paragraph("No se registran abonos o pagos en el período consultado.", nota_style))
+
+    # 6. Sección 3 (Opcional): Historial de Cuentas Saldadas
+    if incluir_saldadas and cuentas_saldadas:
+        story.append(Paragraph("3. HISTORIAL DE FACTURAS SALDADAS / CANCELADAS", section_style))
+        sald_rows = [[
+            Paragraph("N° Documento", th_left),
+            Paragraph("Emisión", th_center),
+            Paragraph("Vencimiento", th_center),
+            Paragraph("Monto Original", th_right),
+            Paragraph("Estado", th_center),
+            Paragraph("Observación", th_left),
+        ]]
+        sum_sald = 0.0
+        for cs in cuentas_saldadas:
+            m = float(cs.get('Monto_Movimiento') or 0)
+            sum_sald += m
+            sald_rows.append([
+                Paragraph(esc(cs.get('Num_Documento') or f"CXC-{cs.get('ID_Movimiento', '')}"), td_left_bold),
+                Paragraph(fmt_date(cs.get('Fecha')), td_center),
+                Paragraph(fmt_date(cs.get('Fecha_Vencimiento')), td_center),
+                Paragraph(fmt_money(m), td_right_success),
+                Paragraph(esc(cs.get('Estado') or 'Pagada'), td_center),
+                Paragraph(esc(cs.get('Observacion') or '-'), td_left),
+            ])
+        sald_rows.append([
+            Paragraph("TOTAL SALDADO", td_left_bold),
+            Paragraph("", td_center),
+            Paragraph(f"{len(cuentas_saldadas)} doc.", td_center),
+            Paragraph(fmt_money(sum_sald), td_right_success),
+            Paragraph("", td_center),
+            Paragraph("", td_left),
+        ])
+        w_sald = [doc.width * 0.17, doc.width * 0.11, doc.width * 0.12, doc.width * 0.15, doc.width * 0.12, doc.width * 0.33]
+        t_sald = Table(sald_rows, colWidths=w_sald, repeatRows=1)
+        t_sald.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#334155')),
+            ('ROWBACKGROUNDS', (0, 1), (-1, -2), [colors.white, colors.HexColor('#f8fafc')]),
+            ('BACKGROUND', (0, -1), (-1, -1), colors.HexColor('#e2e8f0')),
+            ('GRID', (0, 0), (-1, -1), 0.4, colors.HexColor('#cbd5e1')),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('TOPPADDING', (0, 0), (-1, -1), 4),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+            ('LEFTPADDING', (0, 0), (-1, -1), 4),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 4),
+        ]))
+        story.append(t_sald)
+
+    # 7. Resumen Final Destacado de Saldo Pendiente
+    story.append(Spacer(1, 14))
+    resumen_final = Table([[
+        Paragraph(
+            f"<b>SALDO TOTAL PENDIENTE A PAGAR AL {esc(fecha_emision)}:</b><br/>"
+            f"<font size='7.5' color='#475569'>Agradecemos confirmar este estado de cuenta y programar el pago de las facturas vencidas o por vencer.</font>",
+            ParagraphStyle('FinL', parent=td_left, fontSize=9, leading=12)
+        ),
+        Paragraph(
+            f"<b>{fmt_money(saldo_total)}</b>",
+            ParagraphStyle('FinR', parent=td_right, fontSize=14, leading=16,
+                           textColor=colors.HexColor('#b91c1c') if saldo_total > 0 else colors.HexColor('#047857'))
+        )
+    ]], colWidths=[doc.width * 0.70, doc.width * 0.30])
+    resumen_final.setStyle(TableStyle([
+        ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#fef2f2') if saldo_total > 0 else colors.HexColor('#ecfdf5')),
+        ('BOX', (0, 0), (-1, -1), 1.2, colors.HexColor('#dc2626') if saldo_total > 0 else colors.HexColor('#10b981')),
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('TOPPADDING', (0, 0), (-1, -1), 8),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 8),
+        ('LEFTPADDING', (0, 0), (-1, -1), 10),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 10),
+    ]))
+    story.append(resumen_final)
+
+    story.append(Spacer(1, 10))
+    story.append(Paragraph(
+        f"Documento emitido electrónicamente por {esc(nombre_empresa)}. "
+        "Si ya realizó un pago reciente que no figura en este reporte, por favor comparta su comprobante para su pronta verificación.",
+        nota_style
+    ))
+
+    doc.build(story)
+    buffer.seek(0)
+
+    response = make_response(buffer.getvalue())
+    response.headers['Content-Disposition'] = f'attachment; filename={nombre_archivo}_{datetime.now().strftime("%Y%m%d_%H%M%S")}.pdf'
+    response.headers['Content-type'] = 'application/pdf'
+    return response
+
+
+def exportar_excel_estado_cuenta_cliente(context, nombre_archivo):
+    """Exportar Estado de Cuenta del cliente a un libro Excel (.xlsx) multi-hoja."""
+    import openpyxl
+    from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
+
+    wb = openpyxl.Workbook()
+
+    empresa = context.get('empresa') or {}
+    cliente = context.get('cliente') or {}
+    resumen = context.get('resumen') or {}
+    cuentas_pendientes = context.get('cuentas_pendientes') or []
+    historial_abonos = context.get('historial_abonos') or []
+    cuentas_saldadas = context.get('cuentas_saldadas') or []
+    fecha_emision = context.get('fecha_emision') or datetime.now().strftime('%d/%m/%Y %H:%M')
+    fecha_inicio = context.get('fecha_inicio') or ''
+    fecha_fin = context.get('fecha_fin') or ''
+
+    primary_fill = PatternFill(start_color="2C5E2E", end_color="2C5E2E", fill_type="solid")
+    dark_fill = PatternFill(start_color="0F172A", end_color="0F172A", fill_type="solid")
+    light_fill = PatternFill(start_color="F1F5F9", end_color="F1F5F9", fill_type="solid")
+    total_fill = PatternFill(start_color="E2E8F0", end_color="E2E8F0", fill_type="solid")
+    thin_border = Border(
+        left=Side(style='thin', color='CBD5E1'),
+        right=Side(style='thin', color='CBD5E1'),
+        top=Side(style='thin', color='CBD5E1'),
+        bottom=Side(style='thin', color='CBD5E1'),
+    )
+    font_title = Font(name="Calibri", size=14, bold=True, color="2C5E2E")
+    font_sec = Font(name="Calibri", size=11, bold=True, color="0F172A")
+    font_header = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
+    font_bold = Font(name="Calibri", size=10, bold=True, color="0F172A")
+    font_regular = Font(name="Calibri", size=10, color="1E293B")
+    font_danger = Font(name="Calibri", size=10, bold=True, color="B91C1C")
+    font_success = Font(name="Calibri", size=10, bold=True, color="047857")
+    money_fmt = '"C$" #,##0.00'
+
+    def fmt_date(val, with_time=False):
+        if not val:
+            return "-"
+        if hasattr(val, 'strftime'):
+            return val.strftime('%d/%m/%Y %H:%M' if with_time else '%d/%m/%Y')
+        return str(val)
+
+    def auto_width(ws):
+        for col in ws.columns:
+            max_len = 0
+            col_letter = openpyxl.utils.get_column_letter(col[0].column)
+            for cell in col:
+                val_str = str(cell.value or "")
+                if len(val_str) > max_len:
+                    max_len = len(val_str)
+            ws.column_dimensions[col_letter].width = min(max(max_len + 4, 14), 45)
+
+    # --- HOJA 1: RESUMEN ---
+    ws_res = wb.active
+    ws_res.title = "Resumen"
+    ws_res['A1'] = f"{empresa.get('Nombre_Empresa') or 'FERDEL'} - ESTADO DE CUENTA DE CLIENTE"
+    ws_res['A1'].font = font_title
+    ws_res['A2'] = f"Fecha de emisión: {fecha_emision}"
+    ws_res['A2'].font = Font(name="Calibri", size=9, italic=True, color="64748B")
+    periodo_txt = "Histórico completo"
+    if fecha_inicio and fecha_fin:
+        periodo_txt = f"Del {fecha_inicio} al {fecha_fin}"
+    elif fecha_inicio:
+        periodo_txt = f"Desde {fecha_inicio}"
+    elif fecha_fin:
+        periodo_txt = f"Hasta {fecha_fin}"
+    ws_res['A3'] = f"Período de abonos: {periodo_txt}"
+    ws_res['A3'].font = Font(name="Calibri", size=9, italic=True, color="64748B")
+
+    info_rows = [
+        ("DATOS DEL CLIENTE", ""),
+        ("Cliente", cliente.get('Nombre') or 'N/A'),
+        ("Código", f"#{cliente.get('ID_Cliente', '')}"),
+        ("RUC / Cédula", cliente.get('RUC_CEDULA') or 'No registrado'),
+        ("Teléfono", cliente.get('Telefono') or 'No registrado'),
+        ("Ruta Asignada", cliente.get('Nombre_Ruta') or 'Sin ruta'),
+        ("Dirección", cliente.get('Direccion') or 'No registrada'),
+        ("Estado Crediticio", resumen.get('estado_crediticio') or 'N/A'),
+        ("", ""),
+        ("RESUMEN DE SALDOS Y ABONOS", ""),
+        ("Saldo Pendiente Total", float(resumen.get('saldo_total') or 0)),
+        ("Saldo en Facturas Pendientes", float(resumen.get('saldo_documentado') or 0)),
+        ("Saldo Sin Documento (Manual/Inicial)", float(resumen.get('saldo_sin_documento') or 0)),
+        ("Monto Vencido", float(resumen.get('monto_vencido') or 0)),
+        ("Facturas Pendientes", int(resumen.get('total_facturas_pendientes') or 0)),
+        ("Facturas Vencidas", int(resumen.get('facturas_vencidas') or 0)),
+        ("Total Abonado (Período/Histórico)", float(resumen.get('total_abonos_monto') or 0)),
+        ("Cantidad de Abonos Registrados", int(resumen.get('total_abonos_count') or 0)),
+    ]
+    money_labels = {
+        "Saldo Pendiente Total", "Saldo en Facturas Pendientes",
+        "Saldo Sin Documento (Manual/Inicial)", "Monto Vencido",
+        "Total Abonado (Período/Histórico)"
+    }
+    row_idx = 5
+    for label, val in info_rows:
+        c1 = ws_res.cell(row=row_idx, column=1, value=label)
+        c2 = ws_res.cell(row=row_idx, column=2, value=val)
+        if label in ("DATOS DEL CLIENTE", "RESUMEN DE SALDOS Y ABONOS"):
+            c1.font = font_header
+            c1.fill = primary_fill
+            c2.fill = primary_fill
+        elif label:
+            c1.font = font_bold
+            c1.fill = light_fill
+            c1.border = thin_border
+            c2.border = thin_border
+            c2.font = font_regular
+            if label in money_labels:
+                c2.number_format = money_fmt
+                if label in ("Saldo Pendiente Total", "Monto Vencido") and float(val or 0) > 0:
+                    c2.font = font_danger
+                elif label == "Total Abonado (Período/Histórico)":
+                    c2.font = font_success
+        row_idx += 1
+    auto_width(ws_res)
+
+    # --- HOJA 2: FACTURAS PENDIENTES ---
+    ws_pend = wb.create_sheet("Facturas Pendientes")
+    headers_pend = [
+        "N° Documento", "Fecha Emisión", "Fecha Vencimiento", "Días Mora",
+        "Monto Original", "Monto Abonado", "Saldo Pendiente", "Estado", "Observación"
+    ]
+    ws_pend.append(headers_pend)
+    for col_i in range(1, len(headers_pend) + 1):
+        cell = ws_pend.cell(row=1, column=col_i)
+        cell.fill = dark_fill
+        cell.font = font_header
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+
+    sum_orig = 0.0
+    sum_abon = 0.0
+    sum_pend = 0.0
+    for c in cuentas_pendientes:
+        orig = float(c.get('Monto_Movimiento') or 0)
+        pend = float(c.get('Saldo_Pendiente') or 0)
+        abon = float(c.get('Monto_Abonado') if c.get('Monto_Abonado') is not None else max(0.0, orig - pend))
+        sum_orig += orig
+        sum_abon += abon
+        sum_pend += pend
+        ws_pend.append([
+            c.get('Num_Documento') or f"CXC-{c.get('ID_Movimiento', '')}",
+            fmt_date(c.get('Fecha')),
+            fmt_date(c.get('Fecha_Vencimiento')),
+            int(c.get('Dias_Vencido') or 0),
+            orig,
+            abon,
+            pend,
+            c.get('Estado_Efectivo') or c.get('Estado') or 'Pendiente',
+            c.get('Observacion') or ''
+        ])
+        r = ws_pend.max_row
+        for col_i in range(1, len(headers_pend) + 1):
+            ws_pend.cell(row=r, column=col_i).border = thin_border
+        ws_pend.cell(row=r, column=5).number_format = money_fmt
+        ws_pend.cell(row=r, column=6).number_format = money_fmt
+        ws_pend.cell(row=r, column=7).number_format = money_fmt
+        ws_pend.cell(row=r, column=7).font = font_danger
+
+    ws_pend.append(["TOTALES", "", "", len(cuentas_pendientes), sum_orig, sum_abon, sum_pend, "", ""])
+    r_tot = ws_pend.max_row
+    for col_i in range(1, len(headers_pend) + 1):
+        cell = ws_pend.cell(row=r_tot, column=col_i)
+        cell.fill = total_fill
+        cell.font = font_bold
+        cell.border = thin_border
+    ws_pend.cell(row=r_tot, column=5).number_format = money_fmt
+    ws_pend.cell(row=r_tot, column=6).number_format = money_fmt
+    ws_pend.cell(row=r_tot, column=7).number_format = money_fmt
+    ws_pend.cell(row=r_tot, column=7).font = font_danger
+    auto_width(ws_pend)
+
+    # --- HOJA 3: HISTORIAL DE ABONOS ---
+    ws_ab = wb.create_sheet("Historial de Abonos")
+    headers_ab = [
+        "Fecha / Hora", "Documento", "Origen", "Método de Pago",
+        "Monto Abonado", "Saldo Anterior", "Saldo Nuevo", "Cobrador", "Ruta / Referencia"
+    ]
+    ws_ab.append(headers_ab)
+    for col_i in range(1, len(headers_ab) + 1):
+        cell = ws_ab.cell(row=1, column=col_i)
+        cell.fill = primary_fill
+        cell.font = font_header
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+
+    sum_ab = 0.0
+    for ab in historial_abonos:
+        monto = float(ab.get('Monto_Aplicado') or 0)
+        sum_ab += monto
+        s_ant = float(ab['Saldo_Anterior']) if ab.get('Saldo_Anterior') is not None else None
+        s_nvo = float(ab['Saldo_Nuevo']) if ab.get('Saldo_Nuevo') is not None else None
+        ref = ab.get('Ruta') or ab.get('Referencia') or ''
+        ws_ab.append([
+            fmt_date(ab.get('Fecha'), with_time=True),
+            ab.get('Documento') or '-',
+            ab.get('Origen') or 'General',
+            ab.get('Metodo_Pago') or 'Efectivo',
+            monto,
+            s_ant,
+            s_nvo,
+            ab.get('Vendedor') or 'Sistema',
+            ref
+        ])
+        r = ws_ab.max_row
+        for col_i in range(1, len(headers_ab) + 1):
+            ws_ab.cell(row=r, column=col_i).border = thin_border
+        ws_ab.cell(row=r, column=5).number_format = money_fmt
+        ws_ab.cell(row=r, column=5).font = font_success
+        if s_ant is not None:
+            ws_ab.cell(row=r, column=6).number_format = money_fmt
+        if s_nvo is not None:
+            ws_ab.cell(row=r, column=7).number_format = money_fmt
+
+    ws_ab.append(["TOTAL ABONOS", f"{len(historial_abonos)} pago(s)", "", "", sum_ab, "", "", "", ""])
+    r_tot_ab = ws_ab.max_row
+    for col_i in range(1, len(headers_ab) + 1):
+        cell = ws_ab.cell(row=r_tot_ab, column=col_i)
+        cell.fill = total_fill
+        cell.font = font_bold
+        cell.border = thin_border
+    ws_ab.cell(row=r_tot_ab, column=5).number_format = money_fmt
+    ws_ab.cell(row=r_tot_ab, column=5).font = font_success
+    auto_width(ws_ab)
+
+    # --- HOJA 4: CUENTAS SALDADAS ---
+    ws_sald = wb.create_sheet("Cuentas Saldadas")
+    headers_sald = ["N° Documento", "Fecha Emisión", "Fecha Vencimiento", "Monto Original", "Estado", "Observación"]
+    ws_sald.append(headers_sald)
+    for col_i in range(1, len(headers_sald) + 1):
+        cell = ws_sald.cell(row=1, column=col_i)
+        cell.fill = dark_fill
+        cell.font = font_header
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+
+    sum_sald = 0.0
+    for cs in cuentas_saldadas:
+        m = float(cs.get('Monto_Movimiento') or 0)
+        sum_sald += m
+        ws_sald.append([
+            cs.get('Num_Documento') or f"CXC-{cs.get('ID_Movimiento', '')}",
+            fmt_date(cs.get('Fecha')),
+            fmt_date(cs.get('Fecha_Vencimiento')),
+            m,
+            cs.get('Estado') or 'Pagada',
+            cs.get('Observacion') or ''
+        ])
+        r = ws_sald.max_row
+        for col_i in range(1, len(headers_sald) + 1):
+            ws_sald.cell(row=r, column=col_i).border = thin_border
+        ws_sald.cell(row=r, column=4).number_format = money_fmt
+
+    ws_sald.append(["TOTAL SALDADO", "", f"{len(cuentas_saldadas)} doc.", sum_sald, "", ""])
+    r_tot_s = ws_sald.max_row
+    for col_i in range(1, len(headers_sald) + 1):
+        cell = ws_sald.cell(row=r_tot_s, column=col_i)
+        cell.fill = total_fill
+        cell.font = font_bold
+        cell.border = thin_border
+    ws_sald.cell(row=r_tot_s, column=4).number_format = money_fmt
+    auto_width(ws_sald)
+
+    output = io.BytesIO()
+    wb.save(output)
+    output.seek(0)
+
+    response = make_response(output.getvalue())
+    response.headers['Content-Disposition'] = f'attachment; filename={nombre_archivo}_{datetime.now().strftime("%Y%m%d_%H%M%S")}.xlsx'
+    response.headers['Content-type'] = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    return response
+
+
 def exportar_pdf_diario(context, nombre_archivo):
     """Exportar el Finiquito y Reporte Diario detallado a PDF usando ReportLab"""
     from reportlab.lib.pagesizes import letter, landscape
@@ -384,6 +1158,779 @@ def exportar_pdf_diario(context, nombre_archivo):
     response.headers['Content-Disposition'] = f'attachment; filename={nombre_archivo}_{datetime.now().strftime("%Y%m%d_%H%M%S")}.pdf'
     response.headers['Content-type'] = 'application/pdf'
     return response
+
+
+def exportar_pdf_estado_cuenta_cliente(context, nombre_archivo):
+    """Exportar Estado de Cuenta formal del cliente (facturas pendientes, abonos y saldo) a PDF usando ReportLab."""
+    import os
+    from xml.sax.saxutils import escape
+    from reportlab.lib.pagesizes import letter
+    from reportlab.lib import colors
+    from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, Image as RLImage
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+
+    buffer = io.BytesIO()
+    doc = SimpleDocTemplate(
+        buffer,
+        pagesize=letter,
+        rightMargin=30,
+        leftMargin=30,
+        topMargin=28,
+        bottomMargin=32
+    )
+
+    story = []
+    styles = getSampleStyleSheet()
+
+    def esc(val):
+        return escape(str(val if val is not None else ''))
+
+    def fmt_money(val):
+        try:
+            return f"C$ {float(val or 0):,.2f}"
+        except (ValueError, TypeError):
+            return "C$ 0.00"
+
+    def fmt_date(val, with_time=False):
+        if not val:
+            return "-"
+        if hasattr(val, 'strftime'):
+            return val.strftime('%d/%m/%Y %H:%M' if with_time else '%d/%m/%Y')
+        return str(val)
+
+    # Estilos tipográficos
+    empresa_style = ParagraphStyle(
+        'EmpresaTitle', parent=styles['Normal'], fontName='Helvetica-Bold',
+        fontSize=13, leading=16, textColor=colors.HexColor('#0f172a')
+    )
+    empresa_meta_style = ParagraphStyle(
+        'EmpresaMeta', parent=styles['Normal'], fontName='Helvetica',
+        fontSize=8, leading=11, textColor=colors.HexColor('#475569')
+    )
+    doc_title_style = ParagraphStyle(
+        'DocTitle', parent=styles['Normal'], fontName='Helvetica-Bold',
+        fontSize=14, leading=17, textColor=colors.HexColor('#2c5e2e'), alignment=2
+    )
+    doc_meta_style = ParagraphStyle(
+        'DocMeta', parent=styles['Normal'], fontName='Helvetica',
+        fontSize=8, leading=11, textColor=colors.HexColor('#475569'), alignment=2
+    )
+    section_style = ParagraphStyle(
+        'SectionTitle', parent=styles['Heading2'], fontName='Helvetica-Bold',
+        fontSize=10.5, leading=13, textColor=colors.HexColor('#0f172a'),
+        spaceBefore=12, spaceAfter=5
+    )
+    th_left = ParagraphStyle(
+        'THLeft', parent=styles['Normal'], fontName='Helvetica-Bold',
+        fontSize=7.5, leading=9.5, textColor=colors.whitesmoke, alignment=0
+    )
+    th_right = ParagraphStyle(
+        'THRight', parent=styles['Normal'], fontName='Helvetica-Bold',
+        fontSize=7.5, leading=9.5, textColor=colors.whitesmoke, alignment=2
+    )
+    th_center = ParagraphStyle(
+        'THCenter', parent=styles['Normal'], fontName='Helvetica-Bold',
+        fontSize=7.5, leading=9.5, textColor=colors.whitesmoke, alignment=1
+    )
+    td_left = ParagraphStyle(
+        'TDLeft', parent=styles['Normal'], fontName='Helvetica',
+        fontSize=7.5, leading=9.5, textColor=colors.HexColor('#1e293b'), alignment=0
+    )
+    td_left_bold = ParagraphStyle(
+        'TDLeftBold', parent=styles['Normal'], fontName='Helvetica-Bold',
+        fontSize=7.5, leading=9.5, textColor=colors.HexColor('#0f172a'), alignment=0
+    )
+    td_right = ParagraphStyle(
+        'TDRight', parent=styles['Normal'], fontName='Helvetica',
+        fontSize=7.5, leading=9.5, textColor=colors.HexColor('#1e293b'), alignment=2
+    )
+    td_right_bold = ParagraphStyle(
+        'TDRightBold', parent=styles['Normal'], fontName='Helvetica-Bold',
+        fontSize=7.5, leading=9.5, textColor=colors.HexColor('#0f172a'), alignment=2
+    )
+    td_right_danger = ParagraphStyle(
+        'TDRightDanger', parent=styles['Normal'], fontName='Helvetica-Bold',
+        fontSize=7.5, leading=9.5, textColor=colors.HexColor('#b91c1c'), alignment=2
+    )
+    td_right_success = ParagraphStyle(
+        'TDRightSuccess', parent=styles['Normal'], fontName='Helvetica-Bold',
+        fontSize=7.5, leading=9.5, textColor=colors.HexColor('#047857'), alignment=2
+    )
+    td_center = ParagraphStyle(
+        'TDCenter', parent=styles['Normal'], fontName='Helvetica',
+        fontSize=7.5, leading=9.5, textColor=colors.HexColor('#1e293b'), alignment=1
+    )
+    kpi_label_style = ParagraphStyle(
+        'KPILabel', parent=styles['Normal'], fontName='Helvetica-Bold',
+        fontSize=7, leading=9, textColor=colors.HexColor('#475569'), alignment=1
+    )
+    kpi_val_style = ParagraphStyle(
+        'KPIVal', parent=styles['Normal'], fontName='Helvetica-Bold',
+        fontSize=11, leading=13, textColor=colors.HexColor('#0f172a'), alignment=1
+    )
+    kpi_val_danger = ParagraphStyle(
+        'KPIValDanger', parent=styles['Normal'], fontName='Helvetica-Bold',
+        fontSize=11, leading=13, textColor=colors.HexColor('#b91c1c'), alignment=1
+    )
+    kpi_val_success = ParagraphStyle(
+        'KPIValSuccess', parent=styles['Normal'], fontName='Helvetica-Bold',
+        fontSize=11, leading=13, textColor=colors.HexColor('#047857'), alignment=1
+    )
+    nota_style = ParagraphStyle(
+        'NotaFooter', parent=styles['Normal'], fontName='Helvetica-Oblique',
+        fontSize=7.5, leading=10, textColor=colors.HexColor('#475569')
+    )
+
+    empresa = context.get('empresa') or {}
+    cliente = context.get('cliente') or {}
+    resumen = context.get('resumen') or {}
+    cuentas_pendientes = context.get('cuentas_pendientes') or []
+    historial_abonos = context.get('historial_abonos') or []
+    cuentas_saldadas = context.get('cuentas_saldadas') or []
+    incluir_saldadas = context.get('incluir_saldadas', False)
+    fecha_inicio = context.get('fecha_inicio') or ''
+    fecha_fin = context.get('fecha_fin') or ''
+    fecha_emision = context.get('fecha_emision') or datetime.now().strftime('%d/%m/%Y %H:%M')
+
+    # 1. Encabezado corporativo
+    nombre_empresa = empresa.get('Nombre_Empresa') or 'FERDEL'
+    emp_lines = [f"<b>{esc(nombre_empresa)}</b>"]
+    if empresa.get('RUC'):
+        emp_lines.append(f"RUC: {esc(empresa.get('RUC'))}")
+    if empresa.get('Telefono'):
+        emp_lines.append(f"Tel: {esc(empresa.get('Telefono'))}")
+    if empresa.get('Direccion'):
+        emp_lines.append(esc(empresa.get('Direccion')))
+
+    logo_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'static', 'ferdel.png')
+    left_block = Paragraph("<br/>".join(emp_lines), empresa_meta_style)
+    if os.path.exists(logo_path):
+        try:
+            logo_img = RLImage(logo_path, width=48, height=48)
+            left_block = Table(
+                [[logo_img, Paragraph(f"<font size='12'><b>{esc(nombre_empresa)}</b></font><br/>" + "<br/>".join(emp_lines[1:]), empresa_meta_style)]],
+                colWidths=[54, doc.width * 0.50 - 54]
+            )
+            left_block.setStyle(TableStyle([
+                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                ('LEFTPADDING', (0, 0), (-1, -1), 0),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 4),
+                ('TOPPADDING', (0, 0), (-1, -1), 0),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
+            ]))
+        except Exception:
+            left_block = Paragraph(f"<font size='12'><b>{esc(nombre_empresa)}</b></font><br/>" + "<br/>".join(emp_lines[1:]), empresa_meta_style)
+    else:
+        left_block = Paragraph(f"<font size='12'><b>{esc(nombre_empresa)}</b></font><br/>" + "<br/>".join(emp_lines[1:]), empresa_meta_style)
+
+    periodo_txt = "Histórico completo"
+    if fecha_inicio and fecha_fin:
+        periodo_txt = f"Del {esc(fecha_inicio)} al {esc(fecha_fin)}"
+    elif fecha_inicio:
+        periodo_txt = f"Desde {esc(fecha_inicio)}"
+    elif fecha_fin:
+        periodo_txt = f"Hasta {esc(fecha_fin)}"
+
+    right_block = Paragraph(
+        f"<font size='13' color='#2c5e2e'><b>ESTADO DE CUENTA</b></font><br/>"
+        f"<b>Fecha de emisión:</b> {esc(fecha_emision)}<br/>"
+        f"<b>Período abonos:</b> {periodo_txt}<br/>"
+        f"<b>Estado crediticio:</b> {esc(resumen.get('estado_crediticio', 'N/A'))}",
+        doc_meta_style
+    )
+
+    header_table = Table([[left_block, right_block]], colWidths=[doc.width * 0.52, doc.width * 0.48])
+    header_table.setStyle(TableStyle([
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('LINEBELOW', (0, 0), (-1, 0), 1.5, colors.HexColor('#2c5e2e')),
+        ('BOTTOMPADDING', (0, 0), (-1, 0), 8),
+        ('LEFTPADDING', (0, 0), (-1, -1), 0),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+    ]))
+    story.append(header_table)
+    story.append(Spacer(1, 10))
+
+    # 2. Datos del Cliente
+    cliente_info_data = [
+        [
+            Paragraph(f"<b>Cliente:</b> {esc(cliente.get('Nombre', 'N/A'))}", td_left),
+            Paragraph(f"<b>RUC / Cédula:</b> {esc(cliente.get('RUC_CEDULA') or 'No registrado')}", td_left),
+        ],
+        [
+            Paragraph(f"<b>Teléfono:</b> {esc(cliente.get('Telefono') or 'No registrado')}", td_left),
+            Paragraph(f"<b>Ruta asignada:</b> {esc(cliente.get('Nombre_Ruta') or 'Sin ruta')}", td_left),
+        ],
+        [
+            Paragraph(f"<b>Dirección:</b> {esc(cliente.get('Direccion') or 'No registrada')}", td_left),
+            Paragraph(f"<b>Código Cliente:</b> #{esc(cliente.get('ID_Cliente', ''))}  |  <b>Perfil:</b> {esc(cliente.get('perfil_cliente') or 'N/A')}", td_left),
+        ]
+    ]
+    t_cliente = Table(cliente_info_data, colWidths=[doc.width * 0.55, doc.width * 0.45])
+    t_cliente.setStyle(TableStyle([
+        ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#f8fafc')),
+        ('BOX', (0, 0), (-1, -1), 0.75, colors.HexColor('#cbd5e1')),
+        ('TOPPADDING', (0, 0), (-1, -1), 4),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+        ('LEFTPADDING', (0, 0), (-1, -1), 8),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 8),
+    ]))
+    story.append(t_cliente)
+    story.append(Spacer(1, 10))
+
+    # 3. Tarjetas KPI de Resumen
+    saldo_total = float(resumen.get('saldo_total') or 0)
+    monto_vencido = float(resumen.get('monto_vencido') or 0)
+    total_abonado = float(resumen.get('total_abonos_monto') or 0)
+    cant_pend = int(resumen.get('total_facturas_pendientes') or 0)
+    cant_venc = int(resumen.get('facturas_vencidas') or 0)
+    cant_abonos = int(resumen.get('total_abonos_count') or 0)
+
+    kpi_table = Table([
+        [
+            Paragraph("SALDO PENDIENTE TOTAL", kpi_label_style),
+            Paragraph("MONTO VENCIDO", kpi_label_style),
+            Paragraph("TOTAL ABONADO", kpi_label_style),
+            Paragraph("FACTURAS PENDIENTES", kpi_label_style),
+        ],
+        [
+            Paragraph(fmt_money(saldo_total), kpi_val_danger if saldo_total > 0 else kpi_val_success),
+            Paragraph(fmt_money(monto_vencido), kpi_val_danger if monto_vencido > 0 else kpi_val_success),
+            Paragraph(fmt_money(total_abonado), kpi_val_success),
+            Paragraph(f"{cant_pend} ({cant_venc} venc.)", kpi_val_style),
+        ],
+        [
+            Paragraph("Saldo total a pagar", ParagraphStyle('KS', parent=kpi_label_style, fontName='Helvetica', fontSize=6.5)),
+            Paragraph("Requiere atención" if monto_vencido > 0 else "Al día", ParagraphStyle('KS2', parent=kpi_label_style, fontName='Helvetica', fontSize=6.5)),
+            Paragraph(f"{cant_abonos} abono(s) registrado(s)", ParagraphStyle('KS3', parent=kpi_label_style, fontName='Helvetica', fontSize=6.5)),
+            Paragraph("Documentos con saldo", ParagraphStyle('KS4', parent=kpi_label_style, fontName='Helvetica', fontSize=6.5)),
+        ]
+    ], colWidths=[doc.width * 0.25] * 4)
+    kpi_table.setStyle(TableStyle([
+        ('BACKGROUND', (0, 0), (-1, -1), colors.white),
+        ('BOX', (0, 0), (0, -1), 0.8, colors.HexColor('#cbd5e1')),
+        ('BOX', (1, 0), (1, -1), 0.8, colors.HexColor('#cbd5e1')),
+        ('BOX', (2, 0), (2, -1), 0.8, colors.HexColor('#cbd5e1')),
+        ('BOX', (3, 0), (3, -1), 0.8, colors.HexColor('#cbd5e1')),
+        ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#f1f5f9')),
+        ('TOPPADDING', (0, 0), (-1, -1), 5),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+    ]))
+    story.append(kpi_table)
+
+    saldo_sin_doc = float(resumen.get('saldo_sin_documento') or 0)
+    if saldo_sin_doc > 0.01:
+        story.append(Spacer(1, 6))
+        aviso_table = Table([[Paragraph(
+            f"<b>Nota de conciliación:</b> Del saldo pendiente total ({fmt_money(saldo_total)}), "
+            f"{fmt_money(resumen.get('saldo_documentado', 0))} corresponden a facturas pendientes listadas abajo "
+            f"y {fmt_money(saldo_sin_doc)} corresponden a saldo inicial / manual sin documento asignado.",
+            ParagraphStyle('WarnNote', parent=td_left, fontSize=7.5, textColor=colors.HexColor('#92400e'))
+        )]], colWidths=[doc.width])
+        aviso_table.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#fffbeb')),
+            ('BOX', (0, 0), (-1, -1), 0.75, colors.HexColor('#f59e0b')),
+            ('TOPPADDING', (0, 0), (-1, -1), 5),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
+            ('LEFTPADDING', (0, 0), (-1, -1), 8),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 8),
+        ]))
+        story.append(aviso_table)
+
+    # 4. Sección 1: Facturas Pendientes de Pago
+    story.append(Paragraph("1. FACTURAS PENDIENTES DE PAGO", section_style))
+    if cuentas_pendientes:
+        pend_rows = [[
+            Paragraph("N° Documento", th_left),
+            Paragraph("Emisión", th_center),
+            Paragraph("Vencimiento", th_center),
+            Paragraph("Mora", th_center),
+            Paragraph("Monto Original", th_right),
+            Paragraph("Abonado", th_right),
+            Paragraph("Saldo Pendiente", th_right),
+            Paragraph("Estado", th_center),
+        ]]
+        sum_orig = 0.0
+        sum_abon = 0.0
+        sum_pend = 0.0
+        for c in cuentas_pendientes:
+            orig = float(c.get('Monto_Movimiento') or 0)
+            pend = float(c.get('Saldo_Pendiente') or 0)
+            abon = float(c.get('Monto_Abonado') if c.get('Monto_Abonado') is not None else max(0.0, orig - pend))
+            sum_orig += orig
+            sum_abon += abon
+            sum_pend += pend
+            dias_mora = int(c.get('Dias_Vencido') or 0)
+            mora_txt = f"{dias_mora} d" if dias_mora > 0 else "Al día"
+            estado_txt = c.get('Estado_Efectivo') or c.get('Estado') or 'Pendiente'
+            pend_rows.append([
+                Paragraph(esc(c.get('Num_Documento') or f"CXC-{c.get('ID_Movimiento', '')}"), td_left_bold),
+                Paragraph(fmt_date(c.get('Fecha')), td_center),
+                Paragraph(fmt_date(c.get('Fecha_Vencimiento')), td_center),
+                Paragraph(esc(mora_txt), td_center),
+                Paragraph(fmt_money(orig), td_right),
+                Paragraph(fmt_money(abon), td_right_success),
+                Paragraph(fmt_money(pend), td_right_danger),
+                Paragraph(esc(estado_txt), td_center),
+            ])
+        pend_rows.append([
+            Paragraph("TOTAL FACTURAS PENDIENTES", td_left_bold),
+            Paragraph("", td_center),
+            Paragraph("", td_center),
+            Paragraph(f"{len(cuentas_pendientes)} doc.", td_center),
+            Paragraph(fmt_money(sum_orig), td_right_bold),
+            Paragraph(fmt_money(sum_abon), td_right_success),
+            Paragraph(fmt_money(sum_pend), td_right_danger),
+            Paragraph("", td_center),
+        ])
+
+        w_pend = [
+            doc.width * 0.16, doc.width * 0.105, doc.width * 0.115, doc.width * 0.08,
+            doc.width * 0.14, doc.width * 0.135, doc.width * 0.155, doc.width * 0.11
+        ]
+        t_pend = Table(pend_rows, colWidths=w_pend, repeatRows=1)
+        t_pend.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#0f172a')),
+            ('ROWBACKGROUNDS', (0, 1), (-1, -2), [colors.white, colors.HexColor('#f8fafc')]),
+            ('BACKGROUND', (0, -1), (-1, -1), colors.HexColor('#e2e8f0')),
+            ('LINEABOVE', (0, -1), (-1, -1), 1, colors.HexColor('#475569')),
+            ('GRID', (0, 0), (-1, -1), 0.4, colors.HexColor('#cbd5e1')),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('TOPPADDING', (0, 0), (-1, -1), 4),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+            ('LEFTPADDING', (0, 0), (-1, -1), 4),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 4),
+        ]))
+        story.append(t_pend)
+    else:
+        ok_box = Table([[Paragraph(
+            "<b>Sin facturas pendientes:</b> Este cliente no registra facturas con saldo pendiente a la fecha.",
+            ParagraphStyle('OKBox', parent=td_left, textColor=colors.HexColor('#065f46'))
+        )]], colWidths=[doc.width])
+        ok_box.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#ecfdf5')),
+            ('BOX', (0, 0), (-1, -1), 0.6, colors.HexColor('#10b981')),
+            ('TOPPADDING', (0, 0), (-1, -1), 6),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
+            ('LEFTPADDING', (0, 0), (-1, -1), 8),
+        ]))
+        story.append(ok_box)
+
+    # 5. Sección 2: Historial de Abonos y Pagos Recibidos
+    story.append(Paragraph("2. HISTORIAL DE ABONOS Y PAGOS RECIBIDOS", section_style))
+    if historial_abonos:
+        ab_rows = [[
+            Paragraph("Fecha / Hora", th_center),
+            Paragraph("Documento", th_left),
+            Paragraph("Origen", th_center),
+            Paragraph("Método Pago", th_left),
+            Paragraph("Cobrador", th_left),
+            Paragraph("Monto Abonado", th_right),
+            Paragraph("Saldo Nuevo", th_right),
+        ]]
+        sum_abonos = 0.0
+        for ab in historial_abonos:
+            monto = float(ab.get('Monto_Aplicado') or 0)
+            sum_abonos += monto
+            saldo_nuevo_txt = fmt_money(ab.get('Saldo_Nuevo')) if ab.get('Saldo_Nuevo') is not None else "-"
+            ab_rows.append([
+                Paragraph(fmt_date(ab.get('Fecha'), with_time=True), td_center),
+                Paragraph(esc(ab.get('Documento') or '-'), td_left_bold),
+                Paragraph(esc(ab.get('Origen') or 'General'), td_center),
+                Paragraph(esc(ab.get('Metodo_Pago') or 'Efectivo'), td_left),
+                Paragraph(esc(ab.get('Vendedor') or 'Sistema'), td_left),
+                Paragraph(fmt_money(monto), td_right_success),
+                Paragraph(saldo_nuevo_txt, td_right),
+            ])
+        ab_rows.append([
+            Paragraph("TOTAL ABONOS EN REPORTE", td_left_bold),
+            Paragraph(f"{len(historial_abonos)} pago(s)", td_left),
+            Paragraph("", td_center),
+            Paragraph("", td_left),
+            Paragraph("", td_left),
+            Paragraph(fmt_money(sum_abonos), td_right_success),
+            Paragraph("", td_right),
+        ])
+
+        w_ab = [
+            doc.width * 0.15, doc.width * 0.15, doc.width * 0.13, doc.width * 0.15,
+            doc.width * 0.14, doc.width * 0.14, doc.width * 0.14
+        ]
+        t_ab = Table(ab_rows, colWidths=w_ab, repeatRows=1)
+        t_ab.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#2c5e2e')),
+            ('ROWBACKGROUNDS', (0, 1), (-1, -2), [colors.white, colors.HexColor('#f8fafc')]),
+            ('BACKGROUND', (0, -1), (-1, -1), colors.HexColor('#e2e8f0')),
+            ('LINEABOVE', (0, -1), (-1, -1), 1, colors.HexColor('#475569')),
+            ('GRID', (0, 0), (-1, -1), 0.4, colors.HexColor('#cbd5e1')),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('TOPPADDING', (0, 0), (-1, -1), 4),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+            ('LEFTPADDING', (0, 0), (-1, -1), 4),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 4),
+        ]))
+        story.append(t_ab)
+    else:
+        story.append(Paragraph("No se registran abonos o pagos en el período consultado.", nota_style))
+
+    # 6. Sección 3 (Opcional): Historial de Cuentas Saldadas
+    if incluir_saldadas and cuentas_saldadas:
+        story.append(Paragraph("3. HISTORIAL DE FACTURAS SALDADAS / CANCELADAS", section_style))
+        sald_rows = [[
+            Paragraph("N° Documento", th_left),
+            Paragraph("Emisión", th_center),
+            Paragraph("Vencimiento", th_center),
+            Paragraph("Monto Original", th_right),
+            Paragraph("Estado", th_center),
+            Paragraph("Observación", th_left),
+        ]]
+        sum_sald = 0.0
+        for cs in cuentas_saldadas:
+            m = float(cs.get('Monto_Movimiento') or 0)
+            sum_sald += m
+            sald_rows.append([
+                Paragraph(esc(cs.get('Num_Documento') or f"CXC-{cs.get('ID_Movimiento', '')}"), td_left_bold),
+                Paragraph(fmt_date(cs.get('Fecha')), td_center),
+                Paragraph(fmt_date(cs.get('Fecha_Vencimiento')), td_center),
+                Paragraph(fmt_money(m), td_right_success),
+                Paragraph(esc(cs.get('Estado') or 'Pagada'), td_center),
+                Paragraph(esc(cs.get('Observacion') or '-'), td_left),
+            ])
+        sald_rows.append([
+            Paragraph("TOTAL SALDADO", td_left_bold),
+            Paragraph("", td_center),
+            Paragraph(f"{len(cuentas_saldadas)} doc.", td_center),
+            Paragraph(fmt_money(sum_sald), td_right_success),
+            Paragraph("", td_center),
+            Paragraph("", td_left),
+        ])
+        w_sald = [doc.width * 0.17, doc.width * 0.11, doc.width * 0.12, doc.width * 0.15, doc.width * 0.12, doc.width * 0.33]
+        t_sald = Table(sald_rows, colWidths=w_sald, repeatRows=1)
+        t_sald.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#334155')),
+            ('ROWBACKGROUNDS', (0, 1), (-1, -2), [colors.white, colors.HexColor('#f8fafc')]),
+            ('BACKGROUND', (0, -1), (-1, -1), colors.HexColor('#e2e8f0')),
+            ('GRID', (0, 0), (-1, -1), 0.4, colors.HexColor('#cbd5e1')),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('TOPPADDING', (0, 0), (-1, -1), 4),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+            ('LEFTPADDING', (0, 0), (-1, -1), 4),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 4),
+        ]))
+        story.append(t_sald)
+
+    # 7. Resumen Final Destacado de Saldo Pendiente
+    story.append(Spacer(1, 14))
+    resumen_final = Table([[
+        Paragraph(
+            f"<b>SALDO TOTAL PENDIENTE A PAGAR AL {esc(fecha_emision)}:</b><br/>"
+            f"<font size='7.5' color='#475569'>Agradecemos confirmar este estado de cuenta y programar el pago de las facturas vencidas o por vencer.</font>",
+            ParagraphStyle('FinL', parent=td_left, fontSize=9, leading=12)
+        ),
+        Paragraph(
+            f"<b>{fmt_money(saldo_total)}</b>",
+            ParagraphStyle('FinR', parent=td_right, fontSize=14, leading=16,
+                           textColor=colors.HexColor('#b91c1c') if saldo_total > 0 else colors.HexColor('#047857'))
+        )
+    ]], colWidths=[doc.width * 0.70, doc.width * 0.30])
+    resumen_final.setStyle(TableStyle([
+        ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#fef2f2') if saldo_total > 0 else colors.HexColor('#ecfdf5')),
+        ('BOX', (0, 0), (-1, -1), 1.2, colors.HexColor('#dc2626') if saldo_total > 0 else colors.HexColor('#10b981')),
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('TOPPADDING', (0, 0), (-1, -1), 8),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 8),
+        ('LEFTPADDING', (0, 0), (-1, -1), 10),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 10),
+    ]))
+    story.append(resumen_final)
+
+    story.append(Spacer(1, 10))
+    story.append(Paragraph(
+        f"Documento emitido electrónicamente por {esc(nombre_empresa)}. "
+        "Si ya realizó un pago reciente que no figura en este reporte, por favor comparta su comprobante para su pronta verificación.",
+        nota_style
+    ))
+
+    doc.build(story)
+    buffer.seek(0)
+
+    response = make_response(buffer.getvalue())
+    response.headers['Content-Disposition'] = f'attachment; filename={nombre_archivo}_{datetime.now().strftime("%Y%m%d_%H%M%S")}.pdf'
+    response.headers['Content-type'] = 'application/pdf'
+    return response
+
+
+def exportar_excel_estado_cuenta_cliente(context, nombre_archivo):
+    """Exportar Estado de Cuenta del cliente a un libro Excel (.xlsx) multi-hoja."""
+    import openpyxl
+    from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
+
+    wb = openpyxl.Workbook()
+
+    empresa = context.get('empresa') or {}
+    cliente = context.get('cliente') or {}
+    resumen = context.get('resumen') or {}
+    cuentas_pendientes = context.get('cuentas_pendientes') or []
+    historial_abonos = context.get('historial_abonos') or []
+    cuentas_saldadas = context.get('cuentas_saldadas') or []
+    fecha_emision = context.get('fecha_emision') or datetime.now().strftime('%d/%m/%Y %H:%M')
+    fecha_inicio = context.get('fecha_inicio') or ''
+    fecha_fin = context.get('fecha_fin') or ''
+
+    primary_fill = PatternFill(start_color="2C5E2E", end_color="2C5E2E", fill_type="solid")
+    dark_fill = PatternFill(start_color="0F172A", end_color="0F172A", fill_type="solid")
+    light_fill = PatternFill(start_color="F1F5F9", end_color="F1F5F9", fill_type="solid")
+    total_fill = PatternFill(start_color="E2E8F0", end_color="E2E8F0", fill_type="solid")
+    thin_border = Border(
+        left=Side(style='thin', color='CBD5E1'),
+        right=Side(style='thin', color='CBD5E1'),
+        top=Side(style='thin', color='CBD5E1'),
+        bottom=Side(style='thin', color='CBD5E1'),
+    )
+    font_title = Font(name="Calibri", size=14, bold=True, color="2C5E2E")
+    font_sec = Font(name="Calibri", size=11, bold=True, color="0F172A")
+    font_header = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
+    font_bold = Font(name="Calibri", size=10, bold=True, color="0F172A")
+    font_regular = Font(name="Calibri", size=10, color="1E293B")
+    font_danger = Font(name="Calibri", size=10, bold=True, color="B91C1C")
+    font_success = Font(name="Calibri", size=10, bold=True, color="047857")
+    money_fmt = '"C$" #,##0.00'
+
+    def fmt_date(val, with_time=False):
+        if not val:
+            return "-"
+        if hasattr(val, 'strftime'):
+            return val.strftime('%d/%m/%Y %H:%M' if with_time else '%d/%m/%Y')
+        return str(val)
+
+    def auto_width(ws):
+        for col in ws.columns:
+            max_len = 0
+            col_letter = openpyxl.utils.get_column_letter(col[0].column)
+            for cell in col:
+                val_str = str(cell.value or "")
+                if len(val_str) > max_len:
+                    max_len = len(val_str)
+            ws.column_dimensions[col_letter].width = min(max(max_len + 4, 14), 45)
+
+    # --- HOJA 1: RESUMEN ---
+    ws_res = wb.active
+    ws_res.title = "Resumen"
+    ws_res['A1'] = f"{empresa.get('Nombre_Empresa') or 'FERDEL'} - ESTADO DE CUENTA DE CLIENTE"
+    ws_res['A1'].font = font_title
+    ws_res['A2'] = f"Fecha de emisión: {fecha_emision}"
+    ws_res['A2'].font = Font(name="Calibri", size=9, italic=True, color="64748B")
+    periodo_txt = "Histórico completo"
+    if fecha_inicio and fecha_fin:
+        periodo_txt = f"Del {fecha_inicio} al {fecha_fin}"
+    elif fecha_inicio:
+        periodo_txt = f"Desde {fecha_inicio}"
+    elif fecha_fin:
+        periodo_txt = f"Hasta {fecha_fin}"
+    ws_res['A3'] = f"Período de abonos: {periodo_txt}"
+    ws_res['A3'].font = Font(name="Calibri", size=9, italic=True, color="64748B")
+
+    info_rows = [
+        ("DATOS DEL CLIENTE", ""),
+        ("Cliente", cliente.get('Nombre') or 'N/A'),
+        ("Código", f"#{cliente.get('ID_Cliente', '')}"),
+        ("RUC / Cédula", cliente.get('RUC_CEDULA') or 'No registrado'),
+        ("Teléfono", cliente.get('Telefono') or 'No registrado'),
+        ("Ruta Asignada", cliente.get('Nombre_Ruta') or 'Sin ruta'),
+        ("Dirección", cliente.get('Direccion') or 'No registrada'),
+        ("Estado Crediticio", resumen.get('estado_crediticio') or 'N/A'),
+        ("", ""),
+        ("RESUMEN DE SALDOS Y ABONOS", ""),
+        ("Saldo Pendiente Total", float(resumen.get('saldo_total') or 0)),
+        ("Saldo en Facturas Pendientes", float(resumen.get('saldo_documentado') or 0)),
+        ("Saldo Sin Documento (Manual/Inicial)", float(resumen.get('saldo_sin_documento') or 0)),
+        ("Monto Vencido", float(resumen.get('monto_vencido') or 0)),
+        ("Facturas Pendientes", int(resumen.get('total_facturas_pendientes') or 0)),
+        ("Facturas Vencidas", int(resumen.get('facturas_vencidas') or 0)),
+        ("Total Abonado (Período/Histórico)", float(resumen.get('total_abonos_monto') or 0)),
+        ("Cantidad de Abonos Registrados", int(resumen.get('total_abonos_count') or 0)),
+    ]
+    money_labels = {
+        "Saldo Pendiente Total", "Saldo en Facturas Pendientes",
+        "Saldo Sin Documento (Manual/Inicial)", "Monto Vencido",
+        "Total Abonado (Período/Histórico)"
+    }
+    row_idx = 5
+    for label, val in info_rows:
+        c1 = ws_res.cell(row=row_idx, column=1, value=label)
+        c2 = ws_res.cell(row=row_idx, column=2, value=val)
+        if label in ("DATOS DEL CLIENTE", "RESUMEN DE SALDOS Y ABONOS"):
+            c1.font = font_header
+            c1.fill = primary_fill
+            c2.fill = primary_fill
+        elif label:
+            c1.font = font_bold
+            c1.fill = light_fill
+            c1.border = thin_border
+            c2.border = thin_border
+            c2.font = font_regular
+            if label in money_labels:
+                c2.number_format = money_fmt
+                if label in ("Saldo Pendiente Total", "Monto Vencido") and float(val or 0) > 0:
+                    c2.font = font_danger
+                elif label == "Total Abonado (Período/Histórico)":
+                    c2.font = font_success
+        row_idx += 1
+    auto_width(ws_res)
+
+    # --- HOJA 2: FACTURAS PENDIENTES ---
+    ws_pend = wb.create_sheet("Facturas Pendientes")
+    headers_pend = [
+        "N° Documento", "Fecha Emisión", "Fecha Vencimiento", "Días Mora",
+        "Monto Original", "Monto Abonado", "Saldo Pendiente", "Estado", "Observación"
+    ]
+    ws_pend.append(headers_pend)
+    for col_i in range(1, len(headers_pend) + 1):
+        cell = ws_pend.cell(row=1, column=col_i)
+        cell.fill = dark_fill
+        cell.font = font_header
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+
+    sum_orig = 0.0
+    sum_abon = 0.0
+    sum_pend = 0.0
+    for c in cuentas_pendientes:
+        orig = float(c.get('Monto_Movimiento') or 0)
+        pend = float(c.get('Saldo_Pendiente') or 0)
+        abon = float(c.get('Monto_Abonado') if c.get('Monto_Abonado') is not None else max(0.0, orig - pend))
+        sum_orig += orig
+        sum_abon += abon
+        sum_pend += pend
+        ws_pend.append([
+            c.get('Num_Documento') or f"CXC-{c.get('ID_Movimiento', '')}",
+            fmt_date(c.get('Fecha')),
+            fmt_date(c.get('Fecha_Vencimiento')),
+            int(c.get('Dias_Vencido') or 0),
+            orig,
+            abon,
+            pend,
+            c.get('Estado_Efectivo') or c.get('Estado') or 'Pendiente',
+            c.get('Observacion') or ''
+        ])
+        r = ws_pend.max_row
+        for col_i in range(1, len(headers_pend) + 1):
+            ws_pend.cell(row=r, column=col_i).border = thin_border
+        ws_pend.cell(row=r, column=5).number_format = money_fmt
+        ws_pend.cell(row=r, column=6).number_format = money_fmt
+        ws_pend.cell(row=r, column=7).number_format = money_fmt
+        ws_pend.cell(row=r, column=7).font = font_danger
+
+    ws_pend.append(["TOTALES", "", "", len(cuentas_pendientes), sum_orig, sum_abon, sum_pend, "", ""])
+    r_tot = ws_pend.max_row
+    for col_i in range(1, len(headers_pend) + 1):
+        cell = ws_pend.cell(row=r_tot, column=col_i)
+        cell.fill = total_fill
+        cell.font = font_bold
+        cell.border = thin_border
+    ws_pend.cell(row=r_tot, column=5).number_format = money_fmt
+    ws_pend.cell(row=r_tot, column=6).number_format = money_fmt
+    ws_pend.cell(row=r_tot, column=7).number_format = money_fmt
+    ws_pend.cell(row=r_tot, column=7).font = font_danger
+    auto_width(ws_pend)
+
+    # --- HOJA 3: HISTORIAL DE ABONOS ---
+    ws_ab = wb.create_sheet("Historial de Abonos")
+    headers_ab = [
+        "Fecha / Hora", "Documento", "Origen", "Método de Pago",
+        "Monto Abonado", "Saldo Anterior", "Saldo Nuevo", "Cobrador", "Ruta / Referencia"
+    ]
+    ws_ab.append(headers_ab)
+    for col_i in range(1, len(headers_ab) + 1):
+        cell = ws_ab.cell(row=1, column=col_i)
+        cell.fill = primary_fill
+        cell.font = font_header
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+
+    sum_ab = 0.0
+    for ab in historial_abonos:
+        monto = float(ab.get('Monto_Aplicado') or 0)
+        sum_ab += monto
+        s_ant = float(ab['Saldo_Anterior']) if ab.get('Saldo_Anterior') is not None else None
+        s_nvo = float(ab['Saldo_Nuevo']) if ab.get('Saldo_Nuevo') is not None else None
+        ref = ab.get('Ruta') or ab.get('Referencia') or ''
+        ws_ab.append([
+            fmt_date(ab.get('Fecha'), with_time=True),
+            ab.get('Documento') or '-',
+            ab.get('Origen') or 'General',
+            ab.get('Metodo_Pago') or 'Efectivo',
+            monto,
+            s_ant,
+            s_nvo,
+            ab.get('Vendedor') or 'Sistema',
+            ref
+        ])
+        r = ws_ab.max_row
+        for col_i in range(1, len(headers_ab) + 1):
+            ws_ab.cell(row=r, column=col_i).border = thin_border
+        ws_ab.cell(row=r, column=5).number_format = money_fmt
+        ws_ab.cell(row=r, column=5).font = font_success
+        if s_ant is not None:
+            ws_ab.cell(row=r, column=6).number_format = money_fmt
+        if s_nvo is not None:
+            ws_ab.cell(row=r, column=7).number_format = money_fmt
+
+    ws_ab.append(["TOTAL ABONOS", f"{len(historial_abonos)} pago(s)", "", "", sum_ab, "", "", "", ""])
+    r_tot_ab = ws_ab.max_row
+    for col_i in range(1, len(headers_ab) + 1):
+        cell = ws_ab.cell(row=r_tot_ab, column=col_i)
+        cell.fill = total_fill
+        cell.font = font_bold
+        cell.border = thin_border
+    ws_ab.cell(row=r_tot_ab, column=5).number_format = money_fmt
+    ws_ab.cell(row=r_tot_ab, column=5).font = font_success
+    auto_width(ws_ab)
+
+    # --- HOJA 4: CUENTAS SALDADAS ---
+    ws_sald = wb.create_sheet("Cuentas Saldadas")
+    headers_sald = ["N° Documento", "Fecha Emisión", "Fecha Vencimiento", "Monto Original", "Estado", "Observación"]
+    ws_sald.append(headers_sald)
+    for col_i in range(1, len(headers_sald) + 1):
+        cell = ws_sald.cell(row=1, column=col_i)
+        cell.fill = dark_fill
+        cell.font = font_header
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+
+    sum_sald = 0.0
+    for cs in cuentas_saldadas:
+        m = float(cs.get('Monto_Movimiento') or 0)
+        sum_sald += m
+        ws_sald.append([
+            cs.get('Num_Documento') or f"CXC-{cs.get('ID_Movimiento', '')}",
+            fmt_date(cs.get('Fecha')),
+            fmt_date(cs.get('Fecha_Vencimiento')),
+            m,
+            cs.get('Estado') or 'Pagada',
+            cs.get('Observacion') or ''
+        ])
+        r = ws_sald.max_row
+        for col_i in range(1, len(headers_sald) + 1):
+            ws_sald.cell(row=r, column=col_i).border = thin_border
+        ws_sald.cell(row=r, column=4).number_format = money_fmt
+
+    ws_sald.append(["TOTAL SALDADO", "", f"{len(cuentas_saldadas)} doc.", sum_sald, "", ""])
+    r_tot_s = ws_sald.max_row
+    for col_i in range(1, len(headers_sald) + 1):
+        cell = ws_sald.cell(row=r_tot_s, column=col_i)
+        cell.fill = total_fill
+        cell.font = font_bold
+        cell.border = thin_border
+    ws_sald.cell(row=r_tot_s, column=4).number_format = money_fmt
+    auto_width(ws_sald)
+
+    output = io.BytesIO()
+    wb.save(output)
+    output.seek(0)
+
+    response = make_response(output.getvalue())
+    response.headers['Content-Disposition'] = f'attachment; filename={nombre_archivo}_{datetime.now().strftime("%Y%m%d_%H%M%S")}.xlsx'
+    response.headers['Content-type'] = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    return response
+
 
 
 def exportar_pdf_competencia_vendedores(context, nombre_archivo):
@@ -676,6 +2223,780 @@ def exportar_pdf_competencia_vendedores(context, nombre_archivo):
     response.headers['Content-type'] = 'application/pdf'
     return response
 
+
+
+def exportar_pdf_estado_cuenta_cliente(context, nombre_archivo):
+    """Exportar Estado de Cuenta formal del cliente (facturas pendientes, abonos y saldo) a PDF usando ReportLab."""
+    import os
+    from xml.sax.saxutils import escape
+    from reportlab.lib.pagesizes import letter
+    from reportlab.lib import colors
+    from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, Image as RLImage
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+
+    buffer = io.BytesIO()
+    doc = SimpleDocTemplate(
+        buffer,
+        pagesize=letter,
+        rightMargin=30,
+        leftMargin=30,
+        topMargin=28,
+        bottomMargin=32
+    )
+
+    story = []
+    styles = getSampleStyleSheet()
+
+    def esc(val):
+        return escape(str(val if val is not None else ''))
+
+    def fmt_money(val):
+        try:
+            return f"C$ {float(val or 0):,.2f}"
+        except (ValueError, TypeError):
+            return "C$ 0.00"
+
+    def fmt_date(val, with_time=False):
+        if not val:
+            return "-"
+        if hasattr(val, 'strftime'):
+            return val.strftime('%d/%m/%Y %H:%M' if with_time else '%d/%m/%Y')
+        return str(val)
+
+    # Estilos tipográficos
+    empresa_style = ParagraphStyle(
+        'EmpresaTitle', parent=styles['Normal'], fontName='Helvetica-Bold',
+        fontSize=13, leading=16, textColor=colors.HexColor('#0f172a')
+    )
+    empresa_meta_style = ParagraphStyle(
+        'EmpresaMeta', parent=styles['Normal'], fontName='Helvetica',
+        fontSize=8, leading=11, textColor=colors.HexColor('#475569')
+    )
+    doc_title_style = ParagraphStyle(
+        'DocTitle', parent=styles['Normal'], fontName='Helvetica-Bold',
+        fontSize=14, leading=17, textColor=colors.HexColor('#2c5e2e'), alignment=2
+    )
+    doc_meta_style = ParagraphStyle(
+        'DocMeta', parent=styles['Normal'], fontName='Helvetica',
+        fontSize=8, leading=11, textColor=colors.HexColor('#475569'), alignment=2
+    )
+    section_style = ParagraphStyle(
+        'SectionTitle', parent=styles['Heading2'], fontName='Helvetica-Bold',
+        fontSize=10.5, leading=13, textColor=colors.HexColor('#0f172a'),
+        spaceBefore=12, spaceAfter=5
+    )
+    th_left = ParagraphStyle(
+        'THLeft', parent=styles['Normal'], fontName='Helvetica-Bold',
+        fontSize=7.5, leading=9.5, textColor=colors.whitesmoke, alignment=0
+    )
+    th_right = ParagraphStyle(
+        'THRight', parent=styles['Normal'], fontName='Helvetica-Bold',
+        fontSize=7.5, leading=9.5, textColor=colors.whitesmoke, alignment=2
+    )
+    th_center = ParagraphStyle(
+        'THCenter', parent=styles['Normal'], fontName='Helvetica-Bold',
+        fontSize=7.5, leading=9.5, textColor=colors.whitesmoke, alignment=1
+    )
+    td_left = ParagraphStyle(
+        'TDLeft', parent=styles['Normal'], fontName='Helvetica',
+        fontSize=7.5, leading=9.5, textColor=colors.HexColor('#1e293b'), alignment=0
+    )
+    td_left_bold = ParagraphStyle(
+        'TDLeftBold', parent=styles['Normal'], fontName='Helvetica-Bold',
+        fontSize=7.5, leading=9.5, textColor=colors.HexColor('#0f172a'), alignment=0
+    )
+    td_right = ParagraphStyle(
+        'TDRight', parent=styles['Normal'], fontName='Helvetica',
+        fontSize=7.5, leading=9.5, textColor=colors.HexColor('#1e293b'), alignment=2
+    )
+    td_right_bold = ParagraphStyle(
+        'TDRightBold', parent=styles['Normal'], fontName='Helvetica-Bold',
+        fontSize=7.5, leading=9.5, textColor=colors.HexColor('#0f172a'), alignment=2
+    )
+    td_right_danger = ParagraphStyle(
+        'TDRightDanger', parent=styles['Normal'], fontName='Helvetica-Bold',
+        fontSize=7.5, leading=9.5, textColor=colors.HexColor('#b91c1c'), alignment=2
+    )
+    td_right_success = ParagraphStyle(
+        'TDRightSuccess', parent=styles['Normal'], fontName='Helvetica-Bold',
+        fontSize=7.5, leading=9.5, textColor=colors.HexColor('#047857'), alignment=2
+    )
+    td_center = ParagraphStyle(
+        'TDCenter', parent=styles['Normal'], fontName='Helvetica',
+        fontSize=7.5, leading=9.5, textColor=colors.HexColor('#1e293b'), alignment=1
+    )
+    kpi_label_style = ParagraphStyle(
+        'KPILabel', parent=styles['Normal'], fontName='Helvetica-Bold',
+        fontSize=7, leading=9, textColor=colors.HexColor('#475569'), alignment=1
+    )
+    kpi_val_style = ParagraphStyle(
+        'KPIVal', parent=styles['Normal'], fontName='Helvetica-Bold',
+        fontSize=11, leading=13, textColor=colors.HexColor('#0f172a'), alignment=1
+    )
+    kpi_val_danger = ParagraphStyle(
+        'KPIValDanger', parent=styles['Normal'], fontName='Helvetica-Bold',
+        fontSize=11, leading=13, textColor=colors.HexColor('#b91c1c'), alignment=1
+    )
+    kpi_val_success = ParagraphStyle(
+        'KPIValSuccess', parent=styles['Normal'], fontName='Helvetica-Bold',
+        fontSize=11, leading=13, textColor=colors.HexColor('#047857'), alignment=1
+    )
+    nota_style = ParagraphStyle(
+        'NotaFooter', parent=styles['Normal'], fontName='Helvetica-Oblique',
+        fontSize=7.5, leading=10, textColor=colors.HexColor('#475569')
+    )
+
+    empresa = context.get('empresa') or {}
+    cliente = context.get('cliente') or {}
+    resumen = context.get('resumen') or {}
+    cuentas_pendientes = context.get('cuentas_pendientes') or []
+    historial_abonos = context.get('historial_abonos') or []
+    cuentas_saldadas = context.get('cuentas_saldadas') or []
+    incluir_saldadas = context.get('incluir_saldadas', False)
+    fecha_inicio = context.get('fecha_inicio') or ''
+    fecha_fin = context.get('fecha_fin') or ''
+    fecha_emision = context.get('fecha_emision') or datetime.now().strftime('%d/%m/%Y %H:%M')
+
+    # 1. Encabezado corporativo
+    nombre_empresa = empresa.get('Nombre_Empresa') or 'FERDEL'
+    emp_lines = [f"<b>{esc(nombre_empresa)}</b>"]
+    if empresa.get('RUC'):
+        emp_lines.append(f"RUC: {esc(empresa.get('RUC'))}")
+    if empresa.get('Telefono'):
+        emp_lines.append(f"Tel: {esc(empresa.get('Telefono'))}")
+    if empresa.get('Direccion'):
+        emp_lines.append(esc(empresa.get('Direccion')))
+
+    logo_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'static', 'ferdel.png')
+    left_block = Paragraph("<br/>".join(emp_lines), empresa_meta_style)
+    if os.path.exists(logo_path):
+        try:
+            logo_img = RLImage(logo_path, width=48, height=48)
+            left_block = Table(
+                [[logo_img, Paragraph(f"<font size='12'><b>{esc(nombre_empresa)}</b></font><br/>" + "<br/>".join(emp_lines[1:]), empresa_meta_style)]],
+                colWidths=[54, doc.width * 0.50 - 54]
+            )
+            left_block.setStyle(TableStyle([
+                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                ('LEFTPADDING', (0, 0), (-1, -1), 0),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 4),
+                ('TOPPADDING', (0, 0), (-1, -1), 0),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
+            ]))
+        except Exception:
+            left_block = Paragraph(f"<font size='12'><b>{esc(nombre_empresa)}</b></font><br/>" + "<br/>".join(emp_lines[1:]), empresa_meta_style)
+    else:
+        left_block = Paragraph(f"<font size='12'><b>{esc(nombre_empresa)}</b></font><br/>" + "<br/>".join(emp_lines[1:]), empresa_meta_style)
+
+    periodo_txt = "Histórico completo"
+    if fecha_inicio and fecha_fin:
+        periodo_txt = f"Del {esc(fecha_inicio)} al {esc(fecha_fin)}"
+    elif fecha_inicio:
+        periodo_txt = f"Desde {esc(fecha_inicio)}"
+    elif fecha_fin:
+        periodo_txt = f"Hasta {esc(fecha_fin)}"
+
+    right_block = Paragraph(
+        f"<font size='13' color='#2c5e2e'><b>ESTADO DE CUENTA</b></font><br/>"
+        f"<b>Fecha de emisión:</b> {esc(fecha_emision)}<br/>"
+        f"<b>Período abonos:</b> {periodo_txt}<br/>"
+        f"<b>Estado crediticio:</b> {esc(resumen.get('estado_crediticio', 'N/A'))}",
+        doc_meta_style
+    )
+
+    header_table = Table([[left_block, right_block]], colWidths=[doc.width * 0.52, doc.width * 0.48])
+    header_table.setStyle(TableStyle([
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('LINEBELOW', (0, 0), (-1, 0), 1.5, colors.HexColor('#2c5e2e')),
+        ('BOTTOMPADDING', (0, 0), (-1, 0), 8),
+        ('LEFTPADDING', (0, 0), (-1, -1), 0),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+    ]))
+    story.append(header_table)
+    story.append(Spacer(1, 10))
+
+    # 2. Datos del Cliente
+    cliente_info_data = [
+        [
+            Paragraph(f"<b>Cliente:</b> {esc(cliente.get('Nombre', 'N/A'))}", td_left),
+            Paragraph(f"<b>RUC / Cédula:</b> {esc(cliente.get('RUC_CEDULA') or 'No registrado')}", td_left),
+        ],
+        [
+            Paragraph(f"<b>Teléfono:</b> {esc(cliente.get('Telefono') or 'No registrado')}", td_left),
+            Paragraph(f"<b>Ruta asignada:</b> {esc(cliente.get('Nombre_Ruta') or 'Sin ruta')}", td_left),
+        ],
+        [
+            Paragraph(f"<b>Dirección:</b> {esc(cliente.get('Direccion') or 'No registrada')}", td_left),
+            Paragraph(f"<b>Código Cliente:</b> #{esc(cliente.get('ID_Cliente', ''))}  |  <b>Perfil:</b> {esc(cliente.get('perfil_cliente') or 'N/A')}", td_left),
+        ]
+    ]
+    t_cliente = Table(cliente_info_data, colWidths=[doc.width * 0.55, doc.width * 0.45])
+    t_cliente.setStyle(TableStyle([
+        ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#f8fafc')),
+        ('BOX', (0, 0), (-1, -1), 0.75, colors.HexColor('#cbd5e1')),
+        ('TOPPADDING', (0, 0), (-1, -1), 4),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+        ('LEFTPADDING', (0, 0), (-1, -1), 8),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 8),
+    ]))
+    story.append(t_cliente)
+    story.append(Spacer(1, 10))
+
+    # 3. Tarjetas KPI de Resumen
+    saldo_total = float(resumen.get('saldo_total') or 0)
+    monto_vencido = float(resumen.get('monto_vencido') or 0)
+    total_abonado = float(resumen.get('total_abonos_monto') or 0)
+    cant_pend = int(resumen.get('total_facturas_pendientes') or 0)
+    cant_venc = int(resumen.get('facturas_vencidas') or 0)
+    cant_abonos = int(resumen.get('total_abonos_count') or 0)
+
+    kpi_table = Table([
+        [
+            Paragraph("SALDO PENDIENTE TOTAL", kpi_label_style),
+            Paragraph("MONTO VENCIDO", kpi_label_style),
+            Paragraph("TOTAL ABONADO", kpi_label_style),
+            Paragraph("FACTURAS PENDIENTES", kpi_label_style),
+        ],
+        [
+            Paragraph(fmt_money(saldo_total), kpi_val_danger if saldo_total > 0 else kpi_val_success),
+            Paragraph(fmt_money(monto_vencido), kpi_val_danger if monto_vencido > 0 else kpi_val_success),
+            Paragraph(fmt_money(total_abonado), kpi_val_success),
+            Paragraph(f"{cant_pend} ({cant_venc} venc.)", kpi_val_style),
+        ],
+        [
+            Paragraph("Saldo total a pagar", ParagraphStyle('KS', parent=kpi_label_style, fontName='Helvetica', fontSize=6.5)),
+            Paragraph("Requiere atención" if monto_vencido > 0 else "Al día", ParagraphStyle('KS2', parent=kpi_label_style, fontName='Helvetica', fontSize=6.5)),
+            Paragraph(f"{cant_abonos} abono(s) registrado(s)", ParagraphStyle('KS3', parent=kpi_label_style, fontName='Helvetica', fontSize=6.5)),
+            Paragraph("Documentos con saldo", ParagraphStyle('KS4', parent=kpi_label_style, fontName='Helvetica', fontSize=6.5)),
+        ]
+    ], colWidths=[doc.width * 0.25] * 4)
+    kpi_table.setStyle(TableStyle([
+        ('BACKGROUND', (0, 0), (-1, -1), colors.white),
+        ('BOX', (0, 0), (0, -1), 0.8, colors.HexColor('#cbd5e1')),
+        ('BOX', (1, 0), (1, -1), 0.8, colors.HexColor('#cbd5e1')),
+        ('BOX', (2, 0), (2, -1), 0.8, colors.HexColor('#cbd5e1')),
+        ('BOX', (3, 0), (3, -1), 0.8, colors.HexColor('#cbd5e1')),
+        ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#f1f5f9')),
+        ('TOPPADDING', (0, 0), (-1, -1), 5),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+    ]))
+    story.append(kpi_table)
+
+    saldo_sin_doc = float(resumen.get('saldo_sin_documento') or 0)
+    if saldo_sin_doc > 0.01:
+        story.append(Spacer(1, 6))
+        aviso_table = Table([[Paragraph(
+            f"<b>Nota de conciliación:</b> Del saldo pendiente total ({fmt_money(saldo_total)}), "
+            f"{fmt_money(resumen.get('saldo_documentado', 0))} corresponden a facturas pendientes listadas abajo "
+            f"y {fmt_money(saldo_sin_doc)} corresponden a saldo inicial / manual sin documento asignado.",
+            ParagraphStyle('WarnNote', parent=td_left, fontSize=7.5, textColor=colors.HexColor('#92400e'))
+        )]], colWidths=[doc.width])
+        aviso_table.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#fffbeb')),
+            ('BOX', (0, 0), (-1, -1), 0.75, colors.HexColor('#f59e0b')),
+            ('TOPPADDING', (0, 0), (-1, -1), 5),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
+            ('LEFTPADDING', (0, 0), (-1, -1), 8),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 8),
+        ]))
+        story.append(aviso_table)
+
+    # 4. Sección 1: Facturas Pendientes de Pago
+    story.append(Paragraph("1. FACTURAS PENDIENTES DE PAGO", section_style))
+    if cuentas_pendientes:
+        pend_rows = [[
+            Paragraph("N° Documento", th_left),
+            Paragraph("Emisión", th_center),
+            Paragraph("Vencimiento", th_center),
+            Paragraph("Mora", th_center),
+            Paragraph("Monto Original", th_right),
+            Paragraph("Abonado", th_right),
+            Paragraph("Saldo Pendiente", th_right),
+            Paragraph("Estado", th_center),
+        ]]
+        sum_orig = 0.0
+        sum_abon = 0.0
+        sum_pend = 0.0
+        for c in cuentas_pendientes:
+            orig = float(c.get('Monto_Movimiento') or 0)
+            pend = float(c.get('Saldo_Pendiente') or 0)
+            abon = float(c.get('Monto_Abonado') if c.get('Monto_Abonado') is not None else max(0.0, orig - pend))
+            sum_orig += orig
+            sum_abon += abon
+            sum_pend += pend
+            dias_mora = int(c.get('Dias_Vencido') or 0)
+            mora_txt = f"{dias_mora} d" if dias_mora > 0 else "Al día"
+            estado_txt = c.get('Estado_Efectivo') or c.get('Estado') or 'Pendiente'
+            pend_rows.append([
+                Paragraph(esc(c.get('Num_Documento') or f"CXC-{c.get('ID_Movimiento', '')}"), td_left_bold),
+                Paragraph(fmt_date(c.get('Fecha')), td_center),
+                Paragraph(fmt_date(c.get('Fecha_Vencimiento')), td_center),
+                Paragraph(esc(mora_txt), td_center),
+                Paragraph(fmt_money(orig), td_right),
+                Paragraph(fmt_money(abon), td_right_success),
+                Paragraph(fmt_money(pend), td_right_danger),
+                Paragraph(esc(estado_txt), td_center),
+            ])
+        pend_rows.append([
+            Paragraph("TOTAL FACTURAS PENDIENTES", td_left_bold),
+            Paragraph("", td_center),
+            Paragraph("", td_center),
+            Paragraph(f"{len(cuentas_pendientes)} doc.", td_center),
+            Paragraph(fmt_money(sum_orig), td_right_bold),
+            Paragraph(fmt_money(sum_abon), td_right_success),
+            Paragraph(fmt_money(sum_pend), td_right_danger),
+            Paragraph("", td_center),
+        ])
+
+        w_pend = [
+            doc.width * 0.16, doc.width * 0.105, doc.width * 0.115, doc.width * 0.08,
+            doc.width * 0.14, doc.width * 0.135, doc.width * 0.155, doc.width * 0.11
+        ]
+        t_pend = Table(pend_rows, colWidths=w_pend, repeatRows=1)
+        t_pend.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#0f172a')),
+            ('ROWBACKGROUNDS', (0, 1), (-1, -2), [colors.white, colors.HexColor('#f8fafc')]),
+            ('BACKGROUND', (0, -1), (-1, -1), colors.HexColor('#e2e8f0')),
+            ('LINEABOVE', (0, -1), (-1, -1), 1, colors.HexColor('#475569')),
+            ('GRID', (0, 0), (-1, -1), 0.4, colors.HexColor('#cbd5e1')),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('TOPPADDING', (0, 0), (-1, -1), 4),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+            ('LEFTPADDING', (0, 0), (-1, -1), 4),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 4),
+        ]))
+        story.append(t_pend)
+    else:
+        ok_box = Table([[Paragraph(
+            "<b>Sin facturas pendientes:</b> Este cliente no registra facturas con saldo pendiente a la fecha.",
+            ParagraphStyle('OKBox', parent=td_left, textColor=colors.HexColor('#065f46'))
+        )]], colWidths=[doc.width])
+        ok_box.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#ecfdf5')),
+            ('BOX', (0, 0), (-1, -1), 0.6, colors.HexColor('#10b981')),
+            ('TOPPADDING', (0, 0), (-1, -1), 6),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
+            ('LEFTPADDING', (0, 0), (-1, -1), 8),
+        ]))
+        story.append(ok_box)
+
+    # 5. Sección 2: Historial de Abonos y Pagos Recibidos
+    story.append(Paragraph("2. HISTORIAL DE ABONOS Y PAGOS RECIBIDOS", section_style))
+    if historial_abonos:
+        ab_rows = [[
+            Paragraph("Fecha / Hora", th_center),
+            Paragraph("Documento", th_left),
+            Paragraph("Origen", th_center),
+            Paragraph("Método Pago", th_left),
+            Paragraph("Cobrador", th_left),
+            Paragraph("Monto Abonado", th_right),
+            Paragraph("Saldo Nuevo", th_right),
+        ]]
+        sum_abonos = 0.0
+        for ab in historial_abonos:
+            monto = float(ab.get('Monto_Aplicado') or 0)
+            sum_abonos += monto
+            saldo_nuevo_txt = fmt_money(ab.get('Saldo_Nuevo')) if ab.get('Saldo_Nuevo') is not None else "-"
+            ab_rows.append([
+                Paragraph(fmt_date(ab.get('Fecha'), with_time=True), td_center),
+                Paragraph(esc(ab.get('Documento') or '-'), td_left_bold),
+                Paragraph(esc(ab.get('Origen') or 'General'), td_center),
+                Paragraph(esc(ab.get('Metodo_Pago') or 'Efectivo'), td_left),
+                Paragraph(esc(ab.get('Vendedor') or 'Sistema'), td_left),
+                Paragraph(fmt_money(monto), td_right_success),
+                Paragraph(saldo_nuevo_txt, td_right),
+            ])
+        ab_rows.append([
+            Paragraph("TOTAL ABONOS EN REPORTE", td_left_bold),
+            Paragraph(f"{len(historial_abonos)} pago(s)", td_left),
+            Paragraph("", td_center),
+            Paragraph("", td_left),
+            Paragraph("", td_left),
+            Paragraph(fmt_money(sum_abonos), td_right_success),
+            Paragraph("", td_right),
+        ])
+
+        w_ab = [
+            doc.width * 0.15, doc.width * 0.15, doc.width * 0.13, doc.width * 0.15,
+            doc.width * 0.14, doc.width * 0.14, doc.width * 0.14
+        ]
+        t_ab = Table(ab_rows, colWidths=w_ab, repeatRows=1)
+        t_ab.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#2c5e2e')),
+            ('ROWBACKGROUNDS', (0, 1), (-1, -2), [colors.white, colors.HexColor('#f8fafc')]),
+            ('BACKGROUND', (0, -1), (-1, -1), colors.HexColor('#e2e8f0')),
+            ('LINEABOVE', (0, -1), (-1, -1), 1, colors.HexColor('#475569')),
+            ('GRID', (0, 0), (-1, -1), 0.4, colors.HexColor('#cbd5e1')),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('TOPPADDING', (0, 0), (-1, -1), 4),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+            ('LEFTPADDING', (0, 0), (-1, -1), 4),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 4),
+        ]))
+        story.append(t_ab)
+    else:
+        story.append(Paragraph("No se registran abonos o pagos en el período consultado.", nota_style))
+
+    # 6. Sección 3 (Opcional): Historial de Cuentas Saldadas
+    if incluir_saldadas and cuentas_saldadas:
+        story.append(Paragraph("3. HISTORIAL DE FACTURAS SALDADAS / CANCELADAS", section_style))
+        sald_rows = [[
+            Paragraph("N° Documento", th_left),
+            Paragraph("Emisión", th_center),
+            Paragraph("Vencimiento", th_center),
+            Paragraph("Monto Original", th_right),
+            Paragraph("Estado", th_center),
+            Paragraph("Observación", th_left),
+        ]]
+        sum_sald = 0.0
+        for cs in cuentas_saldadas:
+            m = float(cs.get('Monto_Movimiento') or 0)
+            sum_sald += m
+            sald_rows.append([
+                Paragraph(esc(cs.get('Num_Documento') or f"CXC-{cs.get('ID_Movimiento', '')}"), td_left_bold),
+                Paragraph(fmt_date(cs.get('Fecha')), td_center),
+                Paragraph(fmt_date(cs.get('Fecha_Vencimiento')), td_center),
+                Paragraph(fmt_money(m), td_right_success),
+                Paragraph(esc(cs.get('Estado') or 'Pagada'), td_center),
+                Paragraph(esc(cs.get('Observacion') or '-'), td_left),
+            ])
+        sald_rows.append([
+            Paragraph("TOTAL SALDADO", td_left_bold),
+            Paragraph("", td_center),
+            Paragraph(f"{len(cuentas_saldadas)} doc.", td_center),
+            Paragraph(fmt_money(sum_sald), td_right_success),
+            Paragraph("", td_center),
+            Paragraph("", td_left),
+        ])
+        w_sald = [doc.width * 0.17, doc.width * 0.11, doc.width * 0.12, doc.width * 0.15, doc.width * 0.12, doc.width * 0.33]
+        t_sald = Table(sald_rows, colWidths=w_sald, repeatRows=1)
+        t_sald.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#334155')),
+            ('ROWBACKGROUNDS', (0, 1), (-1, -2), [colors.white, colors.HexColor('#f8fafc')]),
+            ('BACKGROUND', (0, -1), (-1, -1), colors.HexColor('#e2e8f0')),
+            ('GRID', (0, 0), (-1, -1), 0.4, colors.HexColor('#cbd5e1')),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('TOPPADDING', (0, 0), (-1, -1), 4),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+            ('LEFTPADDING', (0, 0), (-1, -1), 4),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 4),
+        ]))
+        story.append(t_sald)
+
+    # 7. Resumen Final Destacado de Saldo Pendiente
+    story.append(Spacer(1, 14))
+    resumen_final = Table([[
+        Paragraph(
+            f"<b>SALDO TOTAL PENDIENTE A PAGAR AL {esc(fecha_emision)}:</b><br/>"
+            f"<font size='7.5' color='#475569'>Agradecemos confirmar este estado de cuenta y programar el pago de las facturas vencidas o por vencer.</font>",
+            ParagraphStyle('FinL', parent=td_left, fontSize=9, leading=12)
+        ),
+        Paragraph(
+            f"<b>{fmt_money(saldo_total)}</b>",
+            ParagraphStyle('FinR', parent=td_right, fontSize=14, leading=16,
+                           textColor=colors.HexColor('#b91c1c') if saldo_total > 0 else colors.HexColor('#047857'))
+        )
+    ]], colWidths=[doc.width * 0.70, doc.width * 0.30])
+    resumen_final.setStyle(TableStyle([
+        ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#fef2f2') if saldo_total > 0 else colors.HexColor('#ecfdf5')),
+        ('BOX', (0, 0), (-1, -1), 1.2, colors.HexColor('#dc2626') if saldo_total > 0 else colors.HexColor('#10b981')),
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('TOPPADDING', (0, 0), (-1, -1), 8),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 8),
+        ('LEFTPADDING', (0, 0), (-1, -1), 10),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 10),
+    ]))
+    story.append(resumen_final)
+
+    story.append(Spacer(1, 10))
+    story.append(Paragraph(
+        f"Documento emitido electrónicamente por {esc(nombre_empresa)}. "
+        "Si ya realizó un pago reciente que no figura en este reporte, por favor comparta su comprobante para su pronta verificación.",
+        nota_style
+    ))
+
+    doc.build(story)
+    buffer.seek(0)
+
+    response = make_response(buffer.getvalue())
+    response.headers['Content-Disposition'] = f'attachment; filename={nombre_archivo}_{datetime.now().strftime("%Y%m%d_%H%M%S")}.pdf'
+    response.headers['Content-type'] = 'application/pdf'
+    return response
+
+
+def exportar_excel_estado_cuenta_cliente(context, nombre_archivo):
+    """Exportar Estado de Cuenta del cliente a un libro Excel (.xlsx) multi-hoja."""
+    import openpyxl
+    from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
+
+    wb = openpyxl.Workbook()
+
+    empresa = context.get('empresa') or {}
+    cliente = context.get('cliente') or {}
+    resumen = context.get('resumen') or {}
+    cuentas_pendientes = context.get('cuentas_pendientes') or []
+    historial_abonos = context.get('historial_abonos') or []
+    cuentas_saldadas = context.get('cuentas_saldadas') or []
+    fecha_emision = context.get('fecha_emision') or datetime.now().strftime('%d/%m/%Y %H:%M')
+    fecha_inicio = context.get('fecha_inicio') or ''
+    fecha_fin = context.get('fecha_fin') or ''
+
+    primary_fill = PatternFill(start_color="2C5E2E", end_color="2C5E2E", fill_type="solid")
+    dark_fill = PatternFill(start_color="0F172A", end_color="0F172A", fill_type="solid")
+    light_fill = PatternFill(start_color="F1F5F9", end_color="F1F5F9", fill_type="solid")
+    total_fill = PatternFill(start_color="E2E8F0", end_color="E2E8F0", fill_type="solid")
+    thin_border = Border(
+        left=Side(style='thin', color='CBD5E1'),
+        right=Side(style='thin', color='CBD5E1'),
+        top=Side(style='thin', color='CBD5E1'),
+        bottom=Side(style='thin', color='CBD5E1'),
+    )
+    font_title = Font(name="Calibri", size=14, bold=True, color="2C5E2E")
+    font_sec = Font(name="Calibri", size=11, bold=True, color="0F172A")
+    font_header = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
+    font_bold = Font(name="Calibri", size=10, bold=True, color="0F172A")
+    font_regular = Font(name="Calibri", size=10, color="1E293B")
+    font_danger = Font(name="Calibri", size=10, bold=True, color="B91C1C")
+    font_success = Font(name="Calibri", size=10, bold=True, color="047857")
+    money_fmt = '"C$" #,##0.00'
+
+    def fmt_date(val, with_time=False):
+        if not val:
+            return "-"
+        if hasattr(val, 'strftime'):
+            return val.strftime('%d/%m/%Y %H:%M' if with_time else '%d/%m/%Y')
+        return str(val)
+
+    def auto_width(ws):
+        for col in ws.columns:
+            max_len = 0
+            col_letter = openpyxl.utils.get_column_letter(col[0].column)
+            for cell in col:
+                val_str = str(cell.value or "")
+                if len(val_str) > max_len:
+                    max_len = len(val_str)
+            ws.column_dimensions[col_letter].width = min(max(max_len + 4, 14), 45)
+
+    # --- HOJA 1: RESUMEN ---
+    ws_res = wb.active
+    ws_res.title = "Resumen"
+    ws_res['A1'] = f"{empresa.get('Nombre_Empresa') or 'FERDEL'} - ESTADO DE CUENTA DE CLIENTE"
+    ws_res['A1'].font = font_title
+    ws_res['A2'] = f"Fecha de emisión: {fecha_emision}"
+    ws_res['A2'].font = Font(name="Calibri", size=9, italic=True, color="64748B")
+    periodo_txt = "Histórico completo"
+    if fecha_inicio and fecha_fin:
+        periodo_txt = f"Del {fecha_inicio} al {fecha_fin}"
+    elif fecha_inicio:
+        periodo_txt = f"Desde {fecha_inicio}"
+    elif fecha_fin:
+        periodo_txt = f"Hasta {fecha_fin}"
+    ws_res['A3'] = f"Período de abonos: {periodo_txt}"
+    ws_res['A3'].font = Font(name="Calibri", size=9, italic=True, color="64748B")
+
+    info_rows = [
+        ("DATOS DEL CLIENTE", ""),
+        ("Cliente", cliente.get('Nombre') or 'N/A'),
+        ("Código", f"#{cliente.get('ID_Cliente', '')}"),
+        ("RUC / Cédula", cliente.get('RUC_CEDULA') or 'No registrado'),
+        ("Teléfono", cliente.get('Telefono') or 'No registrado'),
+        ("Ruta Asignada", cliente.get('Nombre_Ruta') or 'Sin ruta'),
+        ("Dirección", cliente.get('Direccion') or 'No registrada'),
+        ("Estado Crediticio", resumen.get('estado_crediticio') or 'N/A'),
+        ("", ""),
+        ("RESUMEN DE SALDOS Y ABONOS", ""),
+        ("Saldo Pendiente Total", float(resumen.get('saldo_total') or 0)),
+        ("Saldo en Facturas Pendientes", float(resumen.get('saldo_documentado') or 0)),
+        ("Saldo Sin Documento (Manual/Inicial)", float(resumen.get('saldo_sin_documento') or 0)),
+        ("Monto Vencido", float(resumen.get('monto_vencido') or 0)),
+        ("Facturas Pendientes", int(resumen.get('total_facturas_pendientes') or 0)),
+        ("Facturas Vencidas", int(resumen.get('facturas_vencidas') or 0)),
+        ("Total Abonado (Período/Histórico)", float(resumen.get('total_abonos_monto') or 0)),
+        ("Cantidad de Abonos Registrados", int(resumen.get('total_abonos_count') or 0)),
+    ]
+    money_labels = {
+        "Saldo Pendiente Total", "Saldo en Facturas Pendientes",
+        "Saldo Sin Documento (Manual/Inicial)", "Monto Vencido",
+        "Total Abonado (Período/Histórico)"
+    }
+    row_idx = 5
+    for label, val in info_rows:
+        c1 = ws_res.cell(row=row_idx, column=1, value=label)
+        c2 = ws_res.cell(row=row_idx, column=2, value=val)
+        if label in ("DATOS DEL CLIENTE", "RESUMEN DE SALDOS Y ABONOS"):
+            c1.font = font_header
+            c1.fill = primary_fill
+            c2.fill = primary_fill
+        elif label:
+            c1.font = font_bold
+            c1.fill = light_fill
+            c1.border = thin_border
+            c2.border = thin_border
+            c2.font = font_regular
+            if label in money_labels:
+                c2.number_format = money_fmt
+                if label in ("Saldo Pendiente Total", "Monto Vencido") and float(val or 0) > 0:
+                    c2.font = font_danger
+                elif label == "Total Abonado (Período/Histórico)":
+                    c2.font = font_success
+        row_idx += 1
+    auto_width(ws_res)
+
+    # --- HOJA 2: FACTURAS PENDIENTES ---
+    ws_pend = wb.create_sheet("Facturas Pendientes")
+    headers_pend = [
+        "N° Documento", "Fecha Emisión", "Fecha Vencimiento", "Días Mora",
+        "Monto Original", "Monto Abonado", "Saldo Pendiente", "Estado", "Observación"
+    ]
+    ws_pend.append(headers_pend)
+    for col_i in range(1, len(headers_pend) + 1):
+        cell = ws_pend.cell(row=1, column=col_i)
+        cell.fill = dark_fill
+        cell.font = font_header
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+
+    sum_orig = 0.0
+    sum_abon = 0.0
+    sum_pend = 0.0
+    for c in cuentas_pendientes:
+        orig = float(c.get('Monto_Movimiento') or 0)
+        pend = float(c.get('Saldo_Pendiente') or 0)
+        abon = float(c.get('Monto_Abonado') if c.get('Monto_Abonado') is not None else max(0.0, orig - pend))
+        sum_orig += orig
+        sum_abon += abon
+        sum_pend += pend
+        ws_pend.append([
+            c.get('Num_Documento') or f"CXC-{c.get('ID_Movimiento', '')}",
+            fmt_date(c.get('Fecha')),
+            fmt_date(c.get('Fecha_Vencimiento')),
+            int(c.get('Dias_Vencido') or 0),
+            orig,
+            abon,
+            pend,
+            c.get('Estado_Efectivo') or c.get('Estado') or 'Pendiente',
+            c.get('Observacion') or ''
+        ])
+        r = ws_pend.max_row
+        for col_i in range(1, len(headers_pend) + 1):
+            ws_pend.cell(row=r, column=col_i).border = thin_border
+        ws_pend.cell(row=r, column=5).number_format = money_fmt
+        ws_pend.cell(row=r, column=6).number_format = money_fmt
+        ws_pend.cell(row=r, column=7).number_format = money_fmt
+        ws_pend.cell(row=r, column=7).font = font_danger
+
+    ws_pend.append(["TOTALES", "", "", len(cuentas_pendientes), sum_orig, sum_abon, sum_pend, "", ""])
+    r_tot = ws_pend.max_row
+    for col_i in range(1, len(headers_pend) + 1):
+        cell = ws_pend.cell(row=r_tot, column=col_i)
+        cell.fill = total_fill
+        cell.font = font_bold
+        cell.border = thin_border
+    ws_pend.cell(row=r_tot, column=5).number_format = money_fmt
+    ws_pend.cell(row=r_tot, column=6).number_format = money_fmt
+    ws_pend.cell(row=r_tot, column=7).number_format = money_fmt
+    ws_pend.cell(row=r_tot, column=7).font = font_danger
+    auto_width(ws_pend)
+
+    # --- HOJA 3: HISTORIAL DE ABONOS ---
+    ws_ab = wb.create_sheet("Historial de Abonos")
+    headers_ab = [
+        "Fecha / Hora", "Documento", "Origen", "Método de Pago",
+        "Monto Abonado", "Saldo Anterior", "Saldo Nuevo", "Cobrador", "Ruta / Referencia"
+    ]
+    ws_ab.append(headers_ab)
+    for col_i in range(1, len(headers_ab) + 1):
+        cell = ws_ab.cell(row=1, column=col_i)
+        cell.fill = primary_fill
+        cell.font = font_header
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+
+    sum_ab = 0.0
+    for ab in historial_abonos:
+        monto = float(ab.get('Monto_Aplicado') or 0)
+        sum_ab += monto
+        s_ant = float(ab['Saldo_Anterior']) if ab.get('Saldo_Anterior') is not None else None
+        s_nvo = float(ab['Saldo_Nuevo']) if ab.get('Saldo_Nuevo') is not None else None
+        ref = ab.get('Ruta') or ab.get('Referencia') or ''
+        ws_ab.append([
+            fmt_date(ab.get('Fecha'), with_time=True),
+            ab.get('Documento') or '-',
+            ab.get('Origen') or 'General',
+            ab.get('Metodo_Pago') or 'Efectivo',
+            monto,
+            s_ant,
+            s_nvo,
+            ab.get('Vendedor') or 'Sistema',
+            ref
+        ])
+        r = ws_ab.max_row
+        for col_i in range(1, len(headers_ab) + 1):
+            ws_ab.cell(row=r, column=col_i).border = thin_border
+        ws_ab.cell(row=r, column=5).number_format = money_fmt
+        ws_ab.cell(row=r, column=5).font = font_success
+        if s_ant is not None:
+            ws_ab.cell(row=r, column=6).number_format = money_fmt
+        if s_nvo is not None:
+            ws_ab.cell(row=r, column=7).number_format = money_fmt
+
+    ws_ab.append(["TOTAL ABONOS", f"{len(historial_abonos)} pago(s)", "", "", sum_ab, "", "", "", ""])
+    r_tot_ab = ws_ab.max_row
+    for col_i in range(1, len(headers_ab) + 1):
+        cell = ws_ab.cell(row=r_tot_ab, column=col_i)
+        cell.fill = total_fill
+        cell.font = font_bold
+        cell.border = thin_border
+    ws_ab.cell(row=r_tot_ab, column=5).number_format = money_fmt
+    ws_ab.cell(row=r_tot_ab, column=5).font = font_success
+    auto_width(ws_ab)
+
+    # --- HOJA 4: CUENTAS SALDADAS ---
+    ws_sald = wb.create_sheet("Cuentas Saldadas")
+    headers_sald = ["N° Documento", "Fecha Emisión", "Fecha Vencimiento", "Monto Original", "Estado", "Observación"]
+    ws_sald.append(headers_sald)
+    for col_i in range(1, len(headers_sald) + 1):
+        cell = ws_sald.cell(row=1, column=col_i)
+        cell.fill = dark_fill
+        cell.font = font_header
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+
+    sum_sald = 0.0
+    for cs in cuentas_saldadas:
+        m = float(cs.get('Monto_Movimiento') or 0)
+        sum_sald += m
+        ws_sald.append([
+            cs.get('Num_Documento') or f"CXC-{cs.get('ID_Movimiento', '')}",
+            fmt_date(cs.get('Fecha')),
+            fmt_date(cs.get('Fecha_Vencimiento')),
+            m,
+            cs.get('Estado') or 'Pagada',
+            cs.get('Observacion') or ''
+        ])
+        r = ws_sald.max_row
+        for col_i in range(1, len(headers_sald) + 1):
+            ws_sald.cell(row=r, column=col_i).border = thin_border
+        ws_sald.cell(row=r, column=4).number_format = money_fmt
+
+    ws_sald.append(["TOTAL SALDADO", "", f"{len(cuentas_saldadas)} doc.", sum_sald, "", ""])
+    r_tot_s = ws_sald.max_row
+    for col_i in range(1, len(headers_sald) + 1):
+        cell = ws_sald.cell(row=r_tot_s, column=col_i)
+        cell.fill = total_fill
+        cell.font = font_bold
+        cell.border = thin_border
+    ws_sald.cell(row=r_tot_s, column=4).number_format = money_fmt
+    auto_width(ws_sald)
+
+    output = io.BytesIO()
+    wb.save(output)
+    output.seek(0)
+
+    response = make_response(output.getvalue())
+    response.headers['Content-Disposition'] = f'attachment; filename={nombre_archivo}_{datetime.now().strftime("%Y%m%d_%H%M%S")}.xlsx'
+    response.headers['Content-type'] = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    return response
+
+
 def exportar_pdf_existencias_por_bodega(datos_por_bodega, nombre_archivo):
     """Exportar existencias separadas por bodega a un PDF"""
     if not datos_por_bodega:
@@ -783,4 +3104,777 @@ def exportar_pdf_existencias_por_bodega(datos_por_bodega, nombre_archivo):
     response.headers['Content-Disposition'] = f'attachment; filename={nombre_archivo}_{datetime.now().strftime("%Y%m%d_%H%M%S")}.pdf'
     response.headers['Content-type'] = 'application/pdf'
     return response
+
+
+def exportar_pdf_estado_cuenta_cliente(context, nombre_archivo):
+    """Exportar Estado de Cuenta formal del cliente (facturas pendientes, abonos y saldo) a PDF usando ReportLab."""
+    import os
+    from xml.sax.saxutils import escape
+    from reportlab.lib.pagesizes import letter
+    from reportlab.lib import colors
+    from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, Image as RLImage
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+
+    buffer = io.BytesIO()
+    doc = SimpleDocTemplate(
+        buffer,
+        pagesize=letter,
+        rightMargin=30,
+        leftMargin=30,
+        topMargin=28,
+        bottomMargin=32
+    )
+
+    story = []
+    styles = getSampleStyleSheet()
+
+    def esc(val):
+        return escape(str(val if val is not None else ''))
+
+    def fmt_money(val):
+        try:
+            return f"C$ {float(val or 0):,.2f}"
+        except (ValueError, TypeError):
+            return "C$ 0.00"
+
+    def fmt_date(val, with_time=False):
+        if not val:
+            return "-"
+        if hasattr(val, 'strftime'):
+            return val.strftime('%d/%m/%Y %H:%M' if with_time else '%d/%m/%Y')
+        return str(val)
+
+    # Estilos tipográficos
+    empresa_style = ParagraphStyle(
+        'EmpresaTitle', parent=styles['Normal'], fontName='Helvetica-Bold',
+        fontSize=13, leading=16, textColor=colors.HexColor('#0f172a')
+    )
+    empresa_meta_style = ParagraphStyle(
+        'EmpresaMeta', parent=styles['Normal'], fontName='Helvetica',
+        fontSize=8, leading=11, textColor=colors.HexColor('#475569')
+    )
+    doc_title_style = ParagraphStyle(
+        'DocTitle', parent=styles['Normal'], fontName='Helvetica-Bold',
+        fontSize=14, leading=17, textColor=colors.HexColor('#2c5e2e'), alignment=2
+    )
+    doc_meta_style = ParagraphStyle(
+        'DocMeta', parent=styles['Normal'], fontName='Helvetica',
+        fontSize=8, leading=11, textColor=colors.HexColor('#475569'), alignment=2
+    )
+    section_style = ParagraphStyle(
+        'SectionTitle', parent=styles['Heading2'], fontName='Helvetica-Bold',
+        fontSize=10.5, leading=13, textColor=colors.HexColor('#0f172a'),
+        spaceBefore=12, spaceAfter=5
+    )
+    th_left = ParagraphStyle(
+        'THLeft', parent=styles['Normal'], fontName='Helvetica-Bold',
+        fontSize=7.5, leading=9.5, textColor=colors.whitesmoke, alignment=0
+    )
+    th_right = ParagraphStyle(
+        'THRight', parent=styles['Normal'], fontName='Helvetica-Bold',
+        fontSize=7.5, leading=9.5, textColor=colors.whitesmoke, alignment=2
+    )
+    th_center = ParagraphStyle(
+        'THCenter', parent=styles['Normal'], fontName='Helvetica-Bold',
+        fontSize=7.5, leading=9.5, textColor=colors.whitesmoke, alignment=1
+    )
+    td_left = ParagraphStyle(
+        'TDLeft', parent=styles['Normal'], fontName='Helvetica',
+        fontSize=7.5, leading=9.5, textColor=colors.HexColor('#1e293b'), alignment=0
+    )
+    td_left_bold = ParagraphStyle(
+        'TDLeftBold', parent=styles['Normal'], fontName='Helvetica-Bold',
+        fontSize=7.5, leading=9.5, textColor=colors.HexColor('#0f172a'), alignment=0
+    )
+    td_right = ParagraphStyle(
+        'TDRight', parent=styles['Normal'], fontName='Helvetica',
+        fontSize=7.5, leading=9.5, textColor=colors.HexColor('#1e293b'), alignment=2
+    )
+    td_right_bold = ParagraphStyle(
+        'TDRightBold', parent=styles['Normal'], fontName='Helvetica-Bold',
+        fontSize=7.5, leading=9.5, textColor=colors.HexColor('#0f172a'), alignment=2
+    )
+    td_right_danger = ParagraphStyle(
+        'TDRightDanger', parent=styles['Normal'], fontName='Helvetica-Bold',
+        fontSize=7.5, leading=9.5, textColor=colors.HexColor('#b91c1c'), alignment=2
+    )
+    td_right_success = ParagraphStyle(
+        'TDRightSuccess', parent=styles['Normal'], fontName='Helvetica-Bold',
+        fontSize=7.5, leading=9.5, textColor=colors.HexColor('#047857'), alignment=2
+    )
+    td_center = ParagraphStyle(
+        'TDCenter', parent=styles['Normal'], fontName='Helvetica',
+        fontSize=7.5, leading=9.5, textColor=colors.HexColor('#1e293b'), alignment=1
+    )
+    kpi_label_style = ParagraphStyle(
+        'KPILabel', parent=styles['Normal'], fontName='Helvetica-Bold',
+        fontSize=7, leading=9, textColor=colors.HexColor('#475569'), alignment=1
+    )
+    kpi_val_style = ParagraphStyle(
+        'KPIVal', parent=styles['Normal'], fontName='Helvetica-Bold',
+        fontSize=11, leading=13, textColor=colors.HexColor('#0f172a'), alignment=1
+    )
+    kpi_val_danger = ParagraphStyle(
+        'KPIValDanger', parent=styles['Normal'], fontName='Helvetica-Bold',
+        fontSize=11, leading=13, textColor=colors.HexColor('#b91c1c'), alignment=1
+    )
+    kpi_val_success = ParagraphStyle(
+        'KPIValSuccess', parent=styles['Normal'], fontName='Helvetica-Bold',
+        fontSize=11, leading=13, textColor=colors.HexColor('#047857'), alignment=1
+    )
+    nota_style = ParagraphStyle(
+        'NotaFooter', parent=styles['Normal'], fontName='Helvetica-Oblique',
+        fontSize=7.5, leading=10, textColor=colors.HexColor('#475569')
+    )
+
+    empresa = context.get('empresa') or {}
+    cliente = context.get('cliente') or {}
+    resumen = context.get('resumen') or {}
+    cuentas_pendientes = context.get('cuentas_pendientes') or []
+    historial_abonos = context.get('historial_abonos') or []
+    cuentas_saldadas = context.get('cuentas_saldadas') or []
+    incluir_saldadas = context.get('incluir_saldadas', False)
+    fecha_inicio = context.get('fecha_inicio') or ''
+    fecha_fin = context.get('fecha_fin') or ''
+    fecha_emision = context.get('fecha_emision') or datetime.now().strftime('%d/%m/%Y %H:%M')
+
+    # 1. Encabezado corporativo
+    nombre_empresa = empresa.get('Nombre_Empresa') or 'FERDEL'
+    emp_lines = [f"<b>{esc(nombre_empresa)}</b>"]
+    if empresa.get('RUC'):
+        emp_lines.append(f"RUC: {esc(empresa.get('RUC'))}")
+    if empresa.get('Telefono'):
+        emp_lines.append(f"Tel: {esc(empresa.get('Telefono'))}")
+    if empresa.get('Direccion'):
+        emp_lines.append(esc(empresa.get('Direccion')))
+
+    logo_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'static', 'ferdel.png')
+    left_block = Paragraph("<br/>".join(emp_lines), empresa_meta_style)
+    if os.path.exists(logo_path):
+        try:
+            logo_img = RLImage(logo_path, width=48, height=48)
+            left_block = Table(
+                [[logo_img, Paragraph(f"<font size='12'><b>{esc(nombre_empresa)}</b></font><br/>" + "<br/>".join(emp_lines[1:]), empresa_meta_style)]],
+                colWidths=[54, doc.width * 0.50 - 54]
+            )
+            left_block.setStyle(TableStyle([
+                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                ('LEFTPADDING', (0, 0), (-1, -1), 0),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 4),
+                ('TOPPADDING', (0, 0), (-1, -1), 0),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
+            ]))
+        except Exception:
+            left_block = Paragraph(f"<font size='12'><b>{esc(nombre_empresa)}</b></font><br/>" + "<br/>".join(emp_lines[1:]), empresa_meta_style)
+    else:
+        left_block = Paragraph(f"<font size='12'><b>{esc(nombre_empresa)}</b></font><br/>" + "<br/>".join(emp_lines[1:]), empresa_meta_style)
+
+    periodo_txt = "Histórico completo"
+    if fecha_inicio and fecha_fin:
+        periodo_txt = f"Del {esc(fecha_inicio)} al {esc(fecha_fin)}"
+    elif fecha_inicio:
+        periodo_txt = f"Desde {esc(fecha_inicio)}"
+    elif fecha_fin:
+        periodo_txt = f"Hasta {esc(fecha_fin)}"
+
+    right_block = Paragraph(
+        f"<font size='13' color='#2c5e2e'><b>ESTADO DE CUENTA</b></font><br/>"
+        f"<b>Fecha de emisión:</b> {esc(fecha_emision)}<br/>"
+        f"<b>Período abonos:</b> {periodo_txt}<br/>"
+        f"<b>Estado crediticio:</b> {esc(resumen.get('estado_crediticio', 'N/A'))}",
+        doc_meta_style
+    )
+
+    header_table = Table([[left_block, right_block]], colWidths=[doc.width * 0.52, doc.width * 0.48])
+    header_table.setStyle(TableStyle([
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('LINEBELOW', (0, 0), (-1, 0), 1.5, colors.HexColor('#2c5e2e')),
+        ('BOTTOMPADDING', (0, 0), (-1, 0), 8),
+        ('LEFTPADDING', (0, 0), (-1, -1), 0),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+    ]))
+    story.append(header_table)
+    story.append(Spacer(1, 10))
+
+    # 2. Datos del Cliente
+    cliente_info_data = [
+        [
+            Paragraph(f"<b>Cliente:</b> {esc(cliente.get('Nombre', 'N/A'))}", td_left),
+            Paragraph(f"<b>RUC / Cédula:</b> {esc(cliente.get('RUC_CEDULA') or 'No registrado')}", td_left),
+        ],
+        [
+            Paragraph(f"<b>Teléfono:</b> {esc(cliente.get('Telefono') or 'No registrado')}", td_left),
+            Paragraph(f"<b>Ruta asignada:</b> {esc(cliente.get('Nombre_Ruta') or 'Sin ruta')}", td_left),
+        ],
+        [
+            Paragraph(f"<b>Dirección:</b> {esc(cliente.get('Direccion') or 'No registrada')}", td_left),
+            Paragraph(f"<b>Código Cliente:</b> #{esc(cliente.get('ID_Cliente', ''))}  |  <b>Perfil:</b> {esc(cliente.get('perfil_cliente') or 'N/A')}", td_left),
+        ]
+    ]
+    t_cliente = Table(cliente_info_data, colWidths=[doc.width * 0.55, doc.width * 0.45])
+    t_cliente.setStyle(TableStyle([
+        ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#f8fafc')),
+        ('BOX', (0, 0), (-1, -1), 0.75, colors.HexColor('#cbd5e1')),
+        ('TOPPADDING', (0, 0), (-1, -1), 4),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+        ('LEFTPADDING', (0, 0), (-1, -1), 8),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 8),
+    ]))
+    story.append(t_cliente)
+    story.append(Spacer(1, 10))
+
+    # 3. Tarjetas KPI de Resumen
+    saldo_total = float(resumen.get('saldo_total') or 0)
+    monto_vencido = float(resumen.get('monto_vencido') or 0)
+    total_abonado = float(resumen.get('total_abonos_monto') or 0)
+    cant_pend = int(resumen.get('total_facturas_pendientes') or 0)
+    cant_venc = int(resumen.get('facturas_vencidas') or 0)
+    cant_abonos = int(resumen.get('total_abonos_count') or 0)
+
+    kpi_table = Table([
+        [
+            Paragraph("SALDO PENDIENTE TOTAL", kpi_label_style),
+            Paragraph("MONTO VENCIDO", kpi_label_style),
+            Paragraph("TOTAL ABONADO", kpi_label_style),
+            Paragraph("FACTURAS PENDIENTES", kpi_label_style),
+        ],
+        [
+            Paragraph(fmt_money(saldo_total), kpi_val_danger if saldo_total > 0 else kpi_val_success),
+            Paragraph(fmt_money(monto_vencido), kpi_val_danger if monto_vencido > 0 else kpi_val_success),
+            Paragraph(fmt_money(total_abonado), kpi_val_success),
+            Paragraph(f"{cant_pend} ({cant_venc} venc.)", kpi_val_style),
+        ],
+        [
+            Paragraph("Saldo total a pagar", ParagraphStyle('KS', parent=kpi_label_style, fontName='Helvetica', fontSize=6.5)),
+            Paragraph("Requiere atención" if monto_vencido > 0 else "Al día", ParagraphStyle('KS2', parent=kpi_label_style, fontName='Helvetica', fontSize=6.5)),
+            Paragraph(f"{cant_abonos} abono(s) registrado(s)", ParagraphStyle('KS3', parent=kpi_label_style, fontName='Helvetica', fontSize=6.5)),
+            Paragraph("Documentos con saldo", ParagraphStyle('KS4', parent=kpi_label_style, fontName='Helvetica', fontSize=6.5)),
+        ]
+    ], colWidths=[doc.width * 0.25] * 4)
+    kpi_table.setStyle(TableStyle([
+        ('BACKGROUND', (0, 0), (-1, -1), colors.white),
+        ('BOX', (0, 0), (0, -1), 0.8, colors.HexColor('#cbd5e1')),
+        ('BOX', (1, 0), (1, -1), 0.8, colors.HexColor('#cbd5e1')),
+        ('BOX', (2, 0), (2, -1), 0.8, colors.HexColor('#cbd5e1')),
+        ('BOX', (3, 0), (3, -1), 0.8, colors.HexColor('#cbd5e1')),
+        ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#f1f5f9')),
+        ('TOPPADDING', (0, 0), (-1, -1), 5),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+    ]))
+    story.append(kpi_table)
+
+    saldo_sin_doc = float(resumen.get('saldo_sin_documento') or 0)
+    if saldo_sin_doc > 0.01:
+        story.append(Spacer(1, 6))
+        aviso_table = Table([[Paragraph(
+            f"<b>Nota de conciliación:</b> Del saldo pendiente total ({fmt_money(saldo_total)}), "
+            f"{fmt_money(resumen.get('saldo_documentado', 0))} corresponden a facturas pendientes listadas abajo "
+            f"y {fmt_money(saldo_sin_doc)} corresponden a saldo inicial / manual sin documento asignado.",
+            ParagraphStyle('WarnNote', parent=td_left, fontSize=7.5, textColor=colors.HexColor('#92400e'))
+        )]], colWidths=[doc.width])
+        aviso_table.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#fffbeb')),
+            ('BOX', (0, 0), (-1, -1), 0.75, colors.HexColor('#f59e0b')),
+            ('TOPPADDING', (0, 0), (-1, -1), 5),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
+            ('LEFTPADDING', (0, 0), (-1, -1), 8),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 8),
+        ]))
+        story.append(aviso_table)
+
+    # 4. Sección 1: Facturas Pendientes de Pago
+    story.append(Paragraph("1. FACTURAS PENDIENTES DE PAGO", section_style))
+    if cuentas_pendientes:
+        pend_rows = [[
+            Paragraph("N° Documento", th_left),
+            Paragraph("Emisión", th_center),
+            Paragraph("Vencimiento", th_center),
+            Paragraph("Mora", th_center),
+            Paragraph("Monto Original", th_right),
+            Paragraph("Abonado", th_right),
+            Paragraph("Saldo Pendiente", th_right),
+            Paragraph("Estado", th_center),
+        ]]
+        sum_orig = 0.0
+        sum_abon = 0.0
+        sum_pend = 0.0
+        for c in cuentas_pendientes:
+            orig = float(c.get('Monto_Movimiento') or 0)
+            pend = float(c.get('Saldo_Pendiente') or 0)
+            abon = float(c.get('Monto_Abonado') if c.get('Monto_Abonado') is not None else max(0.0, orig - pend))
+            sum_orig += orig
+            sum_abon += abon
+            sum_pend += pend
+            dias_mora = int(c.get('Dias_Vencido') or 0)
+            mora_txt = f"{dias_mora} d" if dias_mora > 0 else "Al día"
+            estado_txt = c.get('Estado_Efectivo') or c.get('Estado') or 'Pendiente'
+            pend_rows.append([
+                Paragraph(esc(c.get('Num_Documento') or f"CXC-{c.get('ID_Movimiento', '')}"), td_left_bold),
+                Paragraph(fmt_date(c.get('Fecha')), td_center),
+                Paragraph(fmt_date(c.get('Fecha_Vencimiento')), td_center),
+                Paragraph(esc(mora_txt), td_center),
+                Paragraph(fmt_money(orig), td_right),
+                Paragraph(fmt_money(abon), td_right_success),
+                Paragraph(fmt_money(pend), td_right_danger),
+                Paragraph(esc(estado_txt), td_center),
+            ])
+        pend_rows.append([
+            Paragraph("TOTAL FACTURAS PENDIENTES", td_left_bold),
+            Paragraph("", td_center),
+            Paragraph("", td_center),
+            Paragraph(f"{len(cuentas_pendientes)} doc.", td_center),
+            Paragraph(fmt_money(sum_orig), td_right_bold),
+            Paragraph(fmt_money(sum_abon), td_right_success),
+            Paragraph(fmt_money(sum_pend), td_right_danger),
+            Paragraph("", td_center),
+        ])
+
+        w_pend = [
+            doc.width * 0.16, doc.width * 0.105, doc.width * 0.115, doc.width * 0.08,
+            doc.width * 0.14, doc.width * 0.135, doc.width * 0.155, doc.width * 0.11
+        ]
+        t_pend = Table(pend_rows, colWidths=w_pend, repeatRows=1)
+        t_pend.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#0f172a')),
+            ('ROWBACKGROUNDS', (0, 1), (-1, -2), [colors.white, colors.HexColor('#f8fafc')]),
+            ('BACKGROUND', (0, -1), (-1, -1), colors.HexColor('#e2e8f0')),
+            ('LINEABOVE', (0, -1), (-1, -1), 1, colors.HexColor('#475569')),
+            ('GRID', (0, 0), (-1, -1), 0.4, colors.HexColor('#cbd5e1')),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('TOPPADDING', (0, 0), (-1, -1), 4),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+            ('LEFTPADDING', (0, 0), (-1, -1), 4),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 4),
+        ]))
+        story.append(t_pend)
+    else:
+        ok_box = Table([[Paragraph(
+            "<b>Sin facturas pendientes:</b> Este cliente no registra facturas con saldo pendiente a la fecha.",
+            ParagraphStyle('OKBox', parent=td_left, textColor=colors.HexColor('#065f46'))
+        )]], colWidths=[doc.width])
+        ok_box.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#ecfdf5')),
+            ('BOX', (0, 0), (-1, -1), 0.6, colors.HexColor('#10b981')),
+            ('TOPPADDING', (0, 0), (-1, -1), 6),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
+            ('LEFTPADDING', (0, 0), (-1, -1), 8),
+        ]))
+        story.append(ok_box)
+
+    # 5. Sección 2: Historial de Abonos y Pagos Recibidos
+    story.append(Paragraph("2. HISTORIAL DE ABONOS Y PAGOS RECIBIDOS", section_style))
+    if historial_abonos:
+        ab_rows = [[
+            Paragraph("Fecha / Hora", th_center),
+            Paragraph("Documento", th_left),
+            Paragraph("Origen", th_center),
+            Paragraph("Método Pago", th_left),
+            Paragraph("Cobrador", th_left),
+            Paragraph("Monto Abonado", th_right),
+            Paragraph("Saldo Nuevo", th_right),
+        ]]
+        sum_abonos = 0.0
+        for ab in historial_abonos:
+            monto = float(ab.get('Monto_Aplicado') or 0)
+            sum_abonos += monto
+            saldo_nuevo_txt = fmt_money(ab.get('Saldo_Nuevo')) if ab.get('Saldo_Nuevo') is not None else "-"
+            ab_rows.append([
+                Paragraph(fmt_date(ab.get('Fecha'), with_time=True), td_center),
+                Paragraph(esc(ab.get('Documento') or '-'), td_left_bold),
+                Paragraph(esc(ab.get('Origen') or 'General'), td_center),
+                Paragraph(esc(ab.get('Metodo_Pago') or 'Efectivo'), td_left),
+                Paragraph(esc(ab.get('Vendedor') or 'Sistema'), td_left),
+                Paragraph(fmt_money(monto), td_right_success),
+                Paragraph(saldo_nuevo_txt, td_right),
+            ])
+        ab_rows.append([
+            Paragraph("TOTAL ABONOS EN REPORTE", td_left_bold),
+            Paragraph(f"{len(historial_abonos)} pago(s)", td_left),
+            Paragraph("", td_center),
+            Paragraph("", td_left),
+            Paragraph("", td_left),
+            Paragraph(fmt_money(sum_abonos), td_right_success),
+            Paragraph("", td_right),
+        ])
+
+        w_ab = [
+            doc.width * 0.15, doc.width * 0.15, doc.width * 0.13, doc.width * 0.15,
+            doc.width * 0.14, doc.width * 0.14, doc.width * 0.14
+        ]
+        t_ab = Table(ab_rows, colWidths=w_ab, repeatRows=1)
+        t_ab.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#2c5e2e')),
+            ('ROWBACKGROUNDS', (0, 1), (-1, -2), [colors.white, colors.HexColor('#f8fafc')]),
+            ('BACKGROUND', (0, -1), (-1, -1), colors.HexColor('#e2e8f0')),
+            ('LINEABOVE', (0, -1), (-1, -1), 1, colors.HexColor('#475569')),
+            ('GRID', (0, 0), (-1, -1), 0.4, colors.HexColor('#cbd5e1')),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('TOPPADDING', (0, 0), (-1, -1), 4),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+            ('LEFTPADDING', (0, 0), (-1, -1), 4),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 4),
+        ]))
+        story.append(t_ab)
+    else:
+        story.append(Paragraph("No se registran abonos o pagos en el período consultado.", nota_style))
+
+    # 6. Sección 3 (Opcional): Historial de Cuentas Saldadas
+    if incluir_saldadas and cuentas_saldadas:
+        story.append(Paragraph("3. HISTORIAL DE FACTURAS SALDADAS / CANCELADAS", section_style))
+        sald_rows = [[
+            Paragraph("N° Documento", th_left),
+            Paragraph("Emisión", th_center),
+            Paragraph("Vencimiento", th_center),
+            Paragraph("Monto Original", th_right),
+            Paragraph("Estado", th_center),
+            Paragraph("Observación", th_left),
+        ]]
+        sum_sald = 0.0
+        for cs in cuentas_saldadas:
+            m = float(cs.get('Monto_Movimiento') or 0)
+            sum_sald += m
+            sald_rows.append([
+                Paragraph(esc(cs.get('Num_Documento') or f"CXC-{cs.get('ID_Movimiento', '')}"), td_left_bold),
+                Paragraph(fmt_date(cs.get('Fecha')), td_center),
+                Paragraph(fmt_date(cs.get('Fecha_Vencimiento')), td_center),
+                Paragraph(fmt_money(m), td_right_success),
+                Paragraph(esc(cs.get('Estado') or 'Pagada'), td_center),
+                Paragraph(esc(cs.get('Observacion') or '-'), td_left),
+            ])
+        sald_rows.append([
+            Paragraph("TOTAL SALDADO", td_left_bold),
+            Paragraph("", td_center),
+            Paragraph(f"{len(cuentas_saldadas)} doc.", td_center),
+            Paragraph(fmt_money(sum_sald), td_right_success),
+            Paragraph("", td_center),
+            Paragraph("", td_left),
+        ])
+        w_sald = [doc.width * 0.17, doc.width * 0.11, doc.width * 0.12, doc.width * 0.15, doc.width * 0.12, doc.width * 0.33]
+        t_sald = Table(sald_rows, colWidths=w_sald, repeatRows=1)
+        t_sald.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#334155')),
+            ('ROWBACKGROUNDS', (0, 1), (-1, -2), [colors.white, colors.HexColor('#f8fafc')]),
+            ('BACKGROUND', (0, -1), (-1, -1), colors.HexColor('#e2e8f0')),
+            ('GRID', (0, 0), (-1, -1), 0.4, colors.HexColor('#cbd5e1')),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('TOPPADDING', (0, 0), (-1, -1), 4),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+            ('LEFTPADDING', (0, 0), (-1, -1), 4),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 4),
+        ]))
+        story.append(t_sald)
+
+    # 7. Resumen Final Destacado de Saldo Pendiente
+    story.append(Spacer(1, 14))
+    resumen_final = Table([[
+        Paragraph(
+            f"<b>SALDO TOTAL PENDIENTE A PAGAR AL {esc(fecha_emision)}:</b><br/>"
+            f"<font size='7.5' color='#475569'>Agradecemos confirmar este estado de cuenta y programar el pago de las facturas vencidas o por vencer.</font>",
+            ParagraphStyle('FinL', parent=td_left, fontSize=9, leading=12)
+        ),
+        Paragraph(
+            f"<b>{fmt_money(saldo_total)}</b>",
+            ParagraphStyle('FinR', parent=td_right, fontSize=14, leading=16,
+                           textColor=colors.HexColor('#b91c1c') if saldo_total > 0 else colors.HexColor('#047857'))
+        )
+    ]], colWidths=[doc.width * 0.70, doc.width * 0.30])
+    resumen_final.setStyle(TableStyle([
+        ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#fef2f2') if saldo_total > 0 else colors.HexColor('#ecfdf5')),
+        ('BOX', (0, 0), (-1, -1), 1.2, colors.HexColor('#dc2626') if saldo_total > 0 else colors.HexColor('#10b981')),
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('TOPPADDING', (0, 0), (-1, -1), 8),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 8),
+        ('LEFTPADDING', (0, 0), (-1, -1), 10),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 10),
+    ]))
+    story.append(resumen_final)
+
+    story.append(Spacer(1, 10))
+    story.append(Paragraph(
+        f"Documento emitido electrónicamente por {esc(nombre_empresa)}. "
+        "Si ya realizó un pago reciente que no figura en este reporte, por favor comparta su comprobante para su pronta verificación.",
+        nota_style
+    ))
+
+    doc.build(story)
+    buffer.seek(0)
+
+    response = make_response(buffer.getvalue())
+    response.headers['Content-Disposition'] = f'attachment; filename={nombre_archivo}_{datetime.now().strftime("%Y%m%d_%H%M%S")}.pdf'
+    response.headers['Content-type'] = 'application/pdf'
+    return response
+
+
+def exportar_excel_estado_cuenta_cliente(context, nombre_archivo):
+    """Exportar Estado de Cuenta del cliente a un libro Excel (.xlsx) multi-hoja."""
+    import openpyxl
+    from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
+
+    wb = openpyxl.Workbook()
+
+    empresa = context.get('empresa') or {}
+    cliente = context.get('cliente') or {}
+    resumen = context.get('resumen') or {}
+    cuentas_pendientes = context.get('cuentas_pendientes') or []
+    historial_abonos = context.get('historial_abonos') or []
+    cuentas_saldadas = context.get('cuentas_saldadas') or []
+    fecha_emision = context.get('fecha_emision') or datetime.now().strftime('%d/%m/%Y %H:%M')
+    fecha_inicio = context.get('fecha_inicio') or ''
+    fecha_fin = context.get('fecha_fin') or ''
+
+    primary_fill = PatternFill(start_color="2C5E2E", end_color="2C5E2E", fill_type="solid")
+    dark_fill = PatternFill(start_color="0F172A", end_color="0F172A", fill_type="solid")
+    light_fill = PatternFill(start_color="F1F5F9", end_color="F1F5F9", fill_type="solid")
+    total_fill = PatternFill(start_color="E2E8F0", end_color="E2E8F0", fill_type="solid")
+    thin_border = Border(
+        left=Side(style='thin', color='CBD5E1'),
+        right=Side(style='thin', color='CBD5E1'),
+        top=Side(style='thin', color='CBD5E1'),
+        bottom=Side(style='thin', color='CBD5E1'),
+    )
+    font_title = Font(name="Calibri", size=14, bold=True, color="2C5E2E")
+    font_sec = Font(name="Calibri", size=11, bold=True, color="0F172A")
+    font_header = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
+    font_bold = Font(name="Calibri", size=10, bold=True, color="0F172A")
+    font_regular = Font(name="Calibri", size=10, color="1E293B")
+    font_danger = Font(name="Calibri", size=10, bold=True, color="B91C1C")
+    font_success = Font(name="Calibri", size=10, bold=True, color="047857")
+    money_fmt = '"C$" #,##0.00'
+
+    def fmt_date(val, with_time=False):
+        if not val:
+            return "-"
+        if hasattr(val, 'strftime'):
+            return val.strftime('%d/%m/%Y %H:%M' if with_time else '%d/%m/%Y')
+        return str(val)
+
+    def auto_width(ws):
+        for col in ws.columns:
+            max_len = 0
+            col_letter = openpyxl.utils.get_column_letter(col[0].column)
+            for cell in col:
+                val_str = str(cell.value or "")
+                if len(val_str) > max_len:
+                    max_len = len(val_str)
+            ws.column_dimensions[col_letter].width = min(max(max_len + 4, 14), 45)
+
+    # --- HOJA 1: RESUMEN ---
+    ws_res = wb.active
+    ws_res.title = "Resumen"
+    ws_res['A1'] = f"{empresa.get('Nombre_Empresa') or 'FERDEL'} - ESTADO DE CUENTA DE CLIENTE"
+    ws_res['A1'].font = font_title
+    ws_res['A2'] = f"Fecha de emisión: {fecha_emision}"
+    ws_res['A2'].font = Font(name="Calibri", size=9, italic=True, color="64748B")
+    periodo_txt = "Histórico completo"
+    if fecha_inicio and fecha_fin:
+        periodo_txt = f"Del {fecha_inicio} al {fecha_fin}"
+    elif fecha_inicio:
+        periodo_txt = f"Desde {fecha_inicio}"
+    elif fecha_fin:
+        periodo_txt = f"Hasta {fecha_fin}"
+    ws_res['A3'] = f"Período de abonos: {periodo_txt}"
+    ws_res['A3'].font = Font(name="Calibri", size=9, italic=True, color="64748B")
+
+    info_rows = [
+        ("DATOS DEL CLIENTE", ""),
+        ("Cliente", cliente.get('Nombre') or 'N/A'),
+        ("Código", f"#{cliente.get('ID_Cliente', '')}"),
+        ("RUC / Cédula", cliente.get('RUC_CEDULA') or 'No registrado'),
+        ("Teléfono", cliente.get('Telefono') or 'No registrado'),
+        ("Ruta Asignada", cliente.get('Nombre_Ruta') or 'Sin ruta'),
+        ("Dirección", cliente.get('Direccion') or 'No registrada'),
+        ("Estado Crediticio", resumen.get('estado_crediticio') or 'N/A'),
+        ("", ""),
+        ("RESUMEN DE SALDOS Y ABONOS", ""),
+        ("Saldo Pendiente Total", float(resumen.get('saldo_total') or 0)),
+        ("Saldo en Facturas Pendientes", float(resumen.get('saldo_documentado') or 0)),
+        ("Saldo Sin Documento (Manual/Inicial)", float(resumen.get('saldo_sin_documento') or 0)),
+        ("Monto Vencido", float(resumen.get('monto_vencido') or 0)),
+        ("Facturas Pendientes", int(resumen.get('total_facturas_pendientes') or 0)),
+        ("Facturas Vencidas", int(resumen.get('facturas_vencidas') or 0)),
+        ("Total Abonado (Período/Histórico)", float(resumen.get('total_abonos_monto') or 0)),
+        ("Cantidad de Abonos Registrados", int(resumen.get('total_abonos_count') or 0)),
+    ]
+    money_labels = {
+        "Saldo Pendiente Total", "Saldo en Facturas Pendientes",
+        "Saldo Sin Documento (Manual/Inicial)", "Monto Vencido",
+        "Total Abonado (Período/Histórico)"
+    }
+    row_idx = 5
+    for label, val in info_rows:
+        c1 = ws_res.cell(row=row_idx, column=1, value=label)
+        c2 = ws_res.cell(row=row_idx, column=2, value=val)
+        if label in ("DATOS DEL CLIENTE", "RESUMEN DE SALDOS Y ABONOS"):
+            c1.font = font_header
+            c1.fill = primary_fill
+            c2.fill = primary_fill
+        elif label:
+            c1.font = font_bold
+            c1.fill = light_fill
+            c1.border = thin_border
+            c2.border = thin_border
+            c2.font = font_regular
+            if label in money_labels:
+                c2.number_format = money_fmt
+                if label in ("Saldo Pendiente Total", "Monto Vencido") and float(val or 0) > 0:
+                    c2.font = font_danger
+                elif label == "Total Abonado (Período/Histórico)":
+                    c2.font = font_success
+        row_idx += 1
+    auto_width(ws_res)
+
+    # --- HOJA 2: FACTURAS PENDIENTES ---
+    ws_pend = wb.create_sheet("Facturas Pendientes")
+    headers_pend = [
+        "N° Documento", "Fecha Emisión", "Fecha Vencimiento", "Días Mora",
+        "Monto Original", "Monto Abonado", "Saldo Pendiente", "Estado", "Observación"
+    ]
+    ws_pend.append(headers_pend)
+    for col_i in range(1, len(headers_pend) + 1):
+        cell = ws_pend.cell(row=1, column=col_i)
+        cell.fill = dark_fill
+        cell.font = font_header
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+
+    sum_orig = 0.0
+    sum_abon = 0.0
+    sum_pend = 0.0
+    for c in cuentas_pendientes:
+        orig = float(c.get('Monto_Movimiento') or 0)
+        pend = float(c.get('Saldo_Pendiente') or 0)
+        abon = float(c.get('Monto_Abonado') if c.get('Monto_Abonado') is not None else max(0.0, orig - pend))
+        sum_orig += orig
+        sum_abon += abon
+        sum_pend += pend
+        ws_pend.append([
+            c.get('Num_Documento') or f"CXC-{c.get('ID_Movimiento', '')}",
+            fmt_date(c.get('Fecha')),
+            fmt_date(c.get('Fecha_Vencimiento')),
+            int(c.get('Dias_Vencido') or 0),
+            orig,
+            abon,
+            pend,
+            c.get('Estado_Efectivo') or c.get('Estado') or 'Pendiente',
+            c.get('Observacion') or ''
+        ])
+        r = ws_pend.max_row
+        for col_i in range(1, len(headers_pend) + 1):
+            ws_pend.cell(row=r, column=col_i).border = thin_border
+        ws_pend.cell(row=r, column=5).number_format = money_fmt
+        ws_pend.cell(row=r, column=6).number_format = money_fmt
+        ws_pend.cell(row=r, column=7).number_format = money_fmt
+        ws_pend.cell(row=r, column=7).font = font_danger
+
+    ws_pend.append(["TOTALES", "", "", len(cuentas_pendientes), sum_orig, sum_abon, sum_pend, "", ""])
+    r_tot = ws_pend.max_row
+    for col_i in range(1, len(headers_pend) + 1):
+        cell = ws_pend.cell(row=r_tot, column=col_i)
+        cell.fill = total_fill
+        cell.font = font_bold
+        cell.border = thin_border
+    ws_pend.cell(row=r_tot, column=5).number_format = money_fmt
+    ws_pend.cell(row=r_tot, column=6).number_format = money_fmt
+    ws_pend.cell(row=r_tot, column=7).number_format = money_fmt
+    ws_pend.cell(row=r_tot, column=7).font = font_danger
+    auto_width(ws_pend)
+
+    # --- HOJA 3: HISTORIAL DE ABONOS ---
+    ws_ab = wb.create_sheet("Historial de Abonos")
+    headers_ab = [
+        "Fecha / Hora", "Documento", "Origen", "Método de Pago",
+        "Monto Abonado", "Saldo Anterior", "Saldo Nuevo", "Cobrador", "Ruta / Referencia"
+    ]
+    ws_ab.append(headers_ab)
+    for col_i in range(1, len(headers_ab) + 1):
+        cell = ws_ab.cell(row=1, column=col_i)
+        cell.fill = primary_fill
+        cell.font = font_header
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+
+    sum_ab = 0.0
+    for ab in historial_abonos:
+        monto = float(ab.get('Monto_Aplicado') or 0)
+        sum_ab += monto
+        s_ant = float(ab['Saldo_Anterior']) if ab.get('Saldo_Anterior') is not None else None
+        s_nvo = float(ab['Saldo_Nuevo']) if ab.get('Saldo_Nuevo') is not None else None
+        ref = ab.get('Ruta') or ab.get('Referencia') or ''
+        ws_ab.append([
+            fmt_date(ab.get('Fecha'), with_time=True),
+            ab.get('Documento') or '-',
+            ab.get('Origen') or 'General',
+            ab.get('Metodo_Pago') or 'Efectivo',
+            monto,
+            s_ant,
+            s_nvo,
+            ab.get('Vendedor') or 'Sistema',
+            ref
+        ])
+        r = ws_ab.max_row
+        for col_i in range(1, len(headers_ab) + 1):
+            ws_ab.cell(row=r, column=col_i).border = thin_border
+        ws_ab.cell(row=r, column=5).number_format = money_fmt
+        ws_ab.cell(row=r, column=5).font = font_success
+        if s_ant is not None:
+            ws_ab.cell(row=r, column=6).number_format = money_fmt
+        if s_nvo is not None:
+            ws_ab.cell(row=r, column=7).number_format = money_fmt
+
+    ws_ab.append(["TOTAL ABONOS", f"{len(historial_abonos)} pago(s)", "", "", sum_ab, "", "", "", ""])
+    r_tot_ab = ws_ab.max_row
+    for col_i in range(1, len(headers_ab) + 1):
+        cell = ws_ab.cell(row=r_tot_ab, column=col_i)
+        cell.fill = total_fill
+        cell.font = font_bold
+        cell.border = thin_border
+    ws_ab.cell(row=r_tot_ab, column=5).number_format = money_fmt
+    ws_ab.cell(row=r_tot_ab, column=5).font = font_success
+    auto_width(ws_ab)
+
+    # --- HOJA 4: CUENTAS SALDADAS ---
+    ws_sald = wb.create_sheet("Cuentas Saldadas")
+    headers_sald = ["N° Documento", "Fecha Emisión", "Fecha Vencimiento", "Monto Original", "Estado", "Observación"]
+    ws_sald.append(headers_sald)
+    for col_i in range(1, len(headers_sald) + 1):
+        cell = ws_sald.cell(row=1, column=col_i)
+        cell.fill = dark_fill
+        cell.font = font_header
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+
+    sum_sald = 0.0
+    for cs in cuentas_saldadas:
+        m = float(cs.get('Monto_Movimiento') or 0)
+        sum_sald += m
+        ws_sald.append([
+            cs.get('Num_Documento') or f"CXC-{cs.get('ID_Movimiento', '')}",
+            fmt_date(cs.get('Fecha')),
+            fmt_date(cs.get('Fecha_Vencimiento')),
+            m,
+            cs.get('Estado') or 'Pagada',
+            cs.get('Observacion') or ''
+        ])
+        r = ws_sald.max_row
+        for col_i in range(1, len(headers_sald) + 1):
+            ws_sald.cell(row=r, column=col_i).border = thin_border
+        ws_sald.cell(row=r, column=4).number_format = money_fmt
+
+    ws_sald.append(["TOTAL SALDADO", "", f"{len(cuentas_saldadas)} doc.", sum_sald, "", ""])
+    r_tot_s = ws_sald.max_row
+    for col_i in range(1, len(headers_sald) + 1):
+        cell = ws_sald.cell(row=r_tot_s, column=col_i)
+        cell.fill = total_fill
+        cell.font = font_bold
+        cell.border = thin_border
+    ws_sald.cell(row=r_tot_s, column=4).number_format = money_fmt
+    auto_width(ws_sald)
+
+    output = io.BytesIO()
+    wb.save(output)
+    output.seek(0)
+
+    response = make_response(output.getvalue())
+    response.headers['Content-Disposition'] = f'attachment; filename={nombre_archivo}_{datetime.now().strftime("%Y%m%d_%H%M%S")}.xlsx'
+    response.headers['Content-type'] = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    return response
+
 
