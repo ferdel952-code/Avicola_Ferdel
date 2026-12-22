@@ -147,6 +147,40 @@
                                     </select>
                                 </div>
                             </div>
+
+                            <!-- Método de Pago y Referencia (para compras al Contado) -->
+                            <div id="bloqueMetodoPago" class="row g-3 mt-1 pt-3 border-top">
+                                <div class="col-md-5">
+                                    <label class="form-label fw-bold">
+                                        <i class="fas fa-wallet text-primary me-1"></i>Método de Pago *
+                                    </label>
+                                    <select name="id_metodo_pago" id="id_metodo_pago" class="form-select" required>
+                                        {% for mp in metodos_pago %}
+                                        <option value="{{ mp.ID_MetodoPago }}"
+                                                data-nombre="{{ mp.Nombre }}"
+                                                {% if mp.ID_MetodoPago == 1 or 'efectivo' in (mp.Nombre or '')|lower %}selected{% endif %}>
+                                            {{ mp.Nombre }}
+                                        </option>
+                                        {% else %}
+                                        <option value="1" data-nombre="Efectivo" selected>Efectivo</option>
+                                        {% endfor %}
+                                    </select>
+                                </div>
+                                <div class="col-md-7" id="contenedorReferenciaPago" style="display: none;">
+                                    <label class="form-label fw-bold">
+                                        <i class="fas fa-hashtag text-info me-1"></i>Referencia / N° Comprobante
+                                    </label>
+                                    <input type="text" name="referencia_pago" id="referencia_pago" class="form-control"
+                                           maxlength="200" placeholder="Ej: N° de transferencia, depósito, cheque o voucher">
+                                    <small class="text-muted">Opcional: aparecerá en el detalle de compras para mejor control.</small>
+                                </div>
+                            </div>
+
+                            <!-- Aviso para compras a Crédito -->
+                            <div id="notaCreditoPago" class="alert alert-info py-2 px-3 mt-3 mb-0 small" style="display: none;">
+                                <i class="fas fa-handshake me-1"></i>
+                                <strong>Compra a Crédito:</strong> Se registrará en Cuentas por Pagar del proveedor y aplicará <strong>Cruce de Cuentas</strong> automático si tiene cliente vinculado.
+                            </div>
                         </div>
                     </div>
 
@@ -198,8 +232,8 @@
                                         <!-- Las filas se agregarán dinámicamente desde JS -->
                                     </tbody>
                                     <tfoot>
-                                        <tr class="table-info">
-                                            <td colspan="5" class="text-end fw-bold">TOTAL COMPRA:</td>
+                                        <tr class="table-light">
+                                            <td colspan="5" class="text-end fw-bold">SUBTOTAL PRODUCTOS:</td>
                                             <td colspan="3">
                                                 <div class="input-group">
                                                     <span class="input-group-text">C$</span>
@@ -233,8 +267,76 @@
                                 <div class="card bg-light mt-3">
                                     <div class="card-body">
                                         <div class="d-flex justify-content-between">
-                                            <strong>TOTAL COMPRA:</strong>
-                                            <strong class="text-success">C$ <span id="totalMovil">0.00</span></strong>
+                                            <strong>SUBTOTAL PRODUCTOS:</strong>
+                                            <strong class="text-dark">C$ <span id="totalMovil">0.00</span></strong>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- ============================================ -->
+                    <!-- DESCUENTO DEL PROVEEDOR Y RESUMEN DE COMPRA  -->
+                    <!-- ============================================ -->
+                    <div class="card mb-4 border-warning">
+                        <div class="card-header bg-light">
+                            <h6 class="mb-0">
+                                <i class="fas fa-calculator text-primary me-2"></i>
+                                Resumen y Descuento del Proveedor
+                            </h6>
+                        </div>
+                        <div class="card-body">
+                            <div class="row g-3 align-items-center">
+                                <!-- Switch y campos de descuento opcional -->
+                                <div class="col-md-7">
+                                    <div class="p-3 rounded border" style="background: #fffdf5; border-color: #fde68a !important;">
+                                        <div class="form-check form-switch mb-0">
+                                            <input class="form-check-input" type="checkbox" id="check_aplicar_descuento">
+                                            <label class="form-check-label fw-bold text-dark" for="check_aplicar_descuento" style="cursor: pointer;">
+                                                <i class="fas fa-tags text-warning me-1"></i>
+                                                ¿El proveedor aplicó Descuento?
+                                            </label>
+                                        </div>
+                                        <div id="contenedor_descuento" style="display: none;" class="mt-3">
+                                            <div class="row g-2 align-items-center">
+                                                <div class="col-5 col-sm-5">
+                                                    <select id="tipo_descuento" class="form-select form-select-sm">
+                                                        <option value="monto" selected>Monto (C$)</option>
+                                                        <option value="porcentaje">Porcentaje (%)</option>
+                                                    </select>
+                                                </div>
+                                                <div class="col-7 col-sm-7">
+                                                    <div class="input-group input-group-sm">
+                                                        <span class="input-group-text" id="simbolo_descuento">C$</span>
+                                                        <input type="number" id="descuento_valor" class="form-control"
+                                                               step="0.01" min="0" value="0" placeholder="0.00">
+                                                    </div>
+                                                </div>
+                                            </div>
+                                            <small class="text-muted d-block mt-2">
+                                                Se descontará del total a pagar / cuenta por pagar y se prorrateará en el costo neto de los productos.
+                                            </small>
+                                        </div>
+                                        <input type="hidden" name="descuento" id="descuento_hidden" value="0.00">
+                                    </div>
+                                </div>
+
+                                <!-- Totales calculados -->
+                                <div class="col-md-5">
+                                    <div class="p-3 rounded bg-light border">
+                                        <div class="d-flex justify-content-between mb-1">
+                                            <span class="text-muted">Subtotal Bruto:</span>
+                                            <strong id="resumenSubtotalBruto">C$ 0.00</strong>
+                                        </div>
+                                        <div class="d-flex justify-content-between mb-1 text-danger" id="filaResumenDescuento" style="display: none !important;">
+                                            <span class="fw-bold"><i class="fas fa-tag me-1"></i>Descuento Proveedor:</span>
+                                            <strong id="resumenDescuento">-C$ 0.00</strong>
+                                        </div>
+                                        <hr class="my-2">
+                                        <div class="d-flex justify-content-between align-items-center">
+                                            <span class="fw-bold fs-6">TOTAL NETO:</span>
+                                            <span class="fw-bold fs-5 text-primary" id="resumenTotalNeto">C$ 0.00</span>
                                         </div>
                                     </div>
                                 </div>
@@ -276,6 +378,216 @@
 let productosAPI = [];
 let tipoCargaSeleccionado = null;
 let productosCargados = false;
+const cacheUltimoCosto = {};
+
+function escapeHtml(text) {
+    const div = document.createElement('div');
+    div.textContent = text || '';
+    return div.innerHTML;
+}
+
+function esVistaMovilActiva() {
+    const vistaMovil = document.getElementById('vistaMovil');
+    return Boolean(vistaMovil && vistaMovil.offsetParent !== null);
+}
+
+// ============================================
+// ÚLTIMO COSTO DE COMPRA POR PROVEEDOR/PRODUCTO
+// ============================================
+async function obtenerUltimoCostoProducto(idProducto, idProveedor) {
+    const key = `${idProveedor || 0}_${idProducto}`;
+    if (Object.prototype.hasOwnProperty.call(cacheUltimoCosto, key)) {
+        return cacheUltimoCosto[key];
+    }
+
+    const params = new URLSearchParams();
+    if (idProveedor) {
+        params.append('id_proveedor', idProveedor);
+    }
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    const response = await fetch(`/vendedor/api/ultimo-costo-producto/${encodeURIComponent(idProducto)}${qs}`);
+    const data = await response.json();
+    if (data && data.success) {
+        cacheUltimoCosto[key] = data;
+        return data;
+    }
+    return null;
+}
+
+async function aplicarUltimoCostoEnContenedor(contenedor, idProducto, { esCambioProveedor = false } = {}) {
+    if (!contenedor) return;
+    const costoInput = contenedor.querySelector('.costo, .costo-movil');
+    const hintEl = contenedor.querySelector('.ultimo-costo-hint');
+    if (!costoInput) return;
+
+    if (!idProducto) {
+        if (hintEl) hintEl.innerHTML = '';
+        costoInput.dataset.autoCosto = '';
+        return;
+    }
+
+    const idProveedor = document.getElementById('id_proveedor')?.value || '';
+    const reqToken = `${Date.now()}_${Math.random()}`;
+    costoInput.dataset.costReqToken = reqToken;
+
+    if (hintEl) {
+        hintEl.innerHTML = '<span class="text-muted"><i class="fas fa-spinner fa-spin me-1"></i>Consultando último costo...</span>';
+    }
+
+    try {
+        const data = await obtenerUltimoCostoProducto(idProducto, idProveedor);
+        // Ignorar respuestas viejas si el usuario cambió el producto o proveedor mientras cargaba
+        if (costoInput.dataset.costReqToken !== reqToken) return;
+
+        if (data && data.ultimo_costo !== null && data.ultimo_costo !== undefined) {
+            const costoNum = parseFloat(data.ultimo_costo);
+            const costoFmt = costoNum.toFixed(2);
+            const puedeAutocompletar = !esCambioProveedor || costoInput.value === '' || costoInput.dataset.autoCosto === '1';
+
+            if (puedeAutocompletar) {
+                costoInput.value = costoFmt;
+                costoInput.dataset.autoCosto = '1';
+                if (contenedor.classList.contains('fila-producto')) {
+                    calcularSubtotalFila(contenedor);
+                } else {
+                    calcularSubtotalMovil(contenedor);
+                }
+            }
+
+            if (hintEl) {
+                const fechaTxt = data.fecha ? ` (${escapeHtml(data.fecha)})` : '';
+                if (data.especifico_proveedor) {
+                    hintEl.innerHTML = `<span class="text-success"><i class="fas fa-history me-1"></i>Último costo con este proveedor: <strong>C$ ${costoFmt}</strong>${fechaTxt}</span>`;
+                } else {
+                    const provTxt = data.proveedor ? ` - ${escapeHtml(data.proveedor)}` : '';
+                    hintEl.innerHTML = `<span class="text-info"><i class="fas fa-info-circle me-1"></i>Último costo general: <strong>C$ ${costoFmt}</strong>${provTxt}${fechaTxt}</span>`;
+                }
+
+                if (!puedeAutocompletar && Math.abs((parseFloat(costoInput.value) || 0) - costoNum) > 0.005) {
+                    const btnAplicar = document.createElement('button');
+                    btnAplicar.type = 'button';
+                    btnAplicar.className = 'btn btn-link btn-sm p-0 ms-2 align-baseline';
+                    btnAplicar.textContent = `Aplicar C$ ${costoFmt}`;
+                    btnAplicar.addEventListener('click', function() {
+                        costoInput.value = costoFmt;
+                        costoInput.dataset.autoCosto = '1';
+                        if (contenedor.classList.contains('fila-producto')) {
+                            calcularSubtotalFila(contenedor);
+                        } else {
+                            calcularSubtotalMovil(contenedor);
+                        }
+                        btnAplicar.remove();
+                    });
+                    hintEl.appendChild(btnAplicar);
+                }
+            }
+        } else {
+            if (!esCambioProveedor && costoInput.dataset.autoCosto === '1') {
+                costoInput.value = '';
+                costoInput.dataset.autoCosto = '';
+                if (contenedor.classList.contains('fila-producto')) {
+                    calcularSubtotalFila(contenedor);
+                } else {
+                    calcularSubtotalMovil(contenedor);
+                }
+            }
+            if (hintEl) {
+                hintEl.innerHTML = '<span class="text-muted"><i class="fas fa-info-circle me-1"></i>Sin historial previo de compra</span>';
+            }
+        }
+    } catch (err) {
+        if (costoInput.dataset.costReqToken !== reqToken) return;
+        console.warn('No se pudo consultar último costo:', err);
+        if (hintEl) {
+            hintEl.innerHTML = '';
+        }
+    }
+}
+
+function refrescarCostosPorCambioProveedor() {
+    document.querySelectorAll('#tablaProductosBody .fila-producto').forEach(fila => {
+        const prodId = fila.querySelector('.producto-select')?.value;
+        if (prodId) {
+            aplicarUltimoCostoEnContenedor(fila, prodId, { esCambioProveedor: true });
+        }
+    });
+    document.querySelectorAll('#productosMovilContainer .producto-movil').forEach(tarjeta => {
+        const prodId = tarjeta.querySelector('.producto-select-movil')?.value;
+        if (prodId) {
+            aplicarUltimoCostoEnContenedor(tarjeta, prodId, { esCambioProveedor: true });
+        }
+    });
+}
+
+// ============================================
+// CÁLCULO DE DESCUENTO Y TOTALES NETOS
+// ============================================
+function calcularSubtotalBrutoActivo() {
+    let subtotalDesktop = 0;
+    document.querySelectorAll('#tablaProductosBody .fila-producto').forEach(fila => {
+        subtotalDesktop += parseFloat(fila.querySelector('.subtotal')?.value) || 0;
+    });
+
+    let subtotalMovil = 0;
+    document.querySelectorAll('#productosMovilContainer .producto-movil').forEach(tarjeta => {
+        subtotalMovil += parseFloat(tarjeta.querySelector('.subtotal-movil')?.value) || 0;
+    });
+
+    if (esVistaMovilActiva()) {
+        return subtotalMovil > 0 ? subtotalMovil : subtotalDesktop;
+    }
+    return subtotalDesktop > 0 ? subtotalDesktop : subtotalMovil;
+}
+
+function calcularMontoDescuento(subtotalBruto) {
+    const checkDesc = document.getElementById('check_aplicar_descuento');
+    if (!checkDesc || !checkDesc.checked) {
+        return 0;
+    }
+    const tipo = document.getElementById('tipo_descuento')?.value || 'monto';
+    const rawVal = parseFloat(document.getElementById('descuento_valor')?.value) || 0;
+    if (rawVal <= 0 || subtotalBruto <= 0) {
+        return 0;
+    }
+
+    let monto = tipo === 'porcentaje'
+        ? (subtotalBruto * Math.min(rawVal, 100)) / 100
+        : rawVal;
+
+    monto = Math.min(monto, subtotalBruto);
+    return Math.round(monto * 100) / 100;
+}
+
+function actualizarResumenFinanciero() {
+    const subtotalBruto = Math.round(calcularSubtotalBrutoActivo() * 100) / 100;
+    const descuento = calcularMontoDescuento(subtotalBruto);
+    const totalNeto = Math.round(Math.max(0, subtotalBruto - descuento) * 100) / 100;
+
+    const totalGeneral = document.getElementById('totalGeneral');
+    const totalMovil = document.getElementById('totalMovil');
+    if (totalGeneral) totalGeneral.value = subtotalBruto.toFixed(2);
+    if (totalMovil) totalMovil.textContent = subtotalBruto.toFixed(2);
+
+    const elSub = document.getElementById('resumenSubtotalBruto');
+    const elFilaDesc = document.getElementById('filaResumenDescuento');
+    const elDesc = document.getElementById('resumenDescuento');
+    const elNeto = document.getElementById('resumenTotalNeto');
+    const elHiddenDesc = document.getElementById('descuento_hidden');
+
+    if (elSub) elSub.textContent = `C$ ${subtotalBruto.toFixed(2)}`;
+    if (elNeto) elNeto.textContent = `C$ ${totalNeto.toFixed(2)}`;
+    if (elHiddenDesc) elHiddenDesc.value = descuento.toFixed(2);
+
+    if (elFilaDesc && elDesc) {
+        if (descuento > 0) {
+            elFilaDesc.style.removeProperty('display');
+            elDesc.textContent = `-C$ ${descuento.toFixed(2)}`;
+        } else {
+            elFilaDesc.style.setProperty('display', 'none', 'important');
+            elDesc.textContent = '-C$ 0.00';
+        }
+    }
+}
 
 // ============================================
 // MANEJAR SELECCIÓN DE TIPO DE CARGA
@@ -384,6 +696,7 @@ function agregarFilaProducto() {
                 <input type="number" name="costo_unitario[]" class="form-control costo" 
                        step="0.01" min="0" required>
             </div>
+            <small class="ultimo-costo-hint d-block mt-1" style="font-size: 0.75rem;"></small>
         </td>
         <td>
             <div class="input-group">
@@ -419,6 +732,7 @@ function agregarFilaProducto() {
     
     if (costoInput) {
         costoInput.addEventListener('input', function() {
+            this.dataset.autoCosto = '0';
             calcularSubtotalFila(this.closest('tr'));
         });
     }
@@ -462,9 +776,11 @@ function actualizarInfoProducto(select) {
     if (select.value && selectedOption) {
         if (codigoInput) codigoInput.value = selectedOption.dataset.codigo || 'N/A';
         if (unidadCell) unidadCell.textContent = selectedOption.dataset.unidad || '-';
+        aplicarUltimoCostoEnContenedor(fila, select.value);
     } else {
         if (codigoInput) codigoInput.value = '';
         if (unidadCell) unidadCell.textContent = '-';
+        aplicarUltimoCostoEnContenedor(fila, '');
     }
     
     calcularSubtotalFila(fila);
@@ -489,19 +805,7 @@ function calcularSubtotalFila(fila) {
 }
 
 function calcularTotalGeneral() {
-    let total = 0;
-    const filas = document.querySelectorAll('#tablaProductosBody .fila-producto');
-    
-    filas.forEach(fila => {
-        const subtotal = parseFloat(fila.querySelector('.subtotal')?.value) || 0;
-        total += subtotal;
-    });
-    
-    const totalGeneral = document.getElementById('totalGeneral');
-    const totalMovil = document.getElementById('totalMovil');
-    
-    if (totalGeneral) totalGeneral.value = total.toFixed(2);
-    if (totalMovil) totalMovil.textContent = total.toFixed(2);
+    actualizarResumenFinanciero();
 }
 
 function reordenarNumeros() {
@@ -591,8 +895,9 @@ function agregarProductoMovil() {
                     <label class="form-label small fw-bold">Costo Unitario</label>
                     <div class="input-group">
                         <span class="input-group-text">C$</span>
-                        <input type="number" name="costo_unitario[]" class="form-control costo-movil" required>
+                        <input type="number" name="costo_unitario[]" class="form-control costo-movil" step="0.01" min="0" required>
                     </div>
+                    <small class="ultimo-costo-hint d-block mt-1" style="font-size: 0.72rem;"></small>
                 </div>
                 <div class="col-6">
                     <label class="form-label small fw-bold">Subtotal</label>
@@ -626,6 +931,7 @@ function agregarProductoMovil() {
     
     if (costoInput) {
         costoInput.addEventListener('input', function() {
+            this.dataset.autoCosto = '0';
             calcularSubtotalMovil(this.closest('.producto-movil'));
         });
     }
@@ -669,9 +975,11 @@ function actualizarInfoProductoMovil(select) {
     if (select.value && selectedOption) {
         if (codigoInput) codigoInput.value = selectedOption.dataset.codigo || 'N/A';
         if (unidadInput) unidadInput.value = selectedOption.dataset.unidad || '-';
+        aplicarUltimoCostoEnContenedor(tarjeta, select.value);
     } else {
         if (codigoInput) codigoInput.value = '';
         if (unidadInput) unidadInput.value = '';
+        aplicarUltimoCostoEnContenedor(tarjeta, '');
     }
     
     calcularSubtotalMovil(tarjeta);
@@ -696,19 +1004,7 @@ function calcularSubtotalMovil(tarjeta) {
 }
 
 function calcularTotalMovil() {
-    let total = 0;
-    const tarjetas = document.querySelectorAll('#productosMovilContainer .producto-movil');
-    
-    tarjetas.forEach(tarjeta => {
-        const subtotal = parseFloat(tarjeta.querySelector('.subtotal-movil')?.value) || 0;
-        total += subtotal;
-    });
-    
-    const totalMovil = document.getElementById('totalMovil');
-    const totalGeneral = document.getElementById('totalGeneral');
-    
-    if (totalMovil) totalMovil.textContent = total.toFixed(2);
-    if (totalGeneral) totalGeneral.value = total.toFixed(2);
+    actualizarResumenFinanciero();
 }
 
 function reordenarNumerosMovil() {
@@ -842,79 +1138,82 @@ if (formCargaDirecta) {
             mensajeError += '- Debe ingresar el número de factura\n';
             console.log('❌ Error: Factura no ingresada');
         }
-        
-        // Validar productos
-        let productosValidos = 0;
-        
-        // Buscar productos en la vista DESKTOP
-        const filasProductos = document.querySelectorAll('#tablaProductosBody .fila-producto');
-        console.log(`📊 Filas desktop encontradas: ${filasProductos.length}`);
-        
-        filasProductos.forEach((fila, index) => {
-            const productoSelect = fila.querySelector('.producto-select');
-            const cantidadInput = fila.querySelector('.cantidad');
-            const costoInput = fila.querySelector('.costo');
-            
-            const productoId = productoSelect ? productoSelect.value : '';
-            const cantidad = cantidadInput ? cantidadInput.value : '';
-            const costo = costoInput ? costoInput.value : '';
-            
-            const esProductoValido = productoId && productoId !== '' && productoId !== '0';
-            const esCantidadValida = cantidad && parseFloat(cantidad) > 0;
-            const esCostoValido = costo !== '' && parseFloat(costo) >= 0;
-            
-            console.log(`📦 Producto Desktop ${index + 1}:`, {
-                productoId: productoId || '(vacío)',
-                cantidad: cantidad || '(vacío)',
-                costo: costo || '(vacío)',
-                valido: esProductoValido && esCantidadValida && esCostoValido
-            });
-            
-            if (esProductoValido && esCantidadValida && esCostoValido) {
-                productosValidos++;
-            }
-        });
-        
-        // Si no hay productos en desktop, buscar en móvil
-        if (productosValidos === 0) {
-            const tarjetasMovil = document.querySelectorAll('#productosMovilContainer .producto-movil');
-            console.log(`📱 Tarjetas móvil encontradas: ${tarjetasMovil.length}`);
-            
-            tarjetasMovil.forEach((tarjeta, index) => {
-                const productoSelect = tarjeta.querySelector('.producto-select-movil');
-                const cantidadInput = tarjeta.querySelector('.cantidad-movil');
-                const costoInput = tarjeta.querySelector('.costo-movil');
-                
-                const productoId = productoSelect ? productoSelect.value : '';
-                const cantidad = cantidadInput ? cantidadInput.value : '';
-                const costo = costoInput ? costoInput.value : '';
-                
-                const esProductoValido = productoId && productoId !== '' && productoId !== '0';
-                const esCantidadValida = cantidad && parseFloat(cantidad) > 0;
-                const esCostoValido = costo !== '' && parseFloat(costo) >= 0;
-                
-                if (esProductoValido && esCantidadValida && esCostoValido) {
-                    productosValidos++;
-                }
-            });
+
+        // Validar método de pago si es Contado
+        const tipoCompraEl = document.getElementById('tipo_compra');
+        const metodoPagoEl = document.getElementById('id_metodo_pago');
+        if (tipoCompraEl && tipoCompraEl.value === 'CONTADO' && (!metodoPagoEl || !metodoPagoEl.value)) {
+            esValido = false;
+            mensajeError += '- Debe seleccionar un método de pago\n';
         }
         
-        console.log(`✅ Total productos válidos encontrados: ${productosValidos}`);
+        // Validar productos en vista DESKTOP y MÓVIL por separado
+        let productosValidosDesktop = 0;
+        let productosValidosMovil = 0;
+        
+        const filasProductos = document.querySelectorAll('#tablaProductosBody .fila-producto');
+        filasProductos.forEach((fila) => {
+            const productoId = fila.querySelector('.producto-select')?.value || '';
+            const cantidad = fila.querySelector('.cantidad')?.value || '';
+            const costo = fila.querySelector('.costo')?.value || '';
+            if (productoId && productoId !== '0' && cantidad && parseFloat(cantidad) > 0 && costo !== '' && parseFloat(costo) >= 0) {
+                productosValidosDesktop++;
+            }
+        });
+
+        const tarjetasMovil = document.querySelectorAll('#productosMovilContainer .producto-movil');
+        tarjetasMovil.forEach((tarjeta) => {
+            const productoId = tarjeta.querySelector('.producto-select-movil')?.value || '';
+            const cantidad = tarjeta.querySelector('.cantidad-movil')?.value || '';
+            const costo = tarjeta.querySelector('.costo-movil')?.value || '';
+            if (productoId && productoId !== '0' && cantidad && parseFloat(cantidad) > 0 && costo !== '' && parseFloat(costo) >= 0) {
+                productosValidosMovil++;
+            }
+        });
+
+        const productosValidos = productosValidosDesktop + productosValidosMovil;
         
         if (productosValidos === 0) {
             esValido = false;
             mensajeError += '- Debe agregar al menos un producto válido. Complete producto, cantidad y costo unitario.\n';
-            console.log('❌ Error: No hay productos válidos');
         }
         
         if (!esValido) {
             e.preventDefault();
             mostrarError(mensajeError);
-            console.log('❌ Formulario cancelado por errores de validación');
         } else {
-            console.log('✅ Formulario válido, procediendo a enviar...');
-            console.log('📌 Tipo de carga:', tipoCargaSeleccionado);
+            // Sincronizar descuento final antes de enviar
+            actualizarResumenFinanciero();
+
+            // Deshabilitar únicamente el contenedor sin datos (o el oculto si ambos tienen)
+            let contenedorDeshabilitar = null;
+            if (esVistaMovilActiva() && productosValidosMovil > 0) {
+                contenedorDeshabilitar = document.getElementById('tablaDesktop');
+            } else if (!esVistaMovilActiva() && productosValidosDesktop > 0) {
+                contenedorDeshabilitar = document.getElementById('vistaMovil');
+            } else if (productosValidosDesktop > 0 && productosValidosMovil === 0) {
+                contenedorDeshabilitar = document.getElementById('vistaMovil');
+            } else if (productosValidosMovil > 0 && productosValidosDesktop === 0) {
+                contenedorDeshabilitar = document.getElementById('tablaDesktop');
+            }
+
+            if (contenedorDeshabilitar) {
+                contenedorDeshabilitar.querySelectorAll('select[name], input[name]').forEach(el => {
+                    el.disabled = true;
+                });
+            }
         }
+    });
+
+    window.addEventListener('pageshow', function() {
+        ['tablaDesktop', 'vistaMovil'].forEach(id => {
+            const cont = document.getElementById(id);
+            if (cont) {
+                cont.querySelectorAll('select[name], input[name]').forEach(el => {
+                    el.disabled = false;
+                });
+            }
+        });
     });
 }
 
@@ -924,6 +1223,98 @@ if (formCargaDirecta) {
 document.addEventListener('DOMContentLoaded', function() {
     console.log('🚀 DOM cargado - Inicializando formulario...');
     
+    // Al cambiar de proveedor, actualizar últimos costos de productos ya seleccionados
+    const selectProveedor = document.getElementById('id_proveedor');
+    if (selectProveedor) {
+        selectProveedor.addEventListener('change', refrescarCostosPorCambioProveedor);
+    }
+
+    // Configurar visibilidad de Método de Pago y Referencia según Tipo de Compra
+    const selectTipoCompra = document.getElementById('tipo_compra');
+    const bloqueMetodoPago = document.getElementById('bloqueMetodoPago');
+    const notaCreditoPago = document.getElementById('notaCreditoPago');
+    const selectMetodoPago = document.getElementById('id_metodo_pago');
+    const contenedorReferenciaPago = document.getElementById('contenedorReferenciaPago');
+    const inputReferenciaPago = document.getElementById('referencia_pago');
+
+    function actualizarVisibilidadReferencia() {
+        if (!selectMetodoPago || !contenedorReferenciaPago) return;
+        const opt = selectMetodoPago.options[selectMetodoPago.selectedIndex];
+        const nombreMetodo = (opt?.dataset?.nombre || opt?.textContent || '').toLowerCase();
+        const esEfectivo = nombreMetodo.includes('efectivo') || nombreMetodo.includes('cash');
+
+        if (esEfectivo) {
+            contenedorReferenciaPago.style.display = 'none';
+            if (inputReferenciaPago) inputReferenciaPago.value = '';
+        } else {
+            contenedorReferenciaPago.style.display = 'block';
+        }
+    }
+
+    function actualizarVisibilidadMetodoPago() {
+        if (!selectTipoCompra) return;
+        const esContado = selectTipoCompra.value === 'CONTADO';
+        if (bloqueMetodoPago) bloqueMetodoPago.style.display = esContado ? '' : 'none';
+        if (notaCreditoPago) notaCreditoPago.style.display = esContado ? 'none' : 'block';
+        if (selectMetodoPago) selectMetodoPago.disabled = !esContado;
+        if (inputReferenciaPago) {
+            inputReferenciaPago.disabled = !esContado;
+            if (!esContado) inputReferenciaPago.value = '';
+        }
+        if (esContado) {
+            actualizarVisibilidadReferencia();
+        }
+    }
+
+    if (selectTipoCompra) {
+        selectTipoCompra.addEventListener('change', actualizarVisibilidadMetodoPago);
+    }
+    if (selectMetodoPago) {
+        selectMetodoPago.addEventListener('change', actualizarVisibilidadReferencia);
+    }
+    actualizarVisibilidadMetodoPago();
+
+    // Configurar switch y controles de descuento opcional del proveedor
+    const checkDescuento = document.getElementById('check_aplicar_descuento');
+    const contenedorDescuento = document.getElementById('contenedor_descuento');
+    const tipoDescuento = document.getElementById('tipo_descuento');
+    const simboloDescuento = document.getElementById('simbolo_descuento');
+    const valorDescuento = document.getElementById('descuento_valor');
+
+    if (checkDescuento && contenedorDescuento) {
+        checkDescuento.addEventListener('change', function() {
+            if (this.checked) {
+                contenedorDescuento.style.display = 'block';
+            } else {
+                contenedorDescuento.style.display = 'none';
+                if (valorDescuento) valorDescuento.value = '0';
+            }
+            actualizarResumenFinanciero();
+        });
+    }
+
+    if (tipoDescuento && simboloDescuento) {
+        tipoDescuento.addEventListener('change', function() {
+            const esPorcentaje = this.value === 'porcentaje';
+            simboloDescuento.textContent = esPorcentaje ? '%' : 'C$';
+            if (valorDescuento) {
+                if (esPorcentaje) {
+                    valorDescuento.max = '100';
+                    if (parseFloat(valorDescuento.value) > 100) {
+                        valorDescuento.value = '100';
+                    }
+                } else {
+                    valorDescuento.removeAttribute('max');
+                }
+            }
+            actualizarResumenFinanciero();
+        });
+    }
+
+    if (valorDescuento) {
+        valorDescuento.addEventListener('input', actualizarResumenFinanciero);
+    }
+
     // Configurar botones de agregar
     const btnAgregarDesktop = document.getElementById('btnAgregarProducto');
     const btnAgregarMovil = document.getElementById('btnAgregarProductoMovil');

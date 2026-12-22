@@ -601,7 +601,7 @@ def admin_cruce_cuentas_movimientos(id_cliente, id_proveedor):
                     'items_count': int(v.get('items_count') or 0),
                     'observacion': (v.get('Observacion') or '').strip(),
                     'estado': v.get('Estado') or 'Activa',
-                    'url_detalle': f"/admin/ventas/detalles/{v['id']}"
+                    'url_detalle': ''
                 })
 
             for v in raw_ventas_ruta:
@@ -632,7 +632,7 @@ def admin_cruce_cuentas_movimientos(id_cliente, id_proveedor):
                     'items_count': int(v.get('items_count') or 0),
                     'observacion': (v.get('Observacion') or '').strip(),
                     'estado': v.get('Estado') or 'Activa',
-                    'url_detalle': f"/admin/facturas/ventas?vista=detalle_factura&id_factura={v['id']}&tipo=ruta"
+                    'url_detalle': ''
                 })
 
             ultimas_ventas.sort(key=lambda x: (x['_sort_date'], x['id']), reverse=True)
@@ -710,7 +710,7 @@ def admin_cruce_cuentas_movimientos(id_cliente, id_proveedor):
                     'items_count': int(c.get('items_count') or 0),
                     'observacion': (c.get('Observacion') or '').strip(),
                     'estado': c.get('Estado') or 'Activa',
-                    'url_detalle': f"/admin/compras/detalle-completo/{c['id']}"
+                    'url_detalle': ''
                 })
 
             # 3. TODOS los Abonos y Cobros del Cliente (abonos_general + abonos_detalle + pagos_cuentascobrar sin duplicar cruces)

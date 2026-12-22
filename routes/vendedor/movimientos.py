@@ -1700,6 +1700,109 @@ def vendedor_movimiento_detalle(id_movimiento):
         return redirect(url_for('vendedor.vendedor_movimientos_historial'))
 
 
+_COLUMNAS_OPCIONALES_MOV_INV = None
+
+
+def _obtener_columnas_opcionales_mov_inv(cursor):
+    """Verifica y cachea las columnas opcionales en movimientos_inventario."""
+    global _COLUMNAS_OPCIONALES_MOV_INV
+    if _COLUMNAS_OPCIONALES_MOV_INV is not None:
+        return _COLUMNAS_OPCIONALES_MOV_INV
+    columnas = set()
+    try:
+        cursor.execute("""
+            SELECT COLUMN_NAME
+            FROM INFORMATION_SCHEMA.COLUMNS
+            WHERE TABLE_SCHEMA = DATABASE()
+              AND TABLE_NAME = 'movimientos_inventario'
+              AND COLUMN_NAME IN ('Descuento', 'ID_MetodoPago', 'Referencia_Pago')
+        """)
+        for row in (cursor.fetchall() or []):
+            col = row.get('COLUMN_NAME')
+            if col:
+                columnas.add(col)
+    except Exception:
+        pass
+    _COLUMNAS_OPCIONALES_MOV_INV = columnas
+    return _COLUMNAS_OPCIONALES_MOV_INV
+
+
+@vendedor_bp.route('/api/ultimo-costo-producto/<int:id_producto>', methods=['GET'])
+@vendedor_required
+def vendedor_ultimo_costo_producto(id_producto):
+    """
+    Obtiene el último costo unitario de compra registrado para un producto.
+    Prioriza las compras realizadas al proveedor indicado (id_proveedor) y, si no
+    existen compras previas con ese proveedor, devuelve la última compra general.
+    """
+    id_proveedor = request.args.get('id_proveedor', type=int)
+    id_empresa = session.get('id_empresa', session.get('empresa_id', 1))
+
+    try:
+        with get_db_cursor(commit=False) as cursor:
+            if id_proveedor and id_proveedor > 0:
+                cursor.execute("""
+                    SELECT dmi.Costo_Unitario, mi.Fecha, prov.Nombre AS ProveedorNombre
+                    FROM detalle_movimientos_inventario dmi
+                    INNER JOIN movimientos_inventario mi ON dmi.ID_Movimiento = mi.ID_Movimiento
+                    LEFT JOIN proveedores prov ON mi.ID_Proveedor = prov.ID_Proveedor
+                    WHERE dmi.ID_Producto = %s
+                      AND mi.ID_TipoMovimiento = 1
+                      AND mi.ID_Proveedor = %s
+                      AND mi.Estado = 'Activa'
+                      AND mi.ID_Empresa = %s
+                      AND dmi.Costo_Unitario IS NOT NULL
+                      AND dmi.Costo_Unitario > 0
+                    ORDER BY mi.Fecha DESC, mi.ID_Movimiento DESC
+                    LIMIT 1
+                """, (id_producto, id_proveedor, id_empresa))
+                row = cursor.fetchone()
+                if row and row.get('Costo_Unitario') is not None:
+                    fecha_val = row.get('Fecha')
+                    fecha_str = fecha_val.strftime('%d/%m/%Y') if hasattr(fecha_val, 'strftime') else str(fecha_val or '')
+                    return jsonify({
+                        'success': True,
+                        'ultimo_costo': round(float(row['Costo_Unitario']), 2),
+                        'proveedor': row.get('ProveedorNombre') or 'Proveedor actual',
+                        'fecha': fecha_str,
+                        'especifico_proveedor': True
+                    })
+
+            cursor.execute("""
+                SELECT dmi.Costo_Unitario, mi.Fecha, prov.Nombre AS ProveedorNombre
+                FROM detalle_movimientos_inventario dmi
+                INNER JOIN movimientos_inventario mi ON dmi.ID_Movimiento = mi.ID_Movimiento
+                LEFT JOIN proveedores prov ON mi.ID_Proveedor = prov.ID_Proveedor
+                WHERE dmi.ID_Producto = %s
+                  AND mi.ID_TipoMovimiento = 1
+                  AND mi.Estado = 'Activa'
+                  AND mi.ID_Empresa = %s
+                  AND dmi.Costo_Unitario IS NOT NULL
+                  AND dmi.Costo_Unitario > 0
+                ORDER BY mi.Fecha DESC, mi.ID_Movimiento DESC
+                LIMIT 1
+            """, (id_producto, id_empresa))
+            row = cursor.fetchone()
+            if row and row.get('Costo_Unitario') is not None:
+                fecha_val = row.get('Fecha')
+                fecha_str = fecha_val.strftime('%d/%m/%Y') if hasattr(fecha_val, 'strftime') else str(fecha_val or '')
+                return jsonify({
+                    'success': True,
+                    'ultimo_costo': round(float(row['Costo_Unitario']), 2),
+                    'proveedor': row.get('ProveedorNombre') or 'Último proveedor registrado',
+                    'fecha': fecha_str,
+                    'especifico_proveedor': False
+                })
+
+            return jsonify({
+                'success': True,
+                'ultimo_costo': None
+            })
+    except Exception as e:
+        print(f"Error al obtener último costo del producto {id_producto}: {str(e)}")
+        return jsonify({'success': False, 'error': 'Error al obtener el último costo del producto.'}), 500
+
+
 @vendedor_bp.route('/vendedor/movimientos/carga-directa-proveedor', methods=['GET', 'POST'])
 @vendedor_required
 def vendedor_carga_directa_proveedor():
@@ -1726,9 +1829,17 @@ def vendedor_carga_directa_proveedor():
             costos_unitarios = request.form.getlist('costo_unitario[]')
             factura_proveedor = request.form.get('factura_proveedor', '').strip()
             id_proveedor = request.form.get('id_proveedor')
-            tipo_compra = request.form.get('tipo_compra', 'CONTADO')
+            tipo_compra = (request.form.get('tipo_compra', 'CONTADO') or 'CONTADO').strip().upper()
+            if tipo_compra not in ('CONTADO', 'CREDITO'):
+                tipo_compra = 'CONTADO'
             tipo_destino = request.form.get('tipo_destino')
-            observacion = request.form.get('observacion', '')
+            observacion = request.form.get('observacion', '').strip()
+            id_metodo_pago_raw = (request.form.get('id_metodo_pago') or '').strip()
+            referencia_pago = (request.form.get('referencia_pago') or '').strip()[:200] or None
+            try:
+                descuento = max(0.0, round(float(request.form.get('descuento', '0') or 0), 2))
+            except (ValueError, TypeError):
+                descuento = 0.0
             
             # Validaciones básicas
             if not factura_proveedor:
@@ -1780,7 +1891,7 @@ def vendedor_carga_directa_proveedor():
                 productos_procesar = []
                 total_cantidad = 0
                 total_items = 0
-                total_costo_compra = 0
+                subtotal_bruto_compra = 0.0
                 
                 for i in range(len(productos)):
                     cant_val = cantidades[i] if i < len(cantidades) else None
@@ -1812,11 +1923,79 @@ def vendedor_carga_directa_proveedor():
                         })
                         total_cantidad += cantidad
                         total_items += 1
-                        total_costo_compra += cantidad * costo
+                        subtotal_bruto_compra += cantidad * costo
                 
                 if not productos_procesar:
                     flash('Debe agregar al menos un producto', 'error')
                     return redirect(url_for('vendedor.vendedor_carga_directa_proveedor'))
+
+                # Calcular subtotal bruto, descuento del proveedor y total neto
+                subtotal_bruto_compra = round(subtotal_bruto_compra, 2)
+                if descuento > subtotal_bruto_compra:
+                    descuento = subtotal_bruto_compra
+                total_costo_compra = round(max(0.0, subtotal_bruto_compra - descuento), 2)
+
+                # Prorratear descuento en el costo unitario neto por ítem (consistente con Admin Compras)
+                factor_neto = (total_costo_compra / subtotal_bruto_compra) if (subtotal_bruto_compra > 0 and descuento > 0) else 1.0
+                acumulado_neto = 0.0
+                indices_con_costo = [idx for idx, p in enumerate(productos_procesar) if (p['cantidad'] * p['costo']) > 0]
+                ultimo_idx_con_costo = indices_con_costo[-1] if indices_con_costo else -1
+
+                for idx, prod in enumerate(productos_procesar):
+                    subtotal_bruto_item = round(prod['cantidad'] * prod['costo'], 2)
+                    if descuento > 0 and subtotal_bruto_item > 0:
+                        if idx == ultimo_idx_con_costo:
+                            subtotal_neto_item = round(max(0.0, total_costo_compra - acumulado_neto), 2)
+                        else:
+                            subtotal_neto_item = round(subtotal_bruto_item * factor_neto, 2)
+                            acumulado_neto = round(acumulado_neto + subtotal_neto_item, 2)
+                        costo_neto_unitario = round(subtotal_neto_item / prod['cantidad'], 4) if prod['cantidad'] > 0 else 0.0
+                    else:
+                        subtotal_neto_item = subtotal_bruto_item
+                        costo_neto_unitario = prod['costo']
+
+                    prod['costo_neto'] = costo_neto_unitario
+                    prod['subtotal_neto'] = subtotal_neto_item
+
+                obs_base = f'CARGA DIRECTA - Tipo: {tipo_destino}'
+                if observacion:
+                    obs_base = f'{obs_base} - {observacion}'
+                if descuento > 0:
+                    nota_desc = f"[DESCUENTO PROVEEDOR: -C${descuento:,.2f} | Subtotal Bruto: C${subtotal_bruto_compra:,.2f}]"
+                    obs_base = f'{obs_base} | {nota_desc}'
+                obs_movimiento = obs_base[:500]
+
+                # Resolver método de pago para compras al contado
+                id_metodo_pago = None
+                nombre_metodo_pago = None
+                if tipo_compra == 'CONTADO':
+                    if id_metodo_pago_raw:
+                        try:
+                            id_mp_int = int(id_metodo_pago_raw)
+                        except (ValueError, TypeError):
+                            flash('Método de pago inválido', 'error')
+                            return redirect(url_for('vendedor.vendedor_carga_directa_proveedor'))
+                        cursor.execute(
+                            "SELECT ID_MetodoPago, Nombre FROM metodos_pago WHERE ID_MetodoPago = %s LIMIT 1",
+                            (id_mp_int,)
+                        )
+                        mp_row = cursor.fetchone()
+                        if not mp_row:
+                            flash('El método de pago seleccionado no existe', 'error')
+                            return redirect(url_for('vendedor.vendedor_carga_directa_proveedor'))
+                        id_metodo_pago = mp_row['ID_MetodoPago']
+                        nombre_metodo_pago = mp_row['Nombre']
+                    else:
+                        cursor.execute(
+                            "SELECT ID_MetodoPago, Nombre FROM metodos_pago ORDER BY (ID_MetodoPago = 1) DESC, ID_MetodoPago ASC LIMIT 1"
+                        )
+                        mp_default = cursor.fetchone()
+                        if mp_default:
+                            id_metodo_pago = mp_default['ID_MetodoPago']
+                            nombre_metodo_pago = mp_default['Nombre']
+                else:
+                    # En compras a crédito no aplica método de pago inmediato
+                    referencia_pago = None
             
             # ============================================
             # PASO 1: REGISTRAR COMPRA Y ACTUALIZAR INVENTARIO
@@ -1827,29 +2006,50 @@ def vendedor_carga_directa_proveedor():
                     # Si el destino es BODEGA, el movimiento se guarda como 'Pendiente'
                     # hasta que el encargado de bodega confirme la recepción física
                     estado_movimiento = 'Pendiente' if tipo_destino == 'BODEGA' else 'Activa'
+                    cols_opc = _obtener_columnas_opcionales_mov_inv(cursor)
                     
-                    # Insertar compra
-                    cursor.execute("""
-                        INSERT INTO movimientos_inventario 
-                        (ID_TipoMovimiento, N_Factura_Externa, Fecha, ID_Proveedor, 
-                         Tipo_Compra, Observacion, ID_Empresa, ID_Bodega, 
-                         ID_Usuario_Creacion, Estado)
-                        VALUES (%s, %s, CURDATE(), %s, %s, %s, %s, %s, %s, %s)
-                    """, (ID_TIPO_COMPRA, factura_proveedor, id_proveedor, tipo_compra,
-                          f'CARGA DIRECTA - Tipo: {tipo_destino} - {observacion}'[:500],
-                          id_empresa, ID_BODEGA_CENTRAL, id_usuario, estado_movimiento))
+                    # Insertar compra (incluyendo método de pago, referencia y descuento si existen las columnas)
+                    insert_cols = [
+                        'ID_TipoMovimiento', 'N_Factura_Externa', 'Fecha', 'ID_Proveedor',
+                        'Tipo_Compra', 'Observacion', 'ID_Empresa', 'ID_Bodega',
+                        'ID_Usuario_Creacion', 'Estado'
+                    ]
+                    insert_vals = [
+                        ID_TIPO_COMPRA, factura_proveedor, id_proveedor, tipo_compra,
+                        obs_movimiento, id_empresa, ID_BODEGA_CENTRAL, id_usuario,
+                        estado_movimiento
+                    ]
+                    placeholders_sql = ['%s', '%s', 'CURDATE()', '%s', '%s', '%s', '%s', '%s', '%s', '%s']
+
+                    if 'ID_MetodoPago' in cols_opc:
+                        insert_cols.append('ID_MetodoPago')
+                        insert_vals.append(id_metodo_pago)
+                        placeholders_sql.append('%s')
+                    if 'Referencia_Pago' in cols_opc:
+                        insert_cols.append('Referencia_Pago')
+                        insert_vals.append(referencia_pago)
+                        placeholders_sql.append('%s')
+                    if 'Descuento' in cols_opc:
+                        insert_cols.append('Descuento')
+                        insert_vals.append(descuento)
+                        placeholders_sql.append('%s')
+
+                    cursor.execute(
+                        f"INSERT INTO movimientos_inventario ({', '.join(insert_cols)}) "
+                        f"VALUES ({', '.join(placeholders_sql)})",
+                        tuple(insert_vals)
+                    )
                     
                     id_movimiento_entrada = cursor.lastrowid
                     
-                    # Detalle de compra
+                    # Detalle de compra (con costo y subtotal neto tras descuento)
                     for prod in productos_procesar:
-                        subtotal = prod['cantidad'] * prod['costo']
                         cursor.execute("""
                             INSERT INTO detalle_movimientos_inventario
                             (ID_Movimiento, ID_Producto, Cantidad, Costo_Unitario, Subtotal, ID_Usuario_Creacion)
                             VALUES (%s, %s, %s, %s, %s, %s)
                         """, (id_movimiento_entrada, prod['id_producto'], prod['cantidad'], 
-                              prod['costo'], subtotal, id_usuario))
+                              prod['costo_neto'], prod['subtotal_neto'], id_usuario))
                     
                     # ACTUALIZAR INVENTARIO DE BODEGA (SUMA) SOLO SI NO ES BODEGA PENDIENTE DE RECEPCIÓN
                     # (Si es BODEGA, la bodega actualizará las existencias reales al recibir la carga)
@@ -1861,8 +2061,11 @@ def vendedor_carga_directa_proveedor():
                                 ON DUPLICATE KEY UPDATE Existencias = Existencias + VALUES(Existencias)
                             """, (ID_BODEGA_CENTRAL, prod['id_producto'], prod['cantidad']))
                     
-                    # Cuenta por pagar si es crédito
-                    if tipo_compra == 'CREDITO':
+                    # Cuenta por pagar si es crédito y quedó saldo neto > 0
+                    if tipo_compra == 'CREDITO' and total_costo_compra > 0:
+                        obs_cxp = f'Compra a crédito - Tipo: {tipo_destino} - Factura: {factura_proveedor}'
+                        if descuento > 0:
+                            obs_cxp += f' | Descuento: -C${descuento:,.2f}'
                         cursor.execute("""
                             INSERT INTO cuentas_por_pagar 
                             (ID_Movimiento, Fecha, ID_Proveedor, Num_Documento, 
@@ -1874,7 +2077,7 @@ def vendedor_carga_directa_proveedor():
                             id_movimiento_entrada,
                             id_proveedor,
                             factura_proveedor,
-                            f'Compra a crédito - Tipo: {tipo_destino} - Factura: {factura_proveedor}'[:500],
+                            obs_cxp[:500],
                             None,
                             ID_TIPO_CUENTA_COMPRA,
                             total_costo_compra,
@@ -1891,13 +2094,15 @@ def vendedor_carga_directa_proveedor():
 
                         try:
                             from helpers.cruce_cuentas import procesar_compensacion_vinculada
-                            procesar_compensacion_vinculada(
+                            res_cruce = procesar_compensacion_vinculada(
                                 cursor,
                                 id_proveedor=id_proveedor,
                                 id_empresa=id_empresa,
                                 id_usuario=id_usuario,
                                 observacion=f"Compensación automática por Compra Vendedor #{id_movimiento_entrada}"
                             )
+                            if res_cruce and res_cruce.get('success') and res_cruce.get('monto_compensado', 0) > 0:
+                                flash(f"ℹ️ {res_cruce.get('mensaje')}", 'info')
                         except Exception as e_cruce_vend:
                             print(f"Nota cruce compra vendedor: {e_cruce_vend}")
                     
@@ -1925,13 +2130,16 @@ def vendedor_carga_directa_proveedor():
                     
                     # Si es BODEGA, crear carga pendiente y terminar
                     if tipo_destino == 'BODEGA':
+                        obs_carga_pend = f'Carga pendiente de recepción en bodega - {observacion}' if observacion else 'Carga pendiente de recepción en bodega'
+                        if descuento > 0:
+                            obs_carga_pend += f' | Descuento proveedor: -C${descuento:,.2f}'
                         cursor.execute("""
                             INSERT INTO cargas_pendientes_recepcion
                             (ID_Movimiento, ID_Proveedor, Num_Factura, Fecha_Carga, 
                              ID_Usuario_Carga, Estado, Observaciones)
                             VALUES (%s, %s, %s, CURDATE(), %s, 'PENDIENTE', %s)
                         """, (id_movimiento_entrada, id_proveedor, factura_proveedor, 
-                              id_usuario, f'Carga pendiente de recepción en bodega - {observacion}'[:500]))
+                              id_usuario, obs_carga_pend[:500]))
                         
                         id_carga_pendiente = cursor.lastrowid
                         
@@ -1940,9 +2148,10 @@ def vendedor_carga_directa_proveedor():
                                 INSERT INTO cargas_pendientes_detalle
                                 (ID_Carga, ID_Producto, Cantidad_Cargada, Costo_Unitario)
                                 VALUES (%s, %s, %s, %s)
-                            """, (id_carga_pendiente, prod['id_producto'], prod['cantidad'], prod['costo']))
+                            """, (id_carga_pendiente, prod['id_producto'], prod['cantidad'], prod['costo_neto']))
                         
-                        flash(f'✅ CARGA A BODEGA registrada. Pendiente de recepción por el encargado de bodega. Factura: {factura_proveedor}', 'success')
+                        desc_msg = f' (Descuento aplicado: -C$ {descuento:,.2f} | Neto: C$ {total_costo_compra:,.2f})' if descuento > 0 else ''
+                        flash(f'✅ CARGA A BODEGA registrada. Pendiente de recepción por el encargado de bodega. Factura: {factura_proveedor}{desc_msg}', 'success')
                         return redirect(url_for('vendedor.vendedor_inventario'))
                     
                 except Exception as e:
@@ -1991,13 +2200,12 @@ def vendedor_carga_directa_proveedor():
                         
                         # DETALLE DEL TRASLADO
                         for prod in productos_procesar:
-                            subtotal_salida = prod['cantidad'] * prod['costo']
                             cursor.execute("""
                                 INSERT INTO detalle_movimientos_inventario
                                 (ID_Movimiento, ID_Producto, Cantidad, Costo_Unitario, Subtotal, ID_Usuario_Creacion)
                                 VALUES (%s, %s, %s, %s, %s, %s)
                             """, (id_movimiento_salida, prod['id_producto'], prod['cantidad'], 
-                                  prod['costo'], subtotal_salida, id_usuario))
+                                  prod['costo_neto'], prod['subtotal_neto'], id_usuario))
                         
                         # RESTAR DE BODEGA
                         for prod in productos_procesar:
@@ -2062,7 +2270,8 @@ def vendedor_carga_directa_proveedor():
                                 flash(f'ERROR: Inventario de ruta negativo para producto {prod["descripcion"]}', 'error')
                                 return redirect(url_for('vendedor.vendedor_inventario'))
                         
-                        flash(f'✅ CARGA A RUTA registrada exitosamente. Stock disponible en tu ruta para venta inmediata. Factura: {factura_proveedor}', 'success')
+                        desc_msg = f' (Descuento aplicado: -C$ {descuento:,.2f} | Neto: C$ {total_costo_compra:,.2f})' if descuento > 0 else ''
+                        flash(f'✅ CARGA A RUTA registrada exitosamente. Stock disponible en tu ruta para venta inmediata. Factura: {factura_proveedor}{desc_msg}', 'success')
                         return redirect(url_for('vendedor.vendedor_movimiento_detalle', id_movimiento=id_movimiento_ruta))
                         
                     except Exception as e:
@@ -2104,6 +2313,15 @@ def vendedor_carga_directa_proveedor():
             productos = cursor.fetchall()
             
             cursor.execute("""
+                SELECT ID_MetodoPago, Nombre
+                FROM metodos_pago
+                WHERE LOWER(Nombre) NOT LIKE '%cruce%'
+                  AND LOWER(Nombre) NOT LIKE '%compensaci%'
+                ORDER BY ID_MetodoPago ASC
+            """)
+            metodos_pago = cursor.fetchall() or []
+            
+            cursor.execute("""
                 SELECT COUNT(*) as total
                 FROM asignacion_vendedores
                 WHERE ID_Usuario = %s AND Estado = 'Activa'
@@ -2113,6 +2331,7 @@ def vendedor_carga_directa_proveedor():
             return render_template('vendedor/inventario/carga_directa_proveedor.html',
                                  proveedores=proveedores,
                                  productos=productos,
+                                 metodos_pago=metodos_pago,
                                  tiene_asignacion=tiene_asignacion,
                                  now=datetime.now())
                                  

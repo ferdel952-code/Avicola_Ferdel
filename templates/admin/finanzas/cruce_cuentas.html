@@ -1188,16 +1188,11 @@
                     colProveedor = `<span class="fw-bold font-monospace text-danger">- ${formatMoney(item.monto_pago_proveedor)}</span>`;
                 }
 
-                let colAccion = '';
-                if (item.url_detalle) {
-                    const sPend = Number(item.saldo_pendiente_doc || 0);
-                    const pendTag = sPend > 0.005
-                        ? `<span class="text-slate-500 d-block" style="font-size: 0.68rem;">Pend: ${formatMoney(sPend)}</span>`
-                        : '';
-                    colAccion = `<a href="${escapeHtml(item.url_detalle)}" class="btn btn-sm ${op === 'VENTA' ? 'btn-outline-venta' : 'btn-outline-danger'} py-0 px-2" target="_blank">Ver</a>${pendTag}`;
-                } else {
-                    colAccion = `<span class="text-slate-500" style="font-size: 0.75rem;">${escapeHtml(item.modalidad || '')}</span>`;
-                }
+                const sPend = (op === 'VENTA' || op === 'COMPRA') ? Number(item.saldo_pendiente_doc || 0) : 0;
+                const pendTag = sPend > 0.005
+                    ? `<span class="text-slate-500 d-block" style="font-size: 0.68rem;">Pend: ${formatMoney(sPend)}</span>`
+                    : '';
+                const colAccion = `<span class="text-slate-500" style="font-size: 0.75rem;">${escapeHtml(item.modalidad || '')}</span>${pendTag}`;
 
                 htmlRows += `
                     <tr class="${rowClass}">
