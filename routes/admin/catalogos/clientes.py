@@ -159,10 +159,25 @@ def _obtener_datos_estado_cuenta_cliente(
     cursor.execute("""
         SELECT
             cxc.ID_Movimiento,
-            cxc.Num_Documento,
+            cxc.ID_Factura,
+            cxc.ID_FacturaRuta,
+            COALESCE(
+                NULLIF(cxc.Num_Documento, ''),
+                CASE
+                    WHEN cxc.ID_Factura IS NOT NULL THEN CONCAT('FAC-', LPAD(cxc.ID_Factura, 5, '0'))
+                    WHEN cxc.ID_FacturaRuta IS NOT NULL THEN CONCAT('FAC-R', cxc.ID_FacturaRuta)
+                    ELSE CONCAT('CXC-', cxc.ID_Movimiento)
+                END
+            ) AS Num_Documento,
             cxc.Fecha,
             cxc.Fecha_Vencimiento,
             COALESCE(cxc.Monto_Movimiento, 0) AS Monto_Movimiento,
+            COALESCE(
+                (SELECT SUM(df.Total) FROM detalle_facturacion df WHERE df.ID_Factura = cxc.ID_Factura),
+                (SELECT SUM(dfr.Total) FROM detalle_facturacion_ruta dfr WHERE dfr.ID_FacturaRuta = cxc.ID_FacturaRuta),
+                cxc.Monto_Movimiento,
+                0
+            ) AS Monto_Facturado,
             COALESCE(cxc.Saldo_Pendiente, 0) AS Saldo_Pendiente,
             GREATEST(0, COALESCE(cxc.Monto_Movimiento, 0) - COALESCE(cxc.Saldo_Pendiente, 0)) AS Monto_Abonado,
             cxc.Estado,
@@ -188,14 +203,16 @@ def _obtener_datos_estado_cuenta_cliente(
 
     for cuenta in cuentas_pendientes:
         monto_orig = float(cuenta.get('Monto_Movimiento') or 0)
+        monto_fact = max(float(cuenta.get('Monto_Facturado') or 0), monto_orig)
         saldo_pend = float(cuenta.get('Saldo_Pendiente') or 0)
-        monto_abon = float(cuenta.get('Monto_Abonado') or 0)
-        cuenta['Monto_Movimiento'] = monto_orig
+        monto_abon = max(0.0, monto_fact - saldo_pend)
+        cuenta['Monto_Movimiento'] = monto_fact
+        cuenta['Monto_Facturado'] = monto_fact
         cuenta['Saldo_Pendiente'] = saldo_pend
         cuenta['Monto_Abonado'] = monto_abon
 
         saldo_documentado += saldo_pend
-        total_facturado_pendiente += monto_orig
+        total_facturado_pendiente += monto_fact
         total_abonado_a_pendientes += monto_abon
 
         dias_raw = cuenta.get('Dias_Vencido')
@@ -204,6 +221,7 @@ def _obtener_datos_estado_cuenta_cliente(
             dias_raw = (hoy - fecha_venc).days
         dias_vencido = int(dias_raw) if dias_raw is not None else 0
         cuenta['Dias_Vencido'] = max(0, dias_vencido)
+        cuenta['Dias_Para_Vencer'] = (fecha_venc - hoy).days if fecha_venc is not None else None
 
         esta_vencida = (cuenta.get('Estado') == 'Vencida') or (dias_vencido > 0)
         cuenta['Esta_Vencida'] = esta_vencida
@@ -226,10 +244,23 @@ def _obtener_datos_estado_cuenta_cliente(
     saldadas_sql = """
         SELECT
             cxc.ID_Movimiento,
-            cxc.Num_Documento,
+            COALESCE(
+                NULLIF(cxc.Num_Documento, ''),
+                CASE
+                    WHEN cxc.ID_Factura IS NOT NULL THEN CONCAT('FAC-', LPAD(cxc.ID_Factura, 5, '0'))
+                    WHEN cxc.ID_FacturaRuta IS NOT NULL THEN CONCAT('FAC-R', cxc.ID_FacturaRuta)
+                    ELSE CONCAT('CXC-', cxc.ID_Movimiento)
+                END
+            ) AS Num_Documento,
             cxc.Fecha,
             cxc.Fecha_Vencimiento,
             COALESCE(cxc.Monto_Movimiento, 0) AS Monto_Movimiento,
+            COALESCE(
+                (SELECT SUM(df.Total) FROM detalle_facturacion df WHERE df.ID_Factura = cxc.ID_Factura),
+                (SELECT SUM(dfr.Total) FROM detalle_facturacion_ruta dfr WHERE dfr.ID_FacturaRuta = cxc.ID_FacturaRuta),
+                cxc.Monto_Movimiento,
+                0
+            ) AS Monto_Facturado,
             COALESCE(cxc.Saldo_Pendiente, 0) AS Saldo_Pendiente,
             cxc.Estado,
             cxc.Observacion
@@ -251,8 +282,13 @@ def _obtener_datos_estado_cuenta_cliente(
     cursor.execute(saldadas_sql, tuple(saldadas_params))
     cuentas_saldadas = cursor.fetchall() or []
     for cs in cuentas_saldadas:
-        cs['Monto_Movimiento'] = float(cs.get('Monto_Movimiento') or 0)
-        cs['Saldo_Pendiente'] = float(cs.get('Saldo_Pendiente') or 0)
+        monto_orig_cs = float(cs.get('Monto_Movimiento') or 0)
+        monto_fact_cs = max(float(cs.get('Monto_Facturado') or 0), monto_orig_cs)
+        saldo_pend_cs = float(cs.get('Saldo_Pendiente') or 0)
+        cs['Monto_Movimiento'] = monto_fact_cs
+        cs['Monto_Facturado'] = monto_fact_cs
+        cs['Saldo_Pendiente'] = saldo_pend_cs
+        cs['Monto_Abonado'] = max(0.0, monto_fact_cs - saldo_pend_cs)
 
     # 3. Antigüedad de saldos (Aging) consistente con empresa, estado Parcial y Sin Vencimiento
     cursor.execute("""
@@ -323,6 +359,7 @@ def _obtener_datos_estado_cuenta_cliente(
         SELECT * FROM (
             SELECT
                 ad.ID_Detalle AS ID_Registro,
+                ad.ID_CuentaCobrar AS ID_CuentaCobrar,
                 COALESCE(ad.Monto_Aplicado, 0) AS Monto_Aplicado,
                 ad.Fecha,
                 ad.Saldo_Anterior,
@@ -330,7 +367,26 @@ def _obtener_datos_estado_cuenta_cliente(
                 COALESCE(mp.Nombre, 'Efectivo') AS Metodo_Pago,
                 u.NombreUsuario AS Vendedor,
                 r.Nombre_Ruta AS Ruta,
-                cxc.Num_Documento AS Documento,
+                COALESCE(
+                    NULLIF(cxc.Num_Documento, ''),
+                    CASE
+                        WHEN cxc.ID_Factura IS NOT NULL THEN CONCAT('FAC-', LPAD(cxc.ID_Factura, 5, '0'))
+                        WHEN cxc.ID_FacturaRuta IS NOT NULL THEN CONCAT('FAC-R', cxc.ID_FacturaRuta)
+                        ELSE NULL
+                    END
+                ) AS Documento,
+                CASE
+                    WHEN cxc.ID_Movimiento IS NULL THEN NULL
+                    ELSE GREATEST(
+                        COALESCE(cxc.Monto_Movimiento, 0),
+                        COALESCE(
+                            (SELECT SUM(df.Total) FROM detalle_facturacion df WHERE df.ID_Factura = cxc.ID_Factura),
+                            (SELECT SUM(dfr.Total) FROM detalle_facturacion_ruta dfr WHERE dfr.ID_FacturaRuta = cxc.ID_FacturaRuta),
+                            COALESCE(cxc.Monto_Movimiento, 0)
+                        )
+                    )
+                END AS Monto_Facturado,
+                cxc.Saldo_Pendiente AS Saldo_Pendiente_Factura,
                 'Ruta' AS Origen,
                 NULL AS Referencia
             FROM abonos_detalle ad
@@ -348,6 +404,7 @@ def _obtener_datos_estado_cuenta_cliente(
 
             SELECT
                 ag.ID_Detalle AS ID_Registro,
+                ag.ID_CuentaCobrar AS ID_CuentaCobrar,
                 COALESCE(ag.Monto_Aplicado, 0) AS Monto_Aplicado,
                 ag.Fecha,
                 ag.Saldo_Anterior,
@@ -355,7 +412,26 @@ def _obtener_datos_estado_cuenta_cliente(
                 COALESCE(mp.Nombre, 'Efectivo') AS Metodo_Pago,
                 u.NombreUsuario AS Vendedor,
                 NULL AS Ruta,
-                cxc.Num_Documento AS Documento,
+                COALESCE(
+                    NULLIF(cxc.Num_Documento, ''),
+                    CASE
+                        WHEN cxc.ID_Factura IS NOT NULL THEN CONCAT('FAC-', LPAD(cxc.ID_Factura, 5, '0'))
+                        WHEN cxc.ID_FacturaRuta IS NOT NULL THEN CONCAT('FAC-R', cxc.ID_FacturaRuta)
+                        ELSE NULL
+                    END
+                ) AS Documento,
+                CASE
+                    WHEN cxc.ID_Movimiento IS NULL THEN NULL
+                    ELSE GREATEST(
+                        COALESCE(cxc.Monto_Movimiento, 0),
+                        COALESCE(
+                            (SELECT SUM(df.Total) FROM detalle_facturacion df WHERE df.ID_Factura = cxc.ID_Factura),
+                            (SELECT SUM(dfr.Total) FROM detalle_facturacion_ruta dfr WHERE dfr.ID_FacturaRuta = cxc.ID_FacturaRuta),
+                            COALESCE(cxc.Monto_Movimiento, 0)
+                        )
+                    )
+                END AS Monto_Facturado,
+                cxc.Saldo_Pendiente AS Saldo_Pendiente_Factura,
                 CASE
                     WHEN COALESCE(ag.caja_movimientos, '') LIKE '%%Cruce%%'
                          OR COALESCE(mp.Nombre, '') LIKE '%%Cruce%%' THEN 'Cruce de Cuentas'
@@ -375,6 +451,7 @@ def _obtener_datos_estado_cuenta_cliente(
 
             SELECT
                 pc.ID_Pago AS ID_Registro,
+                pc.ID_Movimiento AS ID_CuentaCobrar,
                 COALESCE(pc.Monto, 0) AS Monto_Aplicado,
                 pc.Fecha,
                 NULL AS Saldo_Anterior,
@@ -382,7 +459,23 @@ def _obtener_datos_estado_cuenta_cliente(
                 COALESCE(mp.Nombre, 'Efectivo') AS Metodo_Pago,
                 u.NombreUsuario AS Vendedor,
                 NULL AS Ruta,
-                cxc.Num_Documento AS Documento,
+                COALESCE(
+                    NULLIF(cxc.Num_Documento, ''),
+                    CASE
+                        WHEN cxc.ID_Factura IS NOT NULL THEN CONCAT('FAC-', LPAD(cxc.ID_Factura, 5, '0'))
+                        WHEN cxc.ID_FacturaRuta IS NOT NULL THEN CONCAT('FAC-R', cxc.ID_FacturaRuta)
+                        ELSE NULL
+                    END
+                ) AS Documento,
+                GREATEST(
+                    COALESCE(cxc.Monto_Movimiento, 0),
+                    COALESCE(
+                        (SELECT SUM(df.Total) FROM detalle_facturacion df WHERE df.ID_Factura = cxc.ID_Factura),
+                        (SELECT SUM(dfr.Total) FROM detalle_facturacion_ruta dfr WHERE dfr.ID_FacturaRuta = cxc.ID_FacturaRuta),
+                        COALESCE(cxc.Monto_Movimiento, 0)
+                    )
+                ) AS Monto_Facturado,
+                cxc.Saldo_Pendiente AS Saldo_Pendiente_Factura,
                 'Directo CxC' AS Origen,
                 COALESCE(NULLIF(pc.Comentarios, ''), pc.Detalles_Metodo) AS Referencia
             FROM pagos_cuentascobrar pc
@@ -404,12 +497,135 @@ def _obtener_datos_estado_cuenta_cliente(
         ab['Monto_Aplicado'] = float(ab.get('Monto_Aplicado') or 0)
         ab['Saldo_Anterior'] = float(ab['Saldo_Anterior']) if ab.get('Saldo_Anterior') is not None else None
         ab['Saldo_Nuevo'] = float(ab['Saldo_Nuevo']) if ab.get('Saldo_Nuevo') is not None else None
+        ab['Monto_Facturado'] = float(ab['Monto_Facturado']) if ab.get('Monto_Facturado') is not None else None
+        ab['Saldo_Pendiente_Factura'] = float(ab['Saldo_Pendiente_Factura']) if ab.get('Saldo_Pendiente_Factura') is not None else None
+        if ab['Monto_Facturado'] is not None and ab['Saldo_Pendiente_Factura'] is not None:
+            ab['Total_Abonado_Factura'] = max(0.0, ab['Monto_Facturado'] - ab['Saldo_Pendiente_Factura'])
+        else:
+            ab['Total_Abonado_Factura'] = None
 
     total_abonos_count = len(todos_abonos)
     total_abonos_monto = sum(a['Monto_Aplicado'] for a in todos_abonos)
     historial_abonos = todos_abonos[:int(limit_abonos)] if limit_abonos else todos_abonos
     total_abonos_monto_mostrados = sum(a['Monto_Aplicado'] for a in historial_abonos)
     ultimo_abono = todos_abonos[0] if todos_abonos else None
+
+    # 4.1 Asociar fechas de abono a cada factura pendiente y agrupar abonos por fecha y por factura
+    abonos_por_cxc_map = defaultdict(list)
+    grupos_fecha_dict = {}
+    grupos_factura_dict = {}
+
+    for ab in historial_abonos:
+        fecha_raw = ab.get('Fecha')
+        if hasattr(fecha_raw, 'strftime'):
+            fecha_key = fecha_raw.strftime('%Y-%m-%d')
+            fecha_label = fecha_raw.strftime('%d/%m/%Y')
+            hora_label = fecha_raw.strftime('%H:%M')
+        else:
+            fecha_key = str(fecha_raw or 'SIN_FECHA')[:10]
+            fecha_label = fecha_key if fecha_raw else 'Sin fecha'
+            hora_label = ''
+
+        id_cxc = ab.get('ID_CuentaCobrar')
+        doc_label = ab.get('Documento') or 'Abono a cuenta'
+        metodo = ab.get('Metodo_Pago') or 'Efectivo'
+        vendedor = ab.get('Vendedor') or 'Sistema'
+
+        if id_cxc is not None:
+            abonos_por_cxc_map[id_cxc].append({
+                'fecha': fecha_label,
+                'monto': ab['Monto_Aplicado'],
+                'metodo': metodo,
+            })
+
+        # Agrupar por fecha
+        if fecha_key not in grupos_fecha_dict:
+            grupos_fecha_dict[fecha_key] = {
+                'fecha_key': fecha_key,
+                'fecha_label': fecha_label,
+                'total_abonado': 0.0,
+                'cantidad': 0,
+                'documentos': [],
+                'facturas_unicas': {},
+                'metodos': [],
+                'vendedores': [],
+                'items': [],
+            }
+        gf = grupos_fecha_dict[fecha_key]
+        gf['total_abonado'] += ab['Monto_Aplicado']
+        gf['cantidad'] += 1
+        gf['items'].append(ab)
+        if doc_label not in gf['documentos']:
+            gf['documentos'].append(doc_label)
+        if metodo not in gf['metodos']:
+            gf['metodos'].append(metodo)
+        if vendedor not in gf['vendedores']:
+            gf['vendedores'].append(vendedor)
+        if ab.get('Monto_Facturado') is not None:
+            fac_key_dia = id_cxc if id_cxc is not None else doc_label
+            if fac_key_dia not in gf['facturas_unicas']:
+                gf['facturas_unicas'][fac_key_dia] = ab['Monto_Facturado']
+
+        # Agrupar por factura
+        fac_group_key = f"cxc_{id_cxc}" if id_cxc is not None else f"doc_{doc_label}"
+        if fac_group_key not in grupos_factura_dict:
+            grupos_factura_dict[fac_group_key] = {
+                'documento': doc_label,
+                'monto_facturado': ab.get('Monto_Facturado'),
+                'saldo_pendiente': ab.get('Saldo_Pendiente_Factura'),
+                'total_abonado': 0.0,
+                'cantidad': 0,
+                'ultima_fecha': fecha_label,
+                'fechas': [],
+                'items': [],
+            }
+        gfac = grupos_factura_dict[fac_group_key]
+        gfac['total_abonado'] += ab['Monto_Aplicado']
+        gfac['cantidad'] += 1
+        if gfac['monto_facturado'] is None and ab.get('Monto_Facturado') is not None:
+            gfac['monto_facturado'] = ab['Monto_Facturado']
+        if gfac['saldo_pendiente'] is None and ab.get('Saldo_Pendiente_Factura') is not None:
+            gfac['saldo_pendiente'] = ab['Saldo_Pendiente_Factura']
+        gfac['fechas'].append({
+            'fecha': fecha_label,
+            'hora': hora_label,
+            'monto': ab['Monto_Aplicado'],
+            'metodo': metodo,
+            'vendedor': vendedor,
+        })
+        gfac['items'].append(ab)
+
+    abonos_por_fecha = []
+    for gf in grupos_fecha_dict.values():
+        gf['total_facturado'] = sum(gf['facturas_unicas'].values()) if gf['facturas_unicas'] else None
+        gf['cantidad_facturas'] = len(gf['facturas_unicas'])
+        del gf['facturas_unicas']
+        abonos_por_fecha.append(gf)
+
+    abonos_por_factura = list(grupos_factura_dict.values())
+
+    # Consolidar el último pago recibido usando el total abonado en la fecha más reciente
+    # (evita mostrar solo una fracción cuando un mismo abono se divide en varias facturas)
+    if abonos_por_fecha:
+        ult_grupo = abonos_por_fecha[0]
+        ult_item = ult_grupo['items'][0]
+        docs_ult = [d for d in ult_grupo['documentos'] if d and d != 'Abono a cuenta']
+        if len(docs_ult) == 1:
+            doc_ult_str = docs_ult[0]
+        elif len(docs_ult) > 1:
+            doc_ult_str = ", ".join(docs_ult[:2]) + (f" (+{len(docs_ult) - 2})" if len(docs_ult) > 2 else "")
+        else:
+            doc_ult_str = None
+        ultimo_abono = {
+            **ult_item,
+            'Monto_Aplicado': ult_grupo['total_abonado'],
+            'Metodo_Pago': ", ".join(ult_grupo['metodos']) if ult_grupo['metodos'] else (ult_item.get('Metodo_Pago') or 'Efectivo'),
+            'Documento': doc_ult_str,
+            'Cantidad_Abonos': ult_grupo['cantidad'],
+        }
+
+    for cuenta in cuentas_pendientes:
+        cuenta['Abonos_Fechas'] = abonos_por_cxc_map.get(cuenta.get('ID_Movimiento'), [])
 
     # 5. Estado crediticio y conciliación de saldo
     saldo_total = float(cliente.get('Saldo_Pendiente_Total') or 0)
@@ -430,6 +646,10 @@ def _obtener_datos_estado_cuenta_cliente(
         estado_crediticio = 'SIN DEUDA'
         color_crediticio = 'info'
 
+    monto_al_corriente = max(0.0, saldo_total - monto_vencido)
+    if monto_al_corriente <= 0.01:
+        monto_al_corriente = 0.0
+
     resumen = {
         'total_facturas_pendientes': len(cuentas_pendientes),
         'facturas_vencidas': facturas_vencidas_count,
@@ -439,6 +659,7 @@ def _obtener_datos_estado_cuenta_cliente(
         'total_facturado_pendiente': total_facturado_pendiente,
         'total_abonado_a_pendientes': total_abonado_a_pendientes,
         'monto_vencido': monto_vencido,
+        'monto_al_corriente': monto_al_corriente,
         'total_abonos_monto': total_abonos_monto,
         'total_abonos_monto_mostrados': total_abonos_monto_mostrados,
         'total_abonos_count': total_abonos_count,
@@ -462,6 +683,8 @@ def _obtener_datos_estado_cuenta_cliente(
         'cuentas_saldadas': cuentas_saldadas,
         'aging': aging,
         'historial_abonos': historial_abonos,
+        'abonos_por_fecha': abonos_por_fecha,
+        'abonos_por_factura': abonos_por_factura,
         'ultimo_abono': ultimo_abono,
         'resumen': resumen,
         'wa_url': wa_url,
@@ -1664,7 +1887,7 @@ def admin_estado_cuenta_cliente(id):
         id_empresa = get_empresa_id()
         fecha_inicio = _parse_fecha_iso(request.args.get('fecha_inicio'))
         fecha_fin = _parse_fecha_iso(request.args.get('fecha_fin'))
-        incluir_saldadas = (request.args.get('incluir_saldadas', '1').strip() != '0')
+        incluir_saldadas = (request.args.get('incluir_saldadas', '0').strip() == '1')
 
         with get_db_cursor(commit=False) as cursor:
             estado_data = _obtener_datos_estado_cuenta_cliente(
@@ -1674,7 +1897,7 @@ def admin_estado_cuenta_cliente(id):
                 fecha_inicio=fecha_inicio,
                 fecha_fin=fecha_fin,
                 limit_abonos=None,
-                limit_saldadas=100 if incluir_saldadas else 0
+                limit_saldadas=100
             )
             if not estado_data:
                 flash("Cliente no encontrado.", "danger")
@@ -1685,9 +1908,12 @@ def admin_estado_cuenta_cliente(id):
             empresa=estado_data['empresa'],
             cliente=estado_data['cliente'],
             cuentas_pendientes=estado_data['cuentas_pendientes'],
-            cuentas_saldadas=estado_data['cuentas_saldadas'] if incluir_saldadas else [],
+            cuentas_saldadas=estado_data['cuentas_saldadas'],
             aging=estado_data['aging'],
             historial_abonos=estado_data['historial_abonos'],
+            abonos_por_fecha=estado_data['abonos_por_fecha'],
+            abonos_por_factura=estado_data['abonos_por_factura'],
+            ultimo_abono=estado_data['ultimo_abono'],
             resumen=estado_data['resumen'],
             wa_url=estado_data['wa_url'],
             fecha_inicio=fecha_inicio or '',
@@ -1711,7 +1937,11 @@ def admin_estado_cuenta_cliente_pdf(id):
         id_empresa = get_empresa_id()
         fecha_inicio = _parse_fecha_iso(request.args.get('fecha_inicio'))
         fecha_fin = _parse_fecha_iso(request.args.get('fecha_fin'))
-        incluir_saldadas = (request.args.get('incluir_saldadas', '1').strip() != '0')
+        incluir_saldadas = (request.args.get('incluir_saldadas', '0').strip() == '1')
+        incluir_guia = (request.args.get('incluir_guia', '1').strip() != '0')
+        agrupar_abonos = request.args.get('agrupar', 'fecha').strip().lower()
+        if agrupar_abonos not in ('fecha', 'factura', 'lista'):
+            agrupar_abonos = 'fecha'
 
         with get_db_cursor(commit=False) as cursor:
             estado_data = _obtener_datos_estado_cuenta_cliente(
@@ -1735,6 +1965,8 @@ def admin_estado_cuenta_cliente_pdf(id):
             'fecha_inicio': fecha_inicio or '',
             'fecha_fin': fecha_fin or '',
             'incluir_saldadas': incluir_saldadas,
+            'incluir_guia': incluir_guia,
+            'agrupar_abonos': agrupar_abonos,
             'fecha_emision': datetime.now().strftime('%d/%m/%Y %H:%M'),
         }
         return exportar_pdf_estado_cuenta_cliente(context, nombre_archivo)
@@ -1753,6 +1985,10 @@ def admin_estado_cuenta_cliente_excel(id):
         id_empresa = get_empresa_id()
         fecha_inicio = _parse_fecha_iso(request.args.get('fecha_inicio'))
         fecha_fin = _parse_fecha_iso(request.args.get('fecha_fin'))
+        incluir_guia = (request.args.get('incluir_guia', '1').strip() != '0')
+        agrupar_abonos = request.args.get('agrupar', 'fecha').strip().lower()
+        if agrupar_abonos not in ('fecha', 'factura', 'lista'):
+            agrupar_abonos = 'fecha'
 
         with get_db_cursor(commit=False) as cursor:
             estado_data = _obtener_datos_estado_cuenta_cliente(
@@ -1775,6 +2011,8 @@ def admin_estado_cuenta_cliente_excel(id):
             **estado_data,
             'fecha_inicio': fecha_inicio or '',
             'fecha_fin': fecha_fin or '',
+            'incluir_guia': incluir_guia,
+            'agrupar_abonos': agrupar_abonos,
             'fecha_emision': datetime.now().strftime('%d/%m/%Y %H:%M'),
         }
         return exportar_excel_estado_cuenta_cliente(context, nombre_archivo)
