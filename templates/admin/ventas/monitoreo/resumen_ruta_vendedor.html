@@ -1,0 +1,1089 @@
+{% extends "layout.html" %}
+
+{% block title %}Resumen de Ruta {% if data %}- {{ data.asignacion.Vendedor }} ({{ data.asignacion.Ruta }}){% else %}por Vendedor{% endif %}{% endblock %}
+
+{% block extra_css %}
+<style>
+    .rr-toolbar {
+        background: #ffffff;
+        border: 1px solid #e2e8f0;
+        border-radius: 14px;
+        padding: 1rem 1.25rem;
+        box-shadow: 0 2px 10px -4px rgba(15, 23, 42, 0.06);
+    }
+
+    .rr-sheet {
+        background: #ffffff;
+        border: 1px solid #e2e8f0;
+        border-radius: 16px;
+        box-shadow: 0 8px 26px -10px rgba(15, 23, 42, 0.08);
+        padding: 1.5rem 1.75rem;
+    }
+
+    .rr-banner {
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+        border-radius: 14px;
+        padding: 1rem 1.25rem;
+    }
+
+    .rr-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.35rem;
+        padding: 0.3rem 0.75rem;
+        border-radius: 999px;
+        font-size: 0.78rem;
+        font-weight: 700;
+    }
+
+    .rr-pill.pill-success { background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; }
+    .rr-pill.pill-danger { background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; }
+    .rr-pill.pill-warning { background: #fffbeb; color: #b45309; border: 1px solid #fde68a; }
+    .rr-pill.pill-info { background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; }
+    .rr-pill.pill-secondary { background: #f1f5f9; color: #334155; border: 1px solid #cbd5e1; }
+
+    .rr-kpi {
+        background: #ffffff;
+        border: 1px solid #e2e8f0;
+        border-radius: 14px;
+        padding: 1rem 1.15rem;
+        height: 100%;
+    }
+
+    .rr-kpi-label {
+        font-size: 0.72rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: #64748b;
+    }
+
+    .rr-kpi-value {
+        font-size: 1.5rem;
+        font-weight: 800;
+        letter-spacing: -0.02em;
+        line-height: 1.2;
+    }
+
+    .rr-cuadre-box {
+        background: #f8fafc;
+        border: 1px solid #cbd5e1;
+        border-radius: 14px;
+        padding: 1.1rem 1.25rem;
+    }
+
+    .rr-cuadre-step {
+        background: #ffffff;
+        border: 1px solid #e2e8f0;
+        border-radius: 10px;
+        padding: 0.65rem 0.85rem;
+        height: 100%;
+    }
+
+    .rr-tabs {
+        border-bottom: 2px solid #e2e8f0;
+        gap: 0.25rem;
+    }
+
+    .rr-tabs .nav-link {
+        border: none;
+        border-bottom: 2px solid transparent;
+        margin-bottom: -2px;
+        color: #475569;
+        font-weight: 600;
+        font-size: 0.88rem;
+        padding: 0.6rem 1rem;
+        border-radius: 8px 8px 0 0;
+    }
+
+    .rr-tabs .nav-link:hover {
+        color: #0f172a;
+        background: #f8fafc;
+    }
+
+    .rr-tabs .nav-link.active {
+        color: #2c5e2e;
+        border-bottom-color: #2c5e2e;
+        background: #f0fdf4;
+    }
+
+    .rr-table-wrap {
+        border: 1px solid #e2e8f0;
+        border-radius: 12px;
+        overflow: hidden;
+    }
+
+    .rr-table {
+        margin-bottom: 0;
+    }
+
+    .rr-table thead th {
+        background: #f8fafc;
+        color: #475569;
+        font-size: 0.74rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        border-bottom: 1px solid #e2e8f0;
+        padding: 0.65rem 0.8rem;
+        white-space: nowrap;
+    }
+
+    .rr-table tbody td {
+        padding: 0.65rem 0.8rem;
+        font-size: 0.86rem;
+        color: #1e293b;
+        border-bottom: 1px solid #f1f5f9;
+        vertical-align: middle;
+    }
+
+    .rr-table tbody tr:last-child td {
+        border-bottom: none;
+    }
+
+    .rr-table tfoot th {
+        background: #f8fafc;
+        color: #0f172a;
+        border-top: 2px solid #cbd5e1;
+        padding: 0.7rem 0.8rem;
+        font-size: 0.88rem;
+    }
+
+    /* Cuando se activa "Ver todo" o al imprimir, mostrar todas las pestañas */
+    .show-all-panels .tab-pane {
+        display: block !important;
+        opacity: 1 !important;
+        margin-bottom: 1.5rem;
+    }
+
+    .show-all-panels .rr-print-section-title {
+        display: flex !important;
+    }
+
+    @media print {
+        @page {
+            size: letter portrait;
+            margin: 11mm;
+        }
+        .no-print, header, footer, .sidebar, nav, .pwa-install-banner {
+            display: none !important;
+        }
+        .container-fluid {
+            padding: 0 !important;
+        }
+        .rr-sheet {
+            border: none !important;
+            box-shadow: none !important;
+            padding: 0 !important;
+        }
+        .tab-pane {
+            display: block !important;
+            opacity: 1 !important;
+            margin-bottom: 1rem;
+        }
+        .rr-print-section-title {
+            display: flex !important;
+        }
+        .rr-kpi, .rr-cuadre-box, .rr-banner, tr {
+            page-break-inside: avoid;
+            -webkit-print-color-adjust: exact;
+            print-color-adjust: exact;
+        }
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="container-fluid px-3 px-lg-4 py-3">
+
+    <!-- Barra Superior de Selección (Vendedor + Ruta Anterior / Historial) -->
+    <div class="rr-toolbar mb-3 no-print">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+            <div class="d-flex align-items-center gap-2">
+                <a href="{{ url_for('admin.admin_monitoreo_vendedores') }}"
+                    class="btn btn-light border btn-sm rounded-3 px-2.5 py-1.5 text-dark fw-semibold"
+                    title="Ir a Monitoreo en Vivo">
+                    <i class="bi bi-arrow-left"></i>
+                </a>
+                <div>
+                    <h5 class="fw-bold text-dark mb-0">
+                        <i class="bi bi-clipboard-data text-success me-2"></i>Resumen Completo de Rutas por Vendedor
+                    </h5>
+                    <div class="text-muted" style="font-size: 0.78rem;">
+                        Selecciona un vendedor para revisar automáticamente su ruta anterior o cualquier jornada pasada
+                    </div>
+                </div>
+            </div>
+
+            {% if data %}
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <button type="button" id="btnVerTodo" onclick="toggleVerTodo()"
+                    class="btn btn-outline-secondary btn-sm rounded-3 px-3 py-1.5 fw-semibold">
+                    <i class="bi bi-layout-text-window-reverse me-1"></i>Ver todo junto
+                </button>
+                <button type="button" onclick="window.print()"
+                    class="btn btn-dark btn-sm rounded-3 px-3 py-1.5 fw-semibold">
+                    <i class="bi bi-printer me-1"></i>Imprimir
+                </button>
+                <a href="{{ url_for('admin.admin_resumen_asignacion_ruta_pdf', id_asignacion=data.asignacion.ID_Asignacion) }}"
+                    class="btn btn-danger btn-sm rounded-3 px-3 py-1.5 fw-semibold">
+                    <i class="bi bi-file-earmark-pdf-fill me-1"></i>Descargar PDF
+                </a>
+            </div>
+            {% endif %}
+        </div>
+
+        <form method="GET" action="{{ url_for('admin.admin_resumen_ruta_vendedor') }}" id="formFiltroRuta" class="row g-2 align-items-end pt-2 border-top">
+            <div class="col-md-4 col-sm-6">
+                <label for="selectVendedor" class="form-label small fw-bold text-muted mb-1">
+                    <i class="bi bi-person-badge me-1"></i>Vendedor
+                </label>
+                <select id="selectVendedor" name="vendedor_id" class="form-select form-select-sm"
+                    onchange="document.getElementById('selectAsignacion') && (document.getElementById('selectAsignacion').value = ''); this.form.submit();">
+                    <option value="">-- Seleccione un vendedor --</option>
+                    {% for v in vendedores %}
+                    <option value="{{ v.ID_Usuario }}" {% if vendedor_id == v.ID_Usuario %}selected{% endif %}>
+                        {{ v.NombreUsuario }}
+                    </option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <div class="col-md-6 col-sm-6">
+                <label for="selectAsignacion" class="form-label small fw-bold text-muted mb-1">
+                    <i class="bi bi-signpost-split me-1"></i>Ruta / Jornada
+                </label>
+                <select id="selectAsignacion" name="asignacion_id" class="form-select form-select-sm"
+                    {% if not historial_rutas %}disabled{% endif %} onchange="this.form.submit();">
+                    {% if not vendedor_id %}
+                    <option value="">Primero seleccione un vendedor...</option>
+                    {% elif not historial_rutas %}
+                    <option value="">Este vendedor no tiene rutas registradas</option>
+                    {% else %}
+                    {% for hr in historial_rutas %}
+                    <option value="{{ hr.ID_Asignacion }}" {% if asignacion_id == hr.ID_Asignacion %}selected{% endif %}>
+                        #{{ hr.ID_Asignacion }} &middot; {{ hr.Nombre_Ruta }} &middot; {{ hr.Fecha_Asignacion_fmt }}
+                        {% if hr.ID_Asignacion == ruta_anterior_id %}[Ruta Anterior]{% elif hr.Estado == 'Activa' %}[Activa]{% else %}[{{ hr.Estado }}]{% endif %}
+                    </option>
+                    {% endfor %}
+                    {% endif %}
+                </select>
+            </div>
+
+            <div class="col-md-2 col-12 d-flex gap-2">
+                {% if ruta_anterior_id and asignacion_id != ruta_anterior_id %}
+                <a href="{{ url_for('admin.admin_resumen_ruta_vendedor', vendedor_id=vendedor_id, asignacion_id=ruta_anterior_id) }}"
+                    class="btn btn-outline-success btn-sm w-100 fw-semibold">
+                    <i class="bi bi-clock-history me-1"></i>Ruta Anterior
+                </a>
+                {% else %}
+                <button type="submit" class="btn btn-primary btn-sm w-100 fw-semibold">
+                    <i class="bi bi-search me-1"></i>Consultar
+                </button>
+                {% endif %}
+            </div>
+        </form>
+    </div>
+
+    {% if data %}
+    {% set asig = data.asignacion %}
+    {% set res = data.resumen %}
+
+    <!-- HOJA DE RESUMEN COMPLETO DE LA RUTA -->
+    <div class="rr-sheet" id="hojaResumenRuta">
+
+        <!-- 1. Cabecera de la Jornada -->
+        <div class="rr-banner mb-4 d-flex flex-wrap justify-content-between align-items-center gap-3">
+            <div>
+                <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+                    <span class="badge bg-dark font-monospace">Ruta #{{ asig.ID_Asignacion }}</span>
+                    {% if asignacion_id == ruta_anterior_id %}
+                    <span class="rr-pill pill-info"><i class="bi bi-clock-history"></i> Última Ruta Finalizada (Anterior)</span>
+                    {% endif %}
+                    {% if asig.Estado == 'Activa' %}
+                    <span class="rr-pill pill-success"><i class="bi bi-play-circle-fill"></i> En Curso</span>
+                    {% elif asig.Estado == 'Finalizada' %}
+                    <span class="rr-pill pill-secondary"><i class="bi bi-flag-fill"></i> Finalizada</span>
+                    {% else %}
+                    <span class="rr-pill pill-warning">{{ asig.Estado }}</span>
+                    {% endif %}
+                    <span class="rr-pill pill-{{ res.color_validacion }}">
+                        <i class="bi bi-cash-stack"></i> Caja: {{ res.estado_validacion }}
+                    </span>
+                </div>
+                <h4 class="fw-bold text-dark mb-1">{{ asig.Vendedor }} &mdash; {{ asig.Ruta }}</h4>
+                <div class="small text-muted d-flex flex-wrap gap-3">
+                    <span><i class="bi bi-calendar-event me-1"></i><strong>Fecha:</strong> {{ asig.Fecha_Asignacion_fmt }}{% if asig.Fecha_Finalizacion_fmt and asig.Fecha_Finalizacion_fmt != asig.Fecha_Asignacion_fmt %} al {{ asig.Fecha_Finalizacion_fmt }}{% endif %}</span>
+                    <span><i class="bi bi-clock me-1"></i><strong>Horario:</strong> {{ asig.Hora_Inicio_fmt or 'Sin inicio' }} &ndash; {{ asig.Hora_Fin_fmt or 'En curso' }}</span>
+                    <span><i class="bi bi-truck me-1"></i><strong>Vehículo:</strong> {% if asig.Placa %}{{ asig.Placa }} ({{ asig.Marca or '' }} {{ asig.Modelo or '' }}){% else %}Sin vehículo{% endif %}</span>
+                    <span><i class="bi bi-person-check me-1"></i><strong>Asignó:</strong> {{ asig.Asignado_Por or 'Sistema' }}</span>
+                </div>
+            </div>
+            <div class="text-md-end small text-muted">
+                <div><strong>Emitido:</strong> {{ data.fecha_emision }}</div>
+                <div class="fw-semibold text-dark">{{ asig.Nombre_Empresa or 'FERDEL' }}</div>
+            </div>
+        </div>
+
+        <!-- 2. 4 Tarjetas KPI Principales -->
+        <div class="row g-3 mb-4">
+            <div class="col-md-3 col-sm-6">
+                <div class="rr-kpi border-start border-4 border-primary">
+                    <div class="rr-kpi-label">Ventas Totales</div>
+                    <div class="rr-kpi-value font-monospace text-dark mt-1">
+                        C$ {{ "{:,.2f}".format(res.total_ventas) }}
+                    </div>
+                    <div class="small text-muted mt-1">
+                        <strong>{{ res.total_facturas }}</strong> factura{{ 's' if res.total_facturas != 1 else '' }}
+                        &middot; Contado: <span class="font-monospace text-dark">C$ {{ "{:,.2f}".format(res.ventas_contado) }}</span>
+                        <br>Crédito: <span class="font-monospace text-dark">C$ {{ "{:,.2f}".format(res.ventas_credito) }}</span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="col-md-3 col-sm-6">
+                <div class="rr-kpi border-start border-4 border-success">
+                    <div class="rr-kpi-label">Abonos Cobrados</div>
+                    <div class="rr-kpi-value font-monospace text-success mt-1">
+                        C$ {{ "{:,.2f}".format(res.abonos_monto) }}
+                    </div>
+                    <div class="small text-muted mt-1">
+                        <strong>{{ res.total_abonos_count }}</strong> cobro{{ 's' if res.total_abonos_count != 1 else '' }}
+                        &middot; Efectivo: <span class="font-monospace text-dark">C$ {{ "{:,.2f}".format(res.abonos_efectivo) }}</span>
+                        {% if res.abonos_otros > 0.01 %}
+                        <br>Otros métodos: <span class="font-monospace text-dark">C$ {{ "{:,.2f}".format(res.abonos_otros) }}</span>
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+
+            <div class="col-md-3 col-sm-6">
+                <div class="rr-kpi border-start border-4 border-warning">
+                    <div class="rr-kpi-label">Gastos de Ruta</div>
+                    <div class="rr-kpi-value font-monospace text-danger mt-1">
+                        C$ {{ "{:,.2f}".format(res.gastos_monto) }}
+                    </div>
+                    <div class="small text-muted mt-1">
+                        <strong>{{ res.gastos_count }}</strong> gasto{{ 's' if res.gastos_count != 1 else '' }} en efectivo
+                        {% if res.combustible_monto > 0.01 %}
+                        <br>Combustible convenio: <span class="font-monospace text-dark">C$ {{ "{:,.2f}".format(res.combustible_monto) }}</span>
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+
+            <div class="col-md-3 col-sm-6">
+                <div class="rr-kpi border-start border-4 border-{{ res.color_validacion }}">
+                    <div class="rr-kpi-label">Efectivo Esperado / Entregado</div>
+                    <div class="rr-kpi-value font-monospace text-dark mt-1">
+                        C$ {{ "{:,.2f}".format(res.efectivo_esperado) }}
+                    </div>
+                    <div class="small mt-1">
+                        {% if res.caja_cerrada %}
+                        Entregado: <strong class="font-monospace">C$ {{ "{:,.2f}".format(res.cierre) }}</strong>
+                        <div class="fw-semibold text-{{ res.color_validacion }}">{{ res.mensaje_validacion }}</div>
+                        {% else %}
+                        <span class="text-warning fw-semibold">{{ res.mensaje_validacion }}</span>
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 3. Bloque Visual de Cuadre de Caja Física (Efectivo) -->
+        <div class="rr-cuadre-box mb-4">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                <h6 class="fw-bold text-dark mb-0">
+                    <i class="bi bi-calculator text-success me-2"></i>Cuadre de Caja Física (Efectivo de la Ruta)
+                </h6>
+                <span class="small text-muted">
+                    Solo incluye ingresos y egresos en <strong>efectivo</strong> (crédito, transferencias y combustible por convenio se registran aparte)
+                </span>
+            </div>
+            <div class="row g-2 align-items-stretch">
+                <div class="col-6 col-md-2">
+                    <div class="rr-cuadre-step">
+                        <div class="text-muted" style="font-size: 0.72rem;">Apertura (+)</div>
+                        <div class="font-monospace fw-bold text-dark">C$ {{ "{:,.2f}".format(res.apertura) }}</div>
+                    </div>
+                </div>
+                <div class="col-6 col-md-2">
+                    <div class="rr-cuadre-step">
+                        <div class="text-muted" style="font-size: 0.72rem;">Contado Efec. (+)</div>
+                        <div class="font-monospace fw-bold text-success">+ C$ {{ "{:,.2f}".format(res.ventas_contado_efectivo) }}</div>
+                    </div>
+                </div>
+                <div class="col-6 col-md-2">
+                    <div class="rr-cuadre-step">
+                        <div class="text-muted" style="font-size: 0.72rem;">Abonos Efec. (+)</div>
+                        <div class="font-monospace fw-bold text-success">+ C$ {{ "{:,.2f}".format(res.abonos_efectivo) }}</div>
+                    </div>
+                </div>
+                <div class="col-6 col-md-2">
+                    <div class="rr-cuadre-step">
+                        <div class="text-muted" style="font-size: 0.72rem;">Gastos Efec. (&minus;)</div>
+                        <div class="font-monospace fw-bold text-danger">&minus; C$ {{ "{:,.2f}".format(res.gastos_monto) }}</div>
+                    </div>
+                </div>
+                <div class="col-6 col-md-2">
+                    <div class="rr-cuadre-step border-dark bg-white">
+                        <div class="text-muted fw-bold" style="font-size: 0.72rem;">Esperado (=)</div>
+                        <div class="font-monospace fw-bold text-dark">C$ {{ "{:,.2f}".format(res.efectivo_esperado) }}</div>
+                    </div>
+                </div>
+                <div class="col-6 col-md-2">
+                    <div class="rr-cuadre-step border-{{ res.color_validacion }}">
+                        <div class="text-muted fw-bold" style="font-size: 0.72rem;">Entregado / Dif.</div>
+                        {% if res.caja_cerrada %}
+                        <div class="font-monospace fw-bold text-{{ res.color_validacion }}">C$ {{ "{:,.2f}".format(res.cierre) }}</div>
+                        <div class="font-monospace" style="font-size: 0.72rem;">
+                            Dif: {% if res.diferencia > 0 %}+{% endif %}C$ {{ "{:,.2f}".format(res.diferencia) }}
+                        </div>
+                        {% else %}
+                        <div class="small fw-semibold text-warning">Sin arqueo</div>
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 4. Pestañas de Detalle Completo -->
+        <ul class="nav rr-tabs mb-3 no-print" id="tabsResumenRuta" role="tablist">
+            <li class="nav-item" role="presentation">
+                <button class="nav-link active" id="tab-carga-btn" data-bs-toggle="tab" data-bs-target="#pane-carga" type="button" role="tab">
+                    <i class="bi bi-truck-flatbed me-1"></i>Carga Inicial
+                    <span class="badge bg-light text-dark border ms-1">{{ data.carga_inicial_productos|length }}</span>
+                </button>
+            </li>
+            <li class="nav-item" role="presentation">
+                <button class="nav-link" id="tab-ventas-btn" data-bs-toggle="tab" data-bs-target="#pane-ventas" type="button" role="tab">
+                    <i class="bi bi-receipt me-1"></i>Facturas / Ventas
+                    <span class="badge bg-light text-dark border ms-1">{{ data.ventas|length }}</span>
+                </button>
+            </li>
+            <li class="nav-item" role="presentation">
+                <button class="nav-link" id="tab-abonos-btn" data-bs-toggle="tab" data-bs-target="#pane-abonos" type="button" role="tab">
+                    <i class="bi bi-cash-coin me-1"></i>Abonos Cobrados
+                    <span class="badge bg-light text-dark border ms-1">{{ data.abonos|length }}</span>
+                </button>
+            </li>
+            <li class="nav-item" role="presentation">
+                <button class="nav-link" id="tab-productos-btn" data-bs-toggle="tab" data-bs-target="#pane-productos" type="button" role="tab">
+                    <i class="bi bi-box-seam me-1"></i>Productos Vendidos
+                    <span class="badge bg-light text-dark border ms-1">{{ data.productos_vendidos|length }}</span>
+                </button>
+            </li>
+            <li class="nav-item" role="presentation">
+                <button class="nav-link" id="tab-gastos-btn" data-bs-toggle="tab" data-bs-target="#pane-gastos" type="button" role="tab">
+                    <i class="bi bi-wallet2 me-1"></i>Gastos y Caja
+                    <span class="badge bg-light text-dark border ms-1">{{ data.gastos|length + data.cargas_combustible|length }}</span>
+                </button>
+            </li>
+            <li class="nav-item" role="presentation">
+                <button class="nav-link" id="tab-novedades-btn" data-bs-toggle="tab" data-bs-target="#pane-novedades" type="button" role="tab">
+                    <i class="bi bi-arrow-left-right me-1"></i>Inventario y Novedades
+                    {% if res.total_novedades > 0 or data.inventario_restante %}
+                    <span class="badge bg-warning bg-opacity-25 text-dark ms-1">{{ res.total_novedades + data.inventario_restante|length }}</span>
+                    {% endif %}
+                </button>
+            </li>
+        </ul>
+
+        <div class="tab-content" id="contenedorPanesRuta">
+
+            <!-- PESTAÑA 0: CARGA INICIAL REGISTRADA -->
+            <div class="tab-pane fade show active" id="pane-carga" role="tabpanel">
+                <h6 class="fw-bold text-dark mb-2 d-none rr-print-section-title align-items-center gap-2">
+                    <i class="bi bi-truck-flatbed text-primary"></i> Carga Inicial Registrada ({{ data.carga_inicial_productos|length }} producto{{ 's' if data.carga_inicial_productos|length != 1 else '' }})
+                </h6>
+                {% if data.carga_inicial_productos %}
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                    <div class="small text-muted">
+                        Consolidado de <strong>{{ res.carga_docs_count }}</strong> carga{{ 's' if res.carga_docs_count != 1 else '' }} registrada{{ 's' if res.carga_docs_count != 1 else '' }} comparando <strong>Carga Inicial vs. Vendido vs. Restante</strong>
+                    </div>
+                    <div class="small fw-semibold text-dark">
+                        Valor ref. de carga: <span class="font-monospace text-primary">C$ {{ "{:,.2f}".format(res.carga_total_monto or 0) }}</span>
+                    </div>
+                </div>
+
+                <div class="rr-table-wrap mb-4">
+                    <div class="table-responsive">
+                        <table class="table rr-table">
+                            <thead>
+                                <tr>
+                                    <th>Código</th>
+                                    <th>Producto</th>
+                                    <th class="text-end">Carga Inicial</th>
+                                    <th class="text-end">Vendido</th>
+                                    <th class="text-end">Restante en Vehículo</th>
+                                    <th class="text-center">Unidad</th>
+                                    <th class="text-end">Valor Carga</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for cp in data.carga_inicial_productos %}
+                                <tr>
+                                    <td class="font-monospace small text-muted">{{ cp.COD_Producto }}</td>
+                                    <td>
+                                        <div class="fw-semibold text-dark">{{ cp.Producto }}</div>
+                                        {% if cp.Cant_Cargas > 1 %}
+                                        <div class="text-muted" style="font-size: 0.72rem;">En {{ cp.Cant_Cargas }} registros de carga</div>
+                                        {% endif %}
+                                    </td>
+                                    <td class="text-end font-monospace fw-bold text-primary">{{ cp.Cantidad_Cargada_Texto }}</td>
+                                    <td class="text-end font-monospace fw-semibold text-success">{{ cp.Cantidad_Vendida_Texto }}</td>
+                                    <td class="text-end font-monospace fw-semibold {% if cp.Cantidad_Restante > 0 %}text-dark{% else %}text-muted{% endif %}">
+                                        {{ cp.Cantidad_Restante_Texto }}
+                                    </td>
+                                    <td class="text-center small text-muted">{{ cp.Unidad }}</td>
+                                    <td class="text-end font-monospace text-dark">C$ {{ "{:,.2f}".format(cp.Subtotal_Cargado or 0) }}</td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                            <tfoot>
+                                <tr>
+                                    <th colspan="6">
+                                        Total Carga Inicial ({{ data.carga_inicial_productos|length }} producto{{ 's' if data.carga_inicial_productos|length != 1 else '' }})
+                                    </th>
+                                    <th class="text-end font-monospace text-primary">C$ {{ "{:,.2f}".format(res.carga_total_monto or 0) }}</th>
+                                </tr>
+                            </tfoot>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- Desglose por Documento de Carga -->
+                {% if data.cargas_registradas %}
+                <div class="fw-bold small text-uppercase text-muted mb-2">
+                    <i class="bi bi-journal-check me-1"></i>Detalle por Documento de Carga ({{ data.cargas_registradas|length }})
+                </div>
+                <div class="rr-table-wrap">
+                    <div class="table-responsive">
+                        <table class="table rr-table">
+                            <thead>
+                                <tr>
+                                    <th>Fecha / Hora</th>
+                                    <th>N° Documento</th>
+                                    <th>Origen</th>
+                                    <th>Registrado por</th>
+                                    <th>Productos Cargados</th>
+                                    <th class="text-end">Valor Ref.</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for cd in data.cargas_registradas %}
+                                <tr>
+                                    <td class="font-monospace small text-muted text-nowrap">
+                                        {{ cd.Fecha_Movimiento.strftime('%d/%m/%Y %H:%M') if cd.Fecha_Movimiento else '-' }}
+                                    </td>
+                                    <td class="font-monospace fw-bold text-dark text-nowrap">{{ cd.Documento_Numero }}</td>
+                                    <td class="small">
+                                        <span class="badge bg-primary bg-opacity-10 text-primary border border-primary">{{ cd.Tipo_Origen }}</span>
+                                    </td>
+                                    <td class="small text-dark">{{ cd.Registrado_Por }}</td>
+                                    <td class="small">
+                                        {% for it in cd['items'] %}
+                                        <span class="badge bg-light text-dark border fw-normal me-1 mb-1">
+                                            <strong>{{ it.Cantidad_Texto }} {{ it.Unidad }}</strong> &middot; {{ it.Producto }}
+                                        </span>
+                                        {% endfor %}
+                                    </td>
+                                    <td class="text-end font-monospace fw-semibold text-nowrap">C$ {{ "{:,.2f}".format(cd.Total_Subtotal or 0) }}</td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+                {% endif %}
+                {% else %}
+                <div class="rounded-3 border bg-light p-3 text-muted small">
+                    No se registraron movimientos de carga inicial o entradas de inventario para esta asignación de ruta.
+                </div>
+                {% endif %}
+            </div>
+
+            <!-- PESTAÑA 1: FACTURAS / VENTAS -->
+            <div class="tab-pane fade" id="pane-ventas" role="tabpanel">
+                <h6 class="fw-bold text-dark mb-2 d-none rr-print-section-title align-items-center gap-2">
+                    <i class="bi bi-receipt text-primary"></i> Facturas / Ventas Realizadas ({{ data.ventas|length }})
+                </h6>
+                {% if data.ventas %}
+                <div class="rr-table-wrap">
+                    <div class="table-responsive">
+                        <table class="table rr-table">
+                            <thead>
+                                <tr>
+                                    <th>N° Factura</th>
+                                    <th>Fecha / Hora</th>
+                                    <th>Cliente</th>
+                                    <th class="text-center">Tipo</th>
+                                    <th>Método de Pago</th>
+                                    <th class="text-end">Total</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for v in data.ventas %}
+                                <tr>
+                                    <td class="font-monospace fw-bold text-dark">FAC-R{{ v.ID_FacturaRuta }}</td>
+                                    <td class="font-monospace small text-muted text-nowrap">
+                                        {{ v.Fecha.strftime('%d/%m/%Y %H:%M') if v.Fecha else '-' }}
+                                    </td>
+                                    <td>
+                                        <div class="fw-semibold text-dark">{{ v.Cliente }}</div>
+                                        {% if v.Observacion %}
+                                        <div class="text-muted" style="font-size: 0.74rem;">{{ v.Observacion }}</div>
+                                        {% endif %}
+                                    </td>
+                                    <td class="text-center">
+                                        {% if v.Es_Contado %}
+                                        <span class="badge bg-success bg-opacity-10 text-success border border-success">Contado</span>
+                                        {% else %}
+                                        <span class="badge bg-warning bg-opacity-10 text-warning border border-warning">Crédito</span>
+                                        {% endif %}
+                                    </td>
+                                    <td class="small">{{ v.MetodoPago }}</td>
+                                    <td class="text-end font-monospace fw-bold text-dark">C$ {{ "{:,.2f}".format(v.Total) }}</td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                            <tfoot>
+                                <tr>
+                                    <th colspan="5">
+                                        Total Ventas ({{ data.ventas|length }} factura{{ 's' if data.ventas|length != 1 else '' }}) &mdash;
+                                        Contado: C$ {{ "{:,.2f}".format(res.ventas_contado) }} | Crédito: C$ {{ "{:,.2f}".format(res.ventas_credito) }}
+                                    </th>
+                                    <th class="text-end font-monospace text-primary">C$ {{ "{:,.2f}".format(res.total_ventas) }}</th>
+                                </tr>
+                            </tfoot>
+                        </table>
+                    </div>
+                </div>
+                {% else %}
+                <div class="rounded-3 border bg-light p-3 text-muted small">
+                    No se registraron facturas de venta en esta ruta.
+                </div>
+                {% endif %}
+            </div>
+
+            <!-- PESTAÑA 2: ABONOS COBRADOS -->
+            <div class="tab-pane fade" id="pane-abonos" role="tabpanel">
+                <h6 class="fw-bold text-dark mb-2 d-none rr-print-section-title align-items-center gap-2">
+                    <i class="bi bi-cash-coin text-success"></i> Abonos Cobrados en Ruta ({{ data.abonos|length }})
+                </h6>
+                {% if data.abonos %}
+                <div class="rr-table-wrap">
+                    <div class="table-responsive">
+                        <table class="table rr-table">
+                            <thead>
+                                <tr>
+                                    <th>Fecha / Hora</th>
+                                    <th>Cliente</th>
+                                    <th>Facturas Aplicadas</th>
+                                    <th>Método de Pago</th>
+                                    <th class="text-end">Monto Cobrado</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for a in data.abonos %}
+                                <tr>
+                                    <td class="font-monospace small text-muted text-nowrap">
+                                        {{ a.Fecha.strftime('%d/%m/%Y %H:%M') if a.Fecha else '-' }}
+                                    </td>
+                                    <td class="fw-semibold text-dark">{{ a.Cliente }}</td>
+                                    <td class="font-monospace small">{{ a.Num_Documento }}</td>
+                                    <td class="small">
+                                        <span class="badge bg-light text-dark border fw-normal">{{ a.MetodoPago }}</span>
+                                    </td>
+                                    <td class="text-end font-monospace text-success fw-bold">+ C$ {{ "{:,.2f}".format(a.Monto_Aplicado or 0) }}</td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                            <tfoot>
+                                <tr>
+                                    <th colspan="4">
+                                        Total Abonos Cobrados ({{ data.abonos|length }}) &mdash;
+                                        Efectivo: C$ {{ "{:,.2f}".format(res.abonos_efectivo) }} | Otros: C$ {{ "{:,.2f}".format(res.abonos_otros) }}
+                                    </th>
+                                    <th class="text-end font-monospace text-success">C$ {{ "{:,.2f}".format(res.abonos_monto) }}</th>
+                                </tr>
+                            </tfoot>
+                        </table>
+                    </div>
+                </div>
+                {% else %}
+                <div class="rounded-3 border bg-light p-3 text-muted small">
+                    No se cobraron abonos durante esta ruta.
+                </div>
+                {% endif %}
+            </div>
+
+            <!-- PESTAÑA 3: PRODUCTOS VENDIDOS -->
+            <div class="tab-pane fade" id="pane-productos" role="tabpanel">
+                <h6 class="fw-bold text-dark mb-2 d-none rr-print-section-title align-items-center gap-2">
+                    <i class="bi bi-box-seam text-success"></i> Resumen Consolidado de Productos Vendidos ({{ data.productos_vendidos|length }})
+                </h6>
+                {% if data.productos_vendidos %}
+                <div class="rr-table-wrap">
+                    <div class="table-responsive">
+                        <table class="table rr-table">
+                            <thead>
+                                <tr>
+                                    <th>Código</th>
+                                    <th>Producto</th>
+                                    <th class="text-end">Cantidad Vendida</th>
+                                    <th class="text-center">Unidad</th>
+                                    <th class="text-end">Total Vendido</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for pv in data.productos_vendidos %}
+                                <tr>
+                                    <td class="font-monospace small text-muted">{{ pv.COD_Producto or '-' }}</td>
+                                    <td class="fw-semibold text-dark">{{ pv.Producto }}</td>
+                                    <td class="text-end font-monospace fw-bold text-dark">{{ pv.Cantidad_Texto }}</td>
+                                    <td class="text-center small text-muted">{{ pv.Unidad }}</td>
+                                    <td class="text-end font-monospace fw-semibold text-dark">C$ {{ "{:,.2f}".format(pv.Monto_Vendido) }}</td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                            <tfoot>
+                                <tr>
+                                    <th colspan="4">Total en {{ data.productos_vendidos|length }} producto{{ 's' if data.productos_vendidos|length != 1 else '' }}</th>
+                                    <th class="text-end font-monospace text-primary">C$ {{ "{:,.2f}".format(res.total_ventas) }}</th>
+                                </tr>
+                            </tfoot>
+                        </table>
+                    </div>
+                </div>
+                {% else %}
+                <div class="rounded-3 border bg-light p-3 text-muted small">
+                    No hay productos vendidos registrados en esta ruta.
+                </div>
+                {% endif %}
+            </div>
+
+            <!-- PESTAÑA 4: GASTOS Y MOVIMIENTOS DE CAJA -->
+            <div class="tab-pane fade" id="pane-gastos" role="tabpanel">
+                <h6 class="fw-bold text-dark mb-2 d-none rr-print-section-title align-items-center gap-2">
+                    <i class="bi bi-wallet2 text-warning"></i> Gastos y Movimientos de Caja
+                </h6>
+
+                <div class="row g-3">
+                    <div class="col-lg-6">
+                        <div class="fw-bold small text-uppercase text-muted mb-2">Gastos en Efectivo y Combustible Convenio</div>
+                        {% if data.gastos or data.cargas_combustible %}
+                        <div class="rr-table-wrap">
+                            <div class="table-responsive">
+                                <table class="table rr-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Fecha / Hora</th>
+                                            <th>Tipo</th>
+                                            <th>Concepto</th>
+                                            <th class="text-end">Monto</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {% for g in data.gastos %}
+                                        <tr>
+                                            <td class="font-monospace small text-muted text-nowrap">
+                                                {{ g.Fecha.strftime('%d/%m/%Y %H:%M') if g.Fecha else '-' }}
+                                            </td>
+                                            <td><span class="badge bg-danger bg-opacity-10 text-danger border border-danger">Caja Efec.</span></td>
+                                            <td class="small">{{ g.Concepto }}</td>
+                                            <td class="text-end font-monospace text-danger fw-bold">C$ {{ "{:,.2f}".format(g.Monto) }}</td>
+                                        </tr>
+                                        {% endfor %}
+                                        {% for cc in data.cargas_combustible %}
+                                        <tr>
+                                            <td class="font-monospace small text-muted text-nowrap">
+                                                {{ (cc.Fecha_Registro or cc.Fecha).strftime('%d/%m/%Y %H:%M') if (cc.Fecha_Registro or cc.Fecha) else '-' }}
+                                            </td>
+                                            <td><span class="badge bg-info bg-opacity-10 text-info border border-info">Convenio</span></td>
+                                            <td class="small">
+                                                Combustible{% if cc.Kilometraje %} (Km {{ cc.Kilometraje }}){% endif %} &mdash; {{ cc.Gasolinera }}
+                                            </td>
+                                            <td class="text-end font-monospace fw-semibold text-dark">C$ {{ "{:,.2f}".format(cc.Monto) }}</td>
+                                        </tr>
+                                        {% endfor %}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                        {% else %}
+                        <div class="rounded-3 border bg-light p-3 text-muted small">Sin gastos ni combustible registrados en esta ruta.</div>
+                        {% endif %}
+                    </div>
+
+                    <div class="col-lg-6">
+                        <div class="fw-bold small text-uppercase text-muted mb-2">Bitácora de Caja de la Ruta ({{ data.movimientos_caja|length }})</div>
+                        {% if data.movimientos_caja %}
+                        <div class="rr-table-wrap">
+                            <div class="table-responsive">
+                                <table class="table rr-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Hora</th>
+                                            <th>Tipo</th>
+                                            <th>Concepto</th>
+                                            <th class="text-end">Monto</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {% for mc in data.movimientos_caja %}
+                                        <tr>
+                                            <td class="font-monospace small text-muted text-nowrap">
+                                                {{ mc.Fecha.strftime('%d/%m %H:%M') if mc.Fecha else '-' }}
+                                            </td>
+                                            <td><span class="badge bg-light text-dark border">{{ mc.Tipo }}</span></td>
+                                            <td class="small">{{ mc.Concepto or '-' }}</td>
+                                            <td class="text-end font-monospace fw-semibold {% if mc.Tipo == 'GASTO' %}text-danger{% elif mc.Tipo in ('VENTA', 'ABONO') %}text-success{% else %}text-dark{% endif %}">
+                                                C$ {{ "{:,.2f}".format(mc.Monto) }}
+                                            </td>
+                                        </tr>
+                                        {% endfor %}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                        {% else %}
+                        <div class="rounded-3 border bg-light p-3 text-muted small">No se registraron movimientos de caja en esta ruta.</div>
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+
+            <!-- PESTAÑA 5: INVENTARIO Y NOVEDADES -->
+            <div class="tab-pane fade" id="pane-novedades" role="tabpanel">
+                <h6 class="fw-bold text-dark mb-2 d-none rr-print-section-title align-items-center gap-2">
+                    <i class="bi bi-arrow-left-right text-warning"></i> Inventario Restante y Novedades
+                </h6>
+
+                <div class="row g-3">
+                    <!-- Devoluciones y Mermas -->
+                    <div class="col-lg-6">
+                        <div class="fw-bold small text-uppercase text-muted mb-2">Devoluciones y Mermas ({{ data.devoluciones_mermas|length }})</div>
+                        {% if data.devoluciones_mermas %}
+                        <div class="rr-table-wrap">
+                            <table class="table rr-table">
+                                <thead>
+                                    <tr>
+                                        <th>Tipo</th>
+                                        <th>Producto</th>
+                                        <th class="text-end">Cantidad</th>
+                                        <th class="text-end">Subtotal</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {% for dm in data.devoluciones_mermas %}
+                                    <tr>
+                                        <td><span class="badge bg-warning bg-opacity-10 text-warning border border-warning">{{ dm.Tipo_Label }}</span></td>
+                                        <td class="small fw-semibold">{{ dm.Producto }}</td>
+                                        <td class="text-end font-monospace small">{{ dm.Cantidad_Texto }} {{ dm.Unidad }}</td>
+                                        <td class="text-end font-monospace small">C$ {{ "{:,.2f}".format(dm.Subtotal) }}</td>
+                                    </tr>
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
+                        {% else %}
+                        <div class="rounded-3 border bg-light p-3 text-muted small">Sin devoluciones ni mermas.</div>
+                        {% endif %}
+                    </div>
+
+                    <!-- Cambios a Clientes -->
+                    <div class="col-lg-6">
+                        <div class="fw-bold small text-uppercase text-muted mb-2">Cambios a Clientes ({{ data.cambios|length }})</div>
+                        {% if data.cambios %}
+                        <div class="rr-table-wrap">
+                            <table class="table rr-table">
+                                <thead>
+                                    <tr>
+                                        <th>Cliente</th>
+                                        <th>Producto</th>
+                                        <th class="text-end">Cantidad</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {% for ch in data.cambios %}
+                                    <tr>
+                                        <td class="small fw-semibold">{{ ch.Cliente }}</td>
+                                        <td class="small">{{ ch.Producto }}</td>
+                                        <td class="text-end font-monospace small">{{ ch.Cantidad_Texto }}</td>
+                                    </tr>
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
+                        {% else %}
+                        <div class="rounded-3 border bg-light p-3 text-muted small">Sin cambios registrados.</div>
+                        {% endif %}
+                    </div>
+
+                    <!-- Reclasificaciones -->
+                    <div class="col-lg-6">
+                        <div class="fw-bold small text-uppercase text-muted mb-2">Reclasificaciones ({{ data.reclasificaciones|length }})</div>
+                        {% if data.reclasificaciones %}
+                        <div class="rr-table-wrap">
+                            <table class="table rr-table">
+                                <thead>
+                                    <tr>
+                                        <th>Origen &rarr; Destino</th>
+                                        <th class="text-end">Cantidad</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {% for rc in data.reclasificaciones %}
+                                    <tr>
+                                        <td class="small">
+                                            <strong>{{ rc.Producto_Origen or '-' }}</strong> &rarr; <strong>{{ rc.Producto_Destino or '-' }}</strong>
+                                            {% if rc.Observacion %}<div class="text-muted" style="font-size: 0.72rem;">{{ rc.Observacion }}</div>{% endif %}
+                                        </td>
+                                        <td class="text-end font-monospace small">{{ rc.Cantidad_Texto or rc.Cantidad }}</td>
+                                    </tr>
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
+                        {% else %}
+                        <div class="rounded-3 border bg-light p-3 text-muted small">Sin reclasificaciones en esta ruta.</div>
+                        {% endif %}
+                    </div>
+
+                    <!-- Inventario Sobrante / En Vehículo -->
+                    <div class="col-lg-6">
+                        <div class="fw-bold small text-uppercase text-muted mb-2">Inventario Restante en Ruta ({{ data.inventario_restante|length }})</div>
+                        {% if data.inventario_restante %}
+                        <div class="rr-table-wrap">
+                            <table class="table rr-table">
+                                <thead>
+                                    <tr>
+                                        <th>Código</th>
+                                        <th>Producto</th>
+                                        <th class="text-end">Cantidad</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {% for inv in data.inventario_restante %}
+                                    <tr>
+                                        <td class="font-monospace small text-muted">{{ inv.COD_Producto or '-' }}</td>
+                                        <td class="small fw-semibold">{{ inv.Producto }}</td>
+                                        <td class="text-end font-monospace fw-bold">{{ inv.Cantidad_Texto }} {{ inv.Unidad }}</td>
+                                    </tr>
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
+                        {% else %}
+                        <div class="rounded-3 border bg-light p-3 text-muted small">Sin stock sobrante en el vehículo.</div>
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+
+        </div>
+
+        <!-- Pie de Firmas (visible al imprimir) -->
+        <div class="row mt-5 pt-3 text-center small text-muted">
+            <div class="col-6">
+                <div class="border-top mx-4 pt-2">Vendedor: {{ asig.Vendedor }}</div>
+            </div>
+            <div class="col-6">
+                <div class="border-top mx-4 pt-2">Revisión / Administración</div>
+            </div>
+        </div>
+    </div>
+
+    {% elif vendedor_id %}
+    <div class="rr-sheet text-center py-5">
+        <i class="bi bi-signpost text-muted" style="font-size: 3rem;"></i>
+        <h5 class="fw-bold text-dark mt-3">Sin rutas registradas para este vendedor</h5>
+        <p class="text-muted small mb-0">Este vendedor aún no cuenta con asignaciones de ruta en el sistema.</p>
+    </div>
+
+    {% else %}
+    <!-- Pantalla Inicial: Accesos rápidos a las últimas rutas finalizadas -->
+    <div class="rr-sheet">
+        <div class="d-flex justify-content-between align-items-center mb-3">
+            <div>
+                <h6 class="fw-bold text-dark mb-0">
+                    <i class="bi bi-clock-history text-success me-2"></i>Últimas Rutas Registradas
+                </h6>
+                <small class="text-muted">Selecciona un vendedor arriba o abre directamente cualquiera de las jornadas recientes</small>
+            </div>
+        </div>
+
+        {% if ultimas_rutas_globales %}
+        <div class="rr-table-wrap">
+            <div class="table-responsive">
+                <table class="table rr-table">
+                    <thead>
+                        <tr>
+                            <th>#Ruta</th>
+                            <th>Vendedor</th>
+                            <th>Ruta</th>
+                            <th>Vehículo</th>
+                            <th>Fecha</th>
+                            <th class="text-center">Estado</th>
+                            <th class="text-end">Acción</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for ur in ultimas_rutas_globales %}
+                        <tr>
+                            <td class="font-monospace fw-bold">#{{ ur.ID_Asignacion }}</td>
+                            <td class="fw-semibold text-dark">{{ ur.Vendedor }}</td>
+                            <td>{{ ur.Nombre_Ruta }}</td>
+                            <td class="small text-muted">{{ ur.Placa or 'Sin vehículo' }}</td>
+                            <td class="font-monospace small">{{ ur.Fecha_Asignacion_fmt }}</td>
+                            <td class="text-center">
+                                {% if ur.Estado == 'Finalizada' %}
+                                <span class="rr-pill pill-secondary">Finalizada</span>
+                                {% elif ur.Estado == 'Activa' %}
+                                <span class="rr-pill pill-success">Activa</span>
+                                {% else %}
+                                <span class="rr-pill pill-warning">{{ ur.Estado }}</span>
+                                {% endif %}
+                            </td>
+                            <td class="text-end">
+                                <a href="{{ url_for('admin.admin_resumen_ruta_vendedor', vendedor_id=ur.ID_Usuario, asignacion_id=ur.ID_Asignacion) }}"
+                                    class="btn btn-outline-success btn-sm rounded-3 fw-semibold">
+                                    <i class="bi bi-eye me-1"></i>Ver Resumen
+                                </a>
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+        {% else %}
+        <div class="text-center py-4 text-muted">
+            No hay rutas registradas todavía.
+        </div>
+        {% endif %}
+    </div>
+    {% endif %}
+
+</div>
+
+<script>
+    let viendoTodo = false;
+    function toggleVerTodo() {
+        const cont = document.getElementById('contenedorPanesRuta');
+        const btn = document.getElementById('btnVerTodo');
+        if (!cont) return;
+        viendoTodo = !viendoTodo;
+        cont.classList.toggle('show-all-panels', viendoTodo);
+        if (btn) {
+            btn.classList.toggle('btn-dark', viendoTodo);
+            btn.classList.toggle('btn-outline-secondary', !viendoTodo);
+            btn.innerHTML = viendoTodo
+                ? '<i class="bi bi-folder2 me-1"></i>Ver por pestañas'
+                : '<i class="bi bi-layout-text-window-reverse me-1"></i>Ver todo junto';
+        }
+    }
+</script>
+{% endblock %}

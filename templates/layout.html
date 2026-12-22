@@ -1337,7 +1337,7 @@
             {% if current_user.rol == 'Administrador' %}
             {% set cxc_endpoints = ['admin.admin_cuentascobrar', 'admin.admin_detalle_cuentacobrar', 'admin.admin_registrar_pago', 'admin.admin_crear_abono', 'admin.admin_historial_abonos'] %}
             {% set ventas_active = ('reporte' not in ep) and (ep in ['admin.admin_ventas_salidas', 'admin.admin_crear_venta', 'admin.admin_facturas_ventas', 'admin.admin_pedidos_venta', 'admin.admin_clientes_anticipos'] + cxc_endpoints or 'ventas' in ep or 'factura' in ep or 'pedido' in ep or 'anticipo' in ep or 'cuentascobrar' in ep) %}
-            {% set rutas_active = ep in ['admin.admin_asignacion_rutas', 'admin.admin_monitoreo_vendedores'] %}
+            {% set rutas_active = ep in ['admin.admin_asignacion_rutas', 'admin.admin_monitoreo_vendedores', 'admin.admin_resumen_ruta_vendedor', 'admin.admin_resumen_asignacion_ruta'] %}
             {% set compras_active = ('reporte' not in ep) and (ep in ['admin.admin_compras_entradas', 'admin.admin_cuentas_por_pagar', 'admin.admin_gastos_operativos', 'admin.registrar_gasto'] or 'compras' in ep or 'cuentas_por_pagar' in ep or 'gastos_operativos' in ep) %}
             {% set bodega_active = ep.startswith('bodega.') %}
             {% set reportes_active = (ep == 'admin.reportes') or ('reporte' in ep and ep != 'admin.reporte_auditoria') %}
@@ -1400,6 +1400,10 @@
                     <a class="nav-link {% if ep == 'admin.admin_monitoreo_vendedores' %}active{% endif %}"
                         href="{{ url_for('admin.admin_monitoreo_vendedores') }}">
                         <i class="bi bi-people"></i> Monitoreo de Vendedores
+                    </a>
+                    <a class="nav-link {% if ep in ['admin.admin_resumen_ruta_vendedor', 'admin.admin_resumen_asignacion_ruta'] %}active{% endif %}"
+                        href="{{ url_for('admin.admin_resumen_ruta_vendedor') }}">
+                        <i class="bi bi-clipboard-data"></i> Resumen de Rutas
                     </a>
                 </div>
             </div>

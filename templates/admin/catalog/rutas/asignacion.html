@@ -351,6 +351,12 @@
                         </td>
                         <td>
                             <div class="btn-group btn-group-sm" role="group">
+                                <!-- Botón Resumen Completo de la Ruta -->
+                                <a href="{{ url_for('admin.admin_resumen_asignacion_ruta', id_asignacion=asignacion.ID_Asignacion) }}"
+                                    class="btn btn-outline-primary me-1" title="Ver Resumen Completo de la Ruta">
+                                    <i class="bi bi-clipboard-data"></i>
+                                </a>
+
                                 <!-- Botón Ver detalles -->
                                 <button type="button" class="btn btn-outline-info btn-detalles"
                                     data-asignacion-id="{{ asignacion.ID_Asignacion }}"
