@@ -28,14 +28,20 @@ def admin_rutas():
                     r.Descripcion,
                     r.ID_Empresa,
                     r.Estado,
-                    DATE_FORMAT(r.Fecha_Creacion, '%d/%m/%Y %H:%i:%s') AS Fecha_Creacion,
+                    r.Fecha_Creacion,
                     e.Nombre_Empresa AS Nombre_Empresa
                 FROM rutas r
                 LEFT JOIN empresa e ON r.ID_Empresa = e.ID_Empresa
                 WHERE r.ID_Empresa = %s
                 ORDER BY r.ID_Ruta DESC
             """, (id_empresa,))
-            rutas = cursor.fetchall()
+            rutas = cursor.fetchall() or []
+            for r in rutas:
+                fc = r.get('Fecha_Creacion')
+                if hasattr(fc, 'strftime'):
+                    r['Fecha_Creacion'] = fc.strftime('%d/%m/%Y %H:%M:%S')
+                elif fc is None:
+                    r['Fecha_Creacion'] = ''
 
             cursor.execute("""
                 SELECT ID_Empresa, Nombre_Empresa
