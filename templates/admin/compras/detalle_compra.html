@@ -5,25 +5,166 @@
 {% block extra_css %}
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
 <style>
-    .detail-kv-table th {
+    .main-content .detail-page {
+        max-width: 1480px;
+        margin: 0 auto;
+    }
+    .main-content .detail-page .card-premium-section {
+        overflow: hidden;
+    }
+    .main-content .detail-page .card-premium-header.bg-success-soft {
+        background-color: #ecfdf5 !important;
+        border-bottom: 1px solid #a7f3d0 !important;
+    }
+    .main-content .detail-page .card-premium-header.bg-warning-soft {
+        background-color: #fffbeb !important;
+        border-bottom: 1px solid #fde68a !important;
+    }
+    .main-content .detail-page .text-warning-dark {
+        color: #b45309 !important;
+    }
+    /* Anula padding/bordes globales de ferdel-ui.css en las tablas clave-valor */
+    .main-content .detail-page .detail-kv-table {
+        width: 100%;
+        table-layout: fixed;
+        margin-bottom: 0;
+    }
+    .main-content .detail-page .detail-kv-table th,
+    .main-content .detail-page .detail-kv-table td {
+        padding: 0.45rem 0.4rem !important;
+        vertical-align: middle !important;
+        border-bottom: 1px dashed #e2e8f0 !important;
+        background: transparent !important;
+        line-height: 1.4;
+    }
+    .main-content .detail-page .detail-kv-table tr:last-child th,
+    .main-content .detail-page .detail-kv-table tr:last-child td {
+        border-bottom: none !important;
+    }
+    .main-content .detail-page .detail-kv-table th {
         width: 42%;
-        white-space: nowrap;
-        vertical-align: top;
+        color: #64748b !important;
+        font-weight: 600 !important;
+        font-size: 0.81rem !important;
+        text-transform: none !important;
+        letter-spacing: 0 !important;
+        white-space: normal !important;
     }
-    .detail-kv-table td {
+    .main-content .detail-page .detail-kv-table td {
+        width: 58%;
+        color: #0f172a !important;
+        font-size: 0.85rem !important;
         word-break: break-word;
-        vertical-align: top;
+        overflow-wrap: anywhere;
     }
-    .detail-obs-box {
+    .main-content .detail-page .detail-obs-box {
         background-color: #f8fafc;
         border: 1px solid #e2e8f0;
         border-radius: 10px;
-        padding: 0.75rem 1rem;
+        padding: 0.75rem 0.95rem;
         font-size: 0.84rem;
         color: #475569;
         white-space: pre-line;
         word-break: break-word;
         line-height: 1.5;
+    }
+    /* Tabla principal de productos compacta y bien distribuida */
+    .main-content .detail-page .detail-products-table thead th {
+        padding: 0.7rem 0.65rem !important;
+        font-size: 0.72rem !important;
+        white-space: nowrap;
+    }
+    .main-content .detail-page .detail-products-table tbody td,
+    .main-content .detail-page .detail-products-table tfoot td,
+    .main-content .detail-page .detail-products-table tfoot th {
+        padding: 0.68rem 0.65rem !important;
+        font-size: 0.84rem !important;
+        vertical-align: middle !important;
+    }
+    /* Tablas compactas en columna derecha (sin recortes ni desbordes) */
+    .main-content .detail-page .detail-side-table thead th {
+        padding: 0.55rem 0.55rem !important;
+        font-size: 0.7rem !important;
+    }
+    .main-content .detail-page .detail-side-table tbody td,
+    .main-content .detail-page .detail-side-table tfoot td {
+        padding: 0.55rem 0.55rem !important;
+        font-size: 0.82rem !important;
+        vertical-align: middle !important;
+    }
+    /* Listas limpias de Cuenta por Pagar e Historial (cero desbordes en columna derecha) */
+    .main-content .detail-page .payment-list-box {
+        border: 1px solid #e2e8f0;
+        border-radius: 10px;
+        background: #ffffff;
+        overflow: hidden;
+    }
+    .main-content .detail-page .payment-item-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        gap: 0.75rem;
+        padding: 0.65rem 0.85rem;
+        border-bottom: 1px solid #f1f5f9;
+    }
+    .main-content .detail-page .payment-item-row:last-child {
+        border-bottom: none;
+    }
+    .main-content .detail-page .payment-item-main {
+        min-width: 0;
+        flex: 1 1 auto;
+    }
+    .main-content .detail-page .payment-item-amount {
+        flex-shrink: 0;
+        text-align: right;
+        white-space: nowrap;
+    }
+    .main-content .detail-page .payment-totals-box {
+        background: #f8fafc;
+        border-top: 1px solid #e2e8f0;
+        padding: 0.6rem 0.85rem;
+    }
+    .main-content .detail-page .payment-kv-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 0.75rem;
+        padding: 0.3rem 0;
+        font-size: 0.83rem;
+    }
+    .main-content .detail-page .payment-history-item {
+        padding: 0.75rem 1rem;
+        border-bottom: 1px solid #f1f5f9;
+    }
+    .main-content .detail-page .payment-history-item:last-child {
+        border-bottom: none;
+    }
+    /* Tarjetas de resumen fluido en columna derecha */
+    .main-content .detail-page .detail-summary-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+        gap: 0.5rem;
+    }
+    .main-content .detail-page .detail-summary-tile {
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+        border-radius: 10px;
+        padding: 0.55rem 0.5rem;
+        text-align: center;
+        min-width: 0;
+    }
+    .main-content .detail-page .detail-summary-tile .tile-label {
+        font-size: 0.69rem;
+        font-weight: 600;
+        color: #64748b;
+        display: block;
+        margin-bottom: 0.15rem;
+    }
+    .main-content .detail-page .detail-summary-tile .tile-value {
+        font-size: 0.83rem;
+        font-weight: 700;
+        white-space: nowrap;
+        display: block;
     }
     @media print {
         .no-print, .sidebar, nav, .btn {
@@ -43,7 +184,7 @@
 {% endblock %}
 
 {% block content %}
-<div class="container-fluid py-3">
+<div class="container-fluid px-2 px-md-3 py-3 detail-page">
     <!-- Encabezado con breadcrumb -->
     <nav aria-label="breadcrumb" class="mb-3 no-print">
         <ol class="breadcrumb mb-0">
@@ -78,12 +219,12 @@
         </div>
     </div>
 
-    <div class="row g-4">
+    <div class="row g-4 align-items-start">
         <!-- Columna Izquierda: Información de Compra y Productos -->
-        <div class="col-lg-8">
+        <div class="col-12 col-xl-8">
             <!-- Información de la Compra -->
             <div class="card-premium-section mb-4">
-                <div class="card-premium-header d-flex justify-content-between align-items-center">
+                <div class="card-premium-header d-flex flex-wrap justify-content-between align-items-center gap-2">
                     <h6 class="fw-bold text-slate-800 mb-0">
                         <i class="fas fa-file-invoice text-primary me-2"></i>Compra #{{ movimiento.ID_Movimiento }}
                     </h6>
@@ -91,95 +232,99 @@
                         {{ movimiento.Estado_Formateado }}
                     </span>
                 </div>
-                <div class="card-body p-4">
-                    <div class="row g-3">
-                        <div class="col-md-6">
-                            <table class="table table-borderless table-sm mb-0 align-middle detail-kv-table">
-                                <tr>
-                                    <th class="text-secondary small fw-bold py-2">Fecha:</th>
-                                    <td class="small text-slate-800 py-2">
-                                        {{ movimiento.Fecha_Formateada or 'N/A' }}{% if movimiento.Fecha_Creacion %} <span class="text-muted">({{ movimiento.Fecha_Creacion.strftime('%H:%M') }})</span>{% endif %}
-                                    </td>
-                                </tr>
-                                <tr>
-                                    <th class="text-secondary small fw-bold py-2">N° Factura Externa:</th>
-                                    <td class="small fw-bold font-monospace text-slate-800 py-2">{{ movimiento.N_Factura_Externa or 'Sin factura' }}</td>
-                                </tr>
-                                <tr>
-                                    <th class="text-secondary small fw-bold py-2">Proveedor:</th>
-                                    <td class="small fw-bold text-slate-800 py-2">{{ movimiento.Proveedor or 'N/A' }}</td>
-                                </tr>
-                                <tr>
-                                    <th class="text-secondary small fw-bold py-2">RUC/Cédula:</th>
-                                    <td class="small text-slate-800 py-2">{{ movimiento.RUC_Proveedor or 'N/A' }}</td>
-                                </tr>
-                                <tr>
-                                    <th class="text-secondary small fw-bold py-2">Teléfono:</th>
-                                    <td class="small text-slate-800 py-2">{{ movimiento.Telefono_Proveedor or 'N/A' }}</td>
-                                </tr>
-                                <tr>
-                                    <th class="text-secondary small fw-bold py-2">Dirección:</th>
-                                    <td class="small text-slate-800 py-2">{{ movimiento.Direccion_Proveedor or 'N/A' }}</td>
-                                </tr>
+                <div class="card-body p-3 p-md-4">
+                    <div class="row g-3 g-md-4">
+                        <div class="col-12 col-md-6">
+                            <table class="table table-borderless table-sm detail-kv-table">
+                                <tbody>
+                                    <tr>
+                                        <th>Fecha:</th>
+                                        <td class="fw-semibold">
+                                            {{ movimiento.Fecha_Formateada or 'N/A' }}{% if movimiento.Fecha_Creacion %} <span class="text-muted fw-normal">({{ movimiento.Fecha_Creacion.strftime('%H:%M') }})</span>{% endif %}
+                                        </td>
+                                    </tr>
+                                    <tr>
+                                        <th>N° Factura Externa:</th>
+                                        <td class="fw-bold font-monospace">{{ movimiento.N_Factura_Externa or 'Sin factura' }}</td>
+                                    </tr>
+                                    <tr>
+                                        <th>Proveedor:</th>
+                                        <td class="fw-bold">{{ movimiento.Proveedor or 'N/A' }}</td>
+                                    </tr>
+                                    <tr>
+                                        <th>RUC/Cédula:</th>
+                                        <td class="font-monospace">{{ movimiento.RUC_Proveedor or 'N/A' }}</td>
+                                    </tr>
+                                    <tr>
+                                        <th>Teléfono:</th>
+                                        <td>{{ movimiento.Telefono_Proveedor or 'N/A' }}</td>
+                                    </tr>
+                                    <tr>
+                                        <th>Dirección:</th>
+                                        <td>{{ movimiento.Direccion_Proveedor or 'N/A' }}</td>
+                                    </tr>
+                                </tbody>
                             </table>
                         </div>
-                        <div class="col-md-6">
-                            <table class="table table-borderless table-sm mb-0 align-middle detail-kv-table">
-                                <tr>
-                                    <th class="text-secondary small fw-bold py-2">Tipo de Compra:</th>
-                                    <td class="py-2">
-                                        <span class="badge {% if movimiento.Tipo_Compra == 'Crédito' or movimiento.Tipo_Compra == 'CREDITO' %}bg-warning bg-opacity-10 text-warning-dark border border-warning border-opacity-25{% else %}bg-success bg-opacity-10 text-success border border-success border-opacity-25{% endif %} rounded-pill px-2.5 py-1.5 fw-bold">
-                                            {{ movimiento.Tipo_Compra_Formateado }}
-                                        </span>
-                                    </td>
-                                </tr>
-                                {% if movimiento.Tipo_Compra != 'Crédito' and movimiento.Tipo_Compra != 'CREDITO' %}
-                                <tr>
-                                    <th class="text-secondary small fw-bold py-2">Método de Pago:</th>
-                                    <td class="small text-slate-800 py-2">
-                                        <span class="badge bg-light text-slate-800 border">
-                                            <i class="fas {% if movimiento.Metodo_Pago and ('TRANSF' in movimiento.Metodo_Pago|upper or 'DEPOS' in movimiento.Metodo_Pago|upper) %}fa-university text-primary{% else %}fa-money-bill-wave text-success{% endif %} me-1"></i>
-                                            {{ movimiento.Metodo_Pago or 'Efectivo' }}
-                                        </span>
-                                        {% if movimiento.Referencia_Pago %}
-                                        <small class="text-muted d-block mt-1">Ref: <strong>{{ movimiento.Referencia_Pago }}</strong></small>
-                                        {% endif %}
-                                    </td>
-                                </tr>
-                                {% endif %}
-                                <tr>
-                                    <th class="text-secondary small fw-bold py-2">Bodega:</th>
-                                    <td class="small text-slate-800 py-2">{{ movimiento.Bodega or 'N/A' }}</td>
-                                </tr>
-                                <tr>
-                                    <th class="text-secondary small fw-bold py-2">Ubicación Bodega:</th>
-                                    <td class="small text-slate-800 py-2">{{ movimiento.Direccion_Bodega or 'N/A' }}</td>
-                                </tr>
-                                <tr>
-                                    <th class="text-secondary small fw-bold py-2">Usuario Creación:</th>
-                                    <td class="small text-slate-800 py-2">
-                                        {{ movimiento.Usuario_Creacion or 'N/A' }}
-                                        {% if movimiento.Fecha_Creacion %}
-                                        <small class="text-muted d-block">{{ movimiento.Fecha_Creacion.strftime('%d/%m/%Y %H:%M') }}</small>
-                                        {% endif %}
-                                    </td>
-                                </tr>
-                                {% if movimiento.Usuario_Modificacion %}
-                                <tr>
-                                    <th class="text-secondary small fw-bold py-2">Modificado por:</th>
-                                    <td class="small text-slate-800 py-2">
-                                        {{ movimiento.Usuario_Modificacion }}
-                                        {% if movimiento.Fecha_Modificacion %}
-                                        <small class="text-muted d-block">{{ movimiento.Fecha_Modificacion.strftime('%d/%m/%Y %H:%M') }}</small>
-                                        {% endif %}
-                                    </td>
-                                </tr>
-                                {% endif %}
+                        <div class="col-12 col-md-6">
+                            <table class="table table-borderless table-sm detail-kv-table">
+                                <tbody>
+                                    <tr>
+                                        <th>Tipo de Compra:</th>
+                                        <td>
+                                            <span class="badge {% if movimiento.Tipo_Compra == 'Crédito' or movimiento.Tipo_Compra == 'CREDITO' %}bg-warning bg-opacity-10 text-warning-dark border border-warning border-opacity-25{% else %}bg-success bg-opacity-10 text-success border border-success border-opacity-25{% endif %} rounded-pill px-2.5 py-1 fw-bold">
+                                                {{ movimiento.Tipo_Compra_Formateado }}
+                                            </span>
+                                        </td>
+                                    </tr>
+                                    {% if movimiento.Tipo_Compra != 'Crédito' and movimiento.Tipo_Compra != 'CREDITO' %}
+                                    <tr>
+                                        <th>Método de Pago:</th>
+                                        <td>
+                                            <span class="badge bg-light text-slate-800 border">
+                                                <i class="fas {% if movimiento.Metodo_Pago and ('TRANSF' in movimiento.Metodo_Pago|upper or 'DEPOS' in movimiento.Metodo_Pago|upper) %}fa-university text-primary{% else %}fa-money-bill-wave text-success{% endif %} me-1"></i>
+                                                {{ movimiento.Metodo_Pago or 'Efectivo' }}
+                                            </span>
+                                            {% if movimiento.Referencia_Pago %}
+                                            <small class="text-muted d-block mt-1">Ref: <strong>{{ movimiento.Referencia_Pago }}</strong></small>
+                                            {% endif %}
+                                        </td>
+                                    </tr>
+                                    {% endif %}
+                                    <tr>
+                                        <th>Bodega:</th>
+                                        <td class="fw-semibold">{{ movimiento.Bodega or 'N/A' }}</td>
+                                    </tr>
+                                    <tr>
+                                        <th>Ubicación Bodega:</th>
+                                        <td>{{ movimiento.Direccion_Bodega or 'N/A' }}</td>
+                                    </tr>
+                                    <tr>
+                                        <th>Usuario Creación:</th>
+                                        <td>
+                                            {{ movimiento.Usuario_Creacion or 'N/A' }}
+                                            {% if movimiento.Fecha_Creacion %}
+                                            <small class="text-muted d-block">{{ movimiento.Fecha_Creacion.strftime('%d/%m/%Y %H:%M') }}</small>
+                                            {% endif %}
+                                        </td>
+                                    </tr>
+                                    {% if movimiento.Usuario_Modificacion %}
+                                    <tr>
+                                        <th>Modificado por:</th>
+                                        <td>
+                                            {{ movimiento.Usuario_Modificacion }}
+                                            {% if movimiento.Fecha_Modificacion %}
+                                            <small class="text-muted d-block">{{ movimiento.Fecha_Modificacion.strftime('%d/%m/%Y %H:%M') }}</small>
+                                            {% endif %}
+                                        </td>
+                                    </tr>
+                                    {% endif %}
+                                </tbody>
                             </table>
                         </div>
                     </div>
 
-                    <!-- Observación a ancho completo (mantiene alineación perfecta) -->
+                    <!-- Observación a ancho completo -->
                     <div class="border-top pt-3 mt-3">
                         <div class="text-secondary small fw-bold mb-1.5">
                             <i class="fas fa-sticky-note text-primary me-1"></i>Observación:
@@ -195,20 +340,20 @@
                     <h6 class="fw-bold text-slate-800 mb-0">
                         <i class="fas fa-boxes text-primary me-2"></i>Productos Comprados
                     </h6>
-                    <span class="badge bg-light text-dark border rounded-pill">{{ total_productos }} productos</span>
+                    <span class="badge bg-light text-dark border rounded-pill px-2.5 py-1">{{ total_productos }} producto{% if total_productos != 1 %}s{% endif %}</span>
                 </div>
                 <div class="card-body p-0">
                     <div class="table-responsive">
-                        <table class="table table-hover table-modern align-middle mb-0">
+                        <table class="table table-hover table-modern detail-products-table align-middle mb-0">
                             <thead>
                                 <tr>
-                                    <th style="width: 50px;">#</th>
+                                    <th style="width: 42px;" class="text-center">#</th>
                                     <th>Código</th>
                                     <th>Producto</th>
-                                    <th class="text-center">Cantidad</th>
+                                    <th class="text-center">Cant.</th>
                                     <th class="text-center">Unidad</th>
                                     <th class="text-end">Costo Unit.</th>
-                                    <th class="text-end">Existencias</th>
+                                    <th class="text-end">Stock</th>
                                     <th class="text-end">Subtotal</th>
                                 </tr>
                             </thead>
@@ -216,12 +361,12 @@
                                 {% for detalle in detalles %}
                                 {% set es_regalia_prov = (detalle.Costo_Unitario|default(0)|float) <= 0 %}
                                 <tr class="{% if es_regalia_prov %}table-warning bg-opacity-10{% endif %}">
-                                    <td>{{ loop.index }}</td>
-                                    <td><span class="font-monospace small text-muted text-nowrap">{{ detalle.COD_Producto or 'N/A' }}</span></td>
+                                    <td class="text-center text-muted">{{ loop.index }}</td>
+                                    <td class="text-nowrap"><span class="font-monospace small text-muted">{{ detalle.COD_Producto or 'N/A' }}</span></td>
                                     <td class="fw-bold text-slate-800">
                                         {{ detalle.Producto_Desc or 'N/A' }}
                                         {% if es_regalia_prov %}
-                                        <span class="badge bg-warning text-dark ms-1">🎁 Bonificación Prov.</span>
+                                        <span class="badge bg-warning text-dark ms-1">🎁 Bonificación</span>
                                         {% endif %}
                                     </td>
                                     <td class="text-center fw-semibold font-monospace text-nowrap">{{ detalle.Cantidad | cantidad(detalle.Unidad_Medida or 'Unidad') }}</td>
@@ -250,12 +395,12 @@
                                 </tr>
                                 <tr class="fw-bold text-slate-800 border-top">
                                     <td colspan="7" class="text-end">TOTAL NETO COMPRA:</td>
-                                    <td class="text-end text-success font-monospace text-nowrap" style="font-size: 1.1rem;">{{ total_compra | currency }}</td>
+                                    <td class="text-end text-success font-monospace text-nowrap" style="font-size: 1.05rem;">{{ total_compra | currency }}</td>
                                 </tr>
                                 {% else %}
                                 <tr class="fw-bold text-slate-800">
                                     <td colspan="7" class="text-end">TOTAL COMPRA:</td>
-                                    <td class="text-end text-success font-monospace text-nowrap" style="font-size: 1.1rem;">{{ total_compra | currency }}</td>
+                                    <td class="text-end text-success font-monospace text-nowrap" style="font-size: 1.05rem;">{{ total_compra | currency }}</td>
                                 </tr>
                                 {% endif %}
                                 <tr class="text-muted small">
@@ -269,9 +414,9 @@
             </div>
         </div>
 
-        <!-- Columna Derecha: Estado de Pago / CxP, Acciones, Historial e Info Adicional -->
-        <div class="col-lg-4">
-            <!-- ESTADO DE PAGO / CUENTA POR PAGAR (Estilo idéntico a Métodos de Pago en Detalle de Venta) -->
+        <!-- Columna Derecha: Cuenta por Pagar, Acciones, Historial e Info Adicional -->
+        <div class="col-12 col-xl-4">
+            <!-- ESTADO DE PAGO / CUENTA POR PAGAR -->
             <div class="card-premium-section mb-4">
                 <div class="card-premium-header bg-success-soft d-flex justify-content-between align-items-center">
                     <h6 class="fw-bold text-success mb-0">
@@ -283,76 +428,64 @@
                     </span>
                     {% endif %}
                 </div>
-                <div class="card-body p-4">
+                <div class="card-body p-3 p-md-4">
                     {% if cuenta_por_pagar %}
-                        <div class="table-responsive mb-3">
-                            <table class="table table-sm table-modern align-middle mb-0">
-                                <tbody>
-                                    <tr>
-                                        <td class="small fw-semibold text-secondary">Monto Total</td>
-                                        <td class="text-end text-slate-800 fw-bold font-monospace small text-nowrap">{{ cuenta_por_pagar.Monto_Movimiento | currency }}</td>
-                                    </tr>
-                                    <tr>
-                                        <td class="small fw-semibold text-secondary">Vencimiento</td>
-                                        <td class="text-end small text-nowrap">
-                                            {% if fecha_vencimiento_fmt %}
-                                                {% if cuenta_vencida %}
-                                                <span class="badge bg-danger bg-opacity-10 text-danger border border-danger border-opacity-25 rounded-pill px-2 py-1" style="font-size: 0.7rem;">
-                                                    {{ fecha_vencimiento_fmt }} <i class="fas fa-exclamation-triangle ms-1"></i>
-                                                </span>
-                                                {% else %}
-                                                <span class="fw-semibold text-slate-800 font-monospace">{{ fecha_vencimiento_fmt }}</span>
-                                                {% endif %}
-                                            {% else %}
-                                                <span class="text-muted">N/A</span>
-                                            {% endif %}
-                                        </td>
-                                    </tr>
-                                    <tr class="fw-bold">
-                                        <td class="small text-secondary">TOTAL PAGADO:</td>
-                                        <td class="text-end text-success font-monospace small text-nowrap">{{ total_pagado | currency }}</td>
-                                    </tr>
-                                    <tr class="fw-bold">
-                                        <td class="small text-secondary">SALDO PENDIENTE:</td>
-                                        <td class="text-end {% if saldo_pendiente > 0 %}text-danger{% else %}text-success{% endif %} font-monospace small text-nowrap">{{ cuenta_por_pagar.Saldo_Pendiente | currency }}</td>
-                                    </tr>
-                                </tbody>
-                            </table>
+                        <div class="payment-list-box mb-3">
+                            <div class="payment-item-row">
+                                <span class="small fw-semibold text-secondary">Monto Total</span>
+                                <span class="payment-item-amount fw-bold text-slate-800 font-monospace small">{{ cuenta_por_pagar.Monto_Movimiento | currency }}</span>
+                            </div>
+                            <div class="payment-item-row">
+                                <span class="small fw-semibold text-secondary">Vencimiento</span>
+                                <span class="payment-item-amount small">
+                                    {% if fecha_vencimiento_fmt %}
+                                        {% if cuenta_vencida %}
+                                        <span class="badge bg-danger bg-opacity-10 text-danger border border-danger border-opacity-25 rounded-pill px-2.5 py-1" style="font-size: 0.7rem;">
+                                            {{ fecha_vencimiento_fmt }} <i class="fas fa-exclamation-triangle ms-1"></i>
+                                        </span>
+                                        {% else %}
+                                        <span class="fw-semibold text-slate-800 font-monospace">{{ fecha_vencimiento_fmt }}</span>
+                                        {% endif %}
+                                    {% else %}
+                                        <span class="text-muted">N/A</span>
+                                    {% endif %}
+                                </span>
+                            </div>
+                            <div class="payment-totals-box">
+                                <div class="payment-kv-row fw-bold">
+                                    <span class="text-secondary">TOTAL PAGADO:</span>
+                                    <span class="text-success font-monospace text-nowrap">{{ total_pagado | currency }}</span>
+                                </div>
+                                <div class="payment-kv-row fw-bold">
+                                    <span class="text-secondary">SALDO PENDIENTE:</span>
+                                    <span class="{% if saldo_pendiente > 0 %}text-danger{% else %}text-success{% endif %} font-monospace text-nowrap">{{ cuenta_por_pagar.Saldo_Pendiente | currency }}</span>
+                                </div>
+                            </div>
                         </div>
 
-                        <!-- Resumen rápido (mismas tarjetas que Detalle de Venta) -->
-                        <div class="row g-2 mb-3">
+                        <!-- Resumen rápido fluido -->
+                        <div class="detail-summary-grid mb-3">
                             {% if descuento_compra is defined and descuento_compra > 0 %}
-                            <div class="col-4">
-                                <div class="bg-light border text-center p-2 rounded-3">
-                                    <small class="text-muted d-block" style="font-size: 0.68rem; font-weight: 500;">Subtotal</small>
-                                    <span class="mb-0 fw-bold text-slate-700 font-monospace small">{{ subtotal_bruto | currency }}</span>
-                                </div>
+                            <div class="detail-summary-tile">
+                                <span class="tile-label">Subtotal</span>
+                                <span class="tile-value text-slate-700 font-monospace">{{ subtotal_bruto | currency }}</span>
                             </div>
-                            <div class="col-4">
-                                <div class="bg-light border text-center p-2 rounded-3 border-danger-subtle" style="background-color: #fef2f2 !important;">
-                                    <small class="text-danger d-block" style="font-size: 0.68rem; font-weight: 600;">Descuento</small>
-                                    <span class="mb-0 fw-bold text-danger font-monospace small">-{{ descuento_compra | currency }}</span>
-                                </div>
+                            <div class="detail-summary-tile border-danger-subtle" style="background-color: #fef2f2;">
+                                <span class="tile-label text-danger">Descuento</span>
+                                <span class="tile-value text-danger font-monospace">-{{ descuento_compra | currency }}</span>
                             </div>
-                            <div class="col-4">
-                                <div class="bg-light border text-center p-2 rounded-3">
-                                    <small class="text-success d-block" style="font-size: 0.68rem; font-weight: 600;">Total Neto</small>
-                                    <span class="mb-0 fw-bold text-success font-monospace small">{{ total_compra | currency }}</span>
-                                </div>
+                            <div class="detail-summary-tile">
+                                <span class="tile-label text-success">Total Neto</span>
+                                <span class="tile-value text-success font-monospace">{{ total_compra | currency }}</span>
                             </div>
                             {% else %}
-                            <div class="col-6">
-                                <div class="bg-light border text-center p-2 rounded-3">
-                                    <small class="text-muted d-block" style="font-size: 0.7rem; font-weight: 500;">Total Compra</small>
-                                    <span class="mb-0 fw-bold text-slate-800 font-monospace small">{{ total_compra | currency }}</span>
-                                </div>
+                            <div class="detail-summary-tile">
+                                <span class="tile-label">Total Compra</span>
+                                <span class="tile-value text-slate-800 font-monospace">{{ total_compra | currency }}</span>
                             </div>
-                            <div class="col-6">
-                                <div class="bg-light border text-center p-2 rounded-3">
-                                    <small class="text-muted d-block" style="font-size: 0.7rem; font-weight: 500;">{% if saldo_pendiente > 0 %}Pendiente{% else %}Pagado{% endif %}</small>
-                                    <span class="mb-0 fw-bold {% if saldo_pendiente > 0 %}text-danger{% else %}text-success{% endif %} font-monospace small">{{ (saldo_pendiente if saldo_pendiente > 0 else total_pagado) | currency }}</span>
-                                </div>
+                            <div class="detail-summary-tile">
+                                <span class="tile-label">{% if saldo_pendiente > 0 %}Pendiente{% else %}Pagado{% endif %}</span>
+                                <span class="tile-value {% if saldo_pendiente > 0 %}text-danger{% else %}text-success{% endif %} font-monospace">{{ (saldo_pendiente if saldo_pendiente > 0 else total_pagado) | currency }}</span>
                             </div>
                             {% endif %}
                         </div>
@@ -366,7 +499,7 @@
                         <!-- Barra de progreso de pago -->
                         <div class="mt-2">
                             <div class="d-flex justify-content-between align-items-center mb-1">
-                                <small class="text-muted small">Progreso de pago</small>
+                                <small class="text-muted">Progreso de pago</small>
                                 {% set porcentaje_pagado = (total_pagado / total_compra * 100) if total_compra > 0 else 0 %}
                                 {% if porcentaje_pagado > 100 %}{% set porcentaje_pagado = 100 %}{% endif %}
                                 <span class="small fw-bold text-slate-700">{{ "%.1f"|format(porcentaje_pagado) }}%</span>
@@ -413,7 +546,7 @@
                         <i class="fas fa-cog me-2"></i>Acciones
                     </h6>
                 </div>
-                <div class="card-body p-4">
+                <div class="card-body p-3 p-md-4">
                     <div class="d-grid gap-2">
                         <button type="button"
                                 class="btn btn-outline-primary btn-sm rounded-3 py-2 fw-semibold"
@@ -444,76 +577,81 @@
                 </div>
             </div>
 
-            <!-- Historial de Pagos CxP (mismo estilo que Detalle de Venta) -->
+            <!-- Historial de Pagos CxP -->
             {% if cuenta_por_pagar and pagos_cxp and pagos_cxp|length > 0 %}
             <div class="card-premium-section mb-4">
-                <div class="card-premium-header">
+                <div class="card-premium-header d-flex justify-content-between align-items-center">
                     <h6 class="fw-bold text-slate-800 mb-0">
                         <i class="fas fa-history me-2 text-primary"></i>Historial de Pagos
                     </h6>
+                    <span class="badge bg-light text-dark border rounded-pill">{{ pagos_cxp|length }}</span>
                 </div>
                 <div class="card-body p-0">
-                    <div class="table-responsive">
-                        <table class="table table-hover table-modern align-middle mb-0">
-                            <thead>
-                                <tr>
-                                    <th>Fecha</th>
-                                    <th class="text-end">Monto</th>
-                                    <th>Método</th>
-                                    <th>Estado</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {% for p in pagos_cxp %}
-                                {% set p_anulado = (p.Estado_Pago or 'Activo') == 'Anulado' %}
-                                <tr class="{% if p_anulado %}table-light text-muted opacity-75{% endif %}">
-                                    <td class="small text-slate-700 text-nowrap">
-                                        {{ p.Fecha.strftime('%d/%m/%Y %H:%M') if p.Fecha and p.Fecha is not string else (p.Fecha or 'N/A') }}
-                                    </td>
-                                    <td class="text-end fw-bold font-monospace small text-nowrap {% if p_anulado %}text-muted text-decoration-line-through{% else %}text-success{% endif %}">
-                                        {{ p.Monto | currency }}
-                                    </td>
-                                    <td>
-                                        <span class="badge bg-info bg-opacity-10 text-info border border-info border-opacity-25 rounded-pill px-2 py-1" style="font-size: 0.72rem;">
-                                            {{ p.Metodo_Pago or 'N/A' }}
-                                        </span>
-                                    </td>
-                                    <td>
-                                        {% if p_anulado %}
-                                        <span class="badge bg-danger bg-opacity-10 text-danger border border-danger border-opacity-25 rounded-pill px-2 py-1" style="font-size: 0.7rem;">Anulado</span>
-                                        {% else %}
-                                        <span class="badge bg-success bg-opacity-10 text-success border border-success border-opacity-25 rounded-pill px-2 py-1" style="font-size: 0.7rem;">Activo</span>
-                                        {% endif %}
-                                    </td>
-                                </tr>
-                                {% endfor %}
-                            </tbody>
-                        </table>
+                    {% for p in pagos_cxp %}
+                    {% set p_anulado = (p.Estado_Pago or 'Activo') == 'Anulado' %}
+                    <div class="payment-history-item {% if p_anulado %}bg-light opacity-75{% endif %}">
+                        <div class="d-flex justify-content-between align-items-center gap-2 mb-1">
+                            <span class="small text-slate-600 font-monospace {% if p_anulado %}text-decoration-line-through{% endif %}">
+                                <i class="far fa-clock me-1 text-muted"></i>
+                                {{ p.Fecha.strftime('%d/%m/%Y %H:%M') if p.Fecha and p.Fecha is not string else (p.Fecha or 'N/A') }}
+                            </span>
+                            <span class="fw-bold font-monospace small text-nowrap {% if p_anulado %}text-muted text-decoration-line-through{% else %}text-success{% endif %}">
+                                {{ p.Monto | currency }}
+                            </span>
+                        </div>
+                        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                            <div class="d-flex flex-wrap align-items-center gap-1">
+                                <span class="badge bg-info bg-opacity-10 text-info border border-info border-opacity-25 rounded-pill px-2 py-1" style="font-size: 0.72rem;">
+                                    {{ p.Metodo_Pago or 'N/A' }}
+                                </span>
+                                {% if p.ID_Cruce %}
+                                <span class="badge bg-warning bg-opacity-10 text-warning-dark border border-warning border-opacity-25 rounded-pill px-2 py-1" style="font-size: 0.7rem;">
+                                    Cruce #{{ p.ID_Cruce }}
+                                </span>
+                                {% endif %}
+                            </div>
+                            {% if p_anulado %}
+                            <span class="badge bg-danger bg-opacity-10 text-danger border border-danger border-opacity-25 rounded-pill px-2 py-1" style="font-size: 0.7rem;">Anulado</span>
+                            {% else %}
+                            <span class="badge bg-success bg-opacity-10 text-success border border-success border-opacity-25 rounded-pill px-2 py-1" style="font-size: 0.7rem;">Activo</span>
+                            {% endif %}
+                        </div>
+                        {% if p.Referencia %}
+                        <div class="text-muted mt-1" style="font-size: 0.75rem; word-break: break-word;">
+                            {{ p.Referencia }}
+                        </div>
+                        {% endif %}
+                        {% if p_anulado and p.Motivo_Anulacion %}
+                        <div class="text-danger mt-1" style="font-size: 0.74rem; word-break: break-word;">
+                            <i class="fas fa-ban me-1"></i>{{ p.Motivo_Anulacion }}
+                        </div>
+                        {% endif %}
                     </div>
+                    {% endfor %}
                 </div>
             </div>
             {% endif %}
 
-            <!-- Información Empresarial y del Documento (idéntico a Detalle de Venta) -->
+            <!-- Información Empresarial y del Documento -->
             <div class="card-premium-section mb-4">
                 <div class="card-premium-header">
                     <h6 class="fw-bold text-slate-800 mb-0">
                         <i class="fas fa-info-circle me-2 text-primary"></i>Información Adicional
                     </h6>
                 </div>
-                <div class="card-body p-4">
+                <div class="card-body p-3 p-md-4">
                     <div class="border-bottom pb-3 mb-3">
-                        <label class="form-label-premium filter-label-premium mb-1">Información de la Empresa</label>
+                        <div class="small fw-bold text-slate-700 mb-1">Información de la Empresa</div>
                         <div class="small text-slate-800 fw-semibold">{{ movimiento.Nombre_Empresa or 'Empresa' }}</div>
-                        <div class="small text-muted">
+                        <div class="small text-muted lh-base">
                             RUC: {{ movimiento.RUC_Empresa or 'N/A' }}<br>
                             Tel: {{ movimiento.Telefono_Empresa or 'N/A' }}<br>
                             Dir: {{ movimiento.Direccion_Empresa or 'N/A' }}
                         </div>
                     </div>
                     <div>
-                        <label class="form-label-premium filter-label-premium mb-1">Información del Documento</label>
-                        <div class="small text-muted">
+                        <div class="small fw-bold text-slate-700 mb-1">Información del Documento</div>
+                        <div class="small text-muted lh-base">
                             <span class="fw-semibold text-slate-800">Compra #:</span> {{ movimiento.ID_Movimiento }}<br>
                             <span class="fw-semibold text-slate-800">Factura Externa:</span> {{ movimiento.N_Factura_Externa or 'Sin factura' }}<br>
                             <span class="fw-semibold text-slate-800">Estado Compra:</span> {{ movimiento.Estado_Formateado }}<br>

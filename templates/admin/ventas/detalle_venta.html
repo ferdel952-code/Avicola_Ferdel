@@ -5,33 +5,188 @@
 {% block extra_css %}
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
 <style>
-    .detail-kv-table th {
+    .main-content .detail-page {
+        max-width: 1480px;
+        margin: 0 auto;
+    }
+    .main-content .detail-page .card-premium-section {
+        overflow: hidden;
+    }
+    .main-content .detail-page .card-premium-header.bg-success-soft {
+        background-color: #ecfdf5 !important;
+        border-bottom: 1px solid #a7f3d0 !important;
+    }
+    .main-content .detail-page .card-premium-header.bg-warning-soft {
+        background-color: #fffbeb !important;
+        border-bottom: 1px solid #fde68a !important;
+    }
+    .main-content .detail-page .text-warning-dark {
+        color: #b45309 !important;
+    }
+    /* Anula padding/bordes globales de ferdel-ui.css en las tablas clave-valor */
+    .main-content .detail-page .detail-kv-table {
+        width: 100%;
+        table-layout: fixed;
+        margin-bottom: 0;
+    }
+    .main-content .detail-page .detail-kv-table th,
+    .main-content .detail-page .detail-kv-table td {
+        padding: 0.45rem 0.4rem !important;
+        vertical-align: middle !important;
+        border-bottom: 1px dashed #e2e8f0 !important;
+        background: transparent !important;
+        line-height: 1.4;
+    }
+    .main-content .detail-page .detail-kv-table tr:last-child th,
+    .main-content .detail-page .detail-kv-table tr:last-child td {
+        border-bottom: none !important;
+    }
+    .main-content .detail-page .detail-kv-table th {
         width: 42%;
-        white-space: nowrap;
-        vertical-align: top;
+        color: #64748b !important;
+        font-weight: 600 !important;
+        font-size: 0.81rem !important;
+        text-transform: none !important;
+        letter-spacing: 0 !important;
+        white-space: normal !important;
     }
-    .detail-kv-table td {
+    .main-content .detail-page .detail-kv-table td {
+        width: 58%;
+        color: #0f172a !important;
+        font-size: 0.85rem !important;
         word-break: break-word;
-        vertical-align: top;
+        overflow-wrap: anywhere;
     }
-    .detail-obs-box {
+    .main-content .detail-page .detail-obs-box {
         background-color: #f8fafc;
         border: 1px solid #e2e8f0;
         border-radius: 10px;
-        padding: 0.75rem 1rem;
+        padding: 0.75rem 0.95rem;
         font-size: 0.84rem;
         color: #475569;
         white-space: pre-line;
         word-break: break-word;
         line-height: 1.5;
     }
+    /* Tabla principal de productos compacta y bien distribuida */
+    .main-content .detail-page .detail-products-table thead th {
+        padding: 0.7rem 0.65rem !important;
+        font-size: 0.72rem !important;
+        white-space: nowrap;
+    }
+    .main-content .detail-page .detail-products-table tbody td,
+    .main-content .detail-page .detail-products-table tfoot td,
+    .main-content .detail-page .detail-products-table tfoot th {
+        padding: 0.68rem 0.65rem !important;
+        font-size: 0.84rem !important;
+        vertical-align: middle !important;
+    }
+    /* Tablas compactas en columna derecha (sin recortes ni desbordes) */
+    .main-content .detail-page .detail-side-table thead th {
+        padding: 0.55rem 0.55rem !important;
+        font-size: 0.7rem !important;
+    }
+    .main-content .detail-page .detail-side-table tbody td,
+    .main-content .detail-page .detail-side-table tfoot td {
+        padding: 0.55rem 0.55rem !important;
+        font-size: 0.82rem !important;
+        vertical-align: middle !important;
+    }
+    /* Listas limpias de Métodos de Pago e Historial (cero desbordes en columna derecha) */
+    .main-content .detail-page .payment-list-box {
+        border: 1px solid #e2e8f0;
+        border-radius: 10px;
+        background: #ffffff;
+        overflow: hidden;
+    }
+    .main-content .detail-page .payment-item-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        gap: 0.75rem;
+        padding: 0.65rem 0.85rem;
+        border-bottom: 1px solid #f1f5f9;
+    }
+    .main-content .detail-page .payment-item-row:last-child {
+        border-bottom: none;
+    }
+    .main-content .detail-page .payment-item-main {
+        min-width: 0;
+        flex: 1 1 auto;
+    }
+    .main-content .detail-page .payment-item-amount {
+        flex-shrink: 0;
+        text-align: right;
+        white-space: nowrap;
+    }
+    .main-content .detail-page .payment-totals-box {
+        background: #f8fafc;
+        border-top: 1px solid #e2e8f0;
+        padding: 0.6rem 0.85rem;
+    }
+    .main-content .detail-page .payment-kv-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 0.75rem;
+        padding: 0.3rem 0;
+        font-size: 0.83rem;
+    }
+    .main-content .detail-page .payment-history-item {
+        padding: 0.75rem 1rem;
+        border-bottom: 1px solid #f1f5f9;
+    }
+    .main-content .detail-page .payment-history-item:last-child {
+        border-bottom: none;
+    }
+    /* Tarjetas de resumen fluido en columna derecha */
+    .main-content .detail-page .detail-summary-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+        gap: 0.5rem;
+    }
+    .main-content .detail-page .detail-summary-tile {
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+        border-radius: 10px;
+        padding: 0.55rem 0.5rem;
+        text-align: center;
+        min-width: 0;
+    }
+    .main-content .detail-page .detail-summary-tile .tile-label {
+        font-size: 0.69rem;
+        font-weight: 600;
+        color: #64748b;
+        display: block;
+        margin-bottom: 0.15rem;
+    }
+    .main-content .detail-page .detail-summary-tile .tile-value {
+        font-size: 0.83rem;
+        font-weight: 700;
+        white-space: nowrap;
+        display: block;
+    }
+    @media print {
+        .no-print, .sidebar, nav, .btn {
+            display: none !important;
+        }
+        .main-content {
+            margin: 0 !important;
+            padding: 0 !important;
+        }
+        .card-premium-section {
+            box-shadow: none !important;
+            border: 1px solid #cbd5e1 !important;
+            break-inside: avoid;
+        }
+    }
 </style>
 {% endblock %}
 
 {% block content %}
-<div class="container-fluid py-3">
+<div class="container-fluid px-2 px-md-3 py-3 detail-page">
     <!-- Encabezado con breadcrumb -->
-    <nav aria-label="breadcrumb" class="mb-3">
+    <nav aria-label="breadcrumb" class="mb-3 no-print">
         <ol class="breadcrumb mb-0">
             <li class="breadcrumb-item">
                 <a href="{{ url_for('admin.admin_dashboard') }}" class="text-decoration-none">
@@ -57,19 +212,19 @@
             </h3>
             <p class="text-muted small mb-0">Factura #{{ factura.ID_Factura }} — Cliente: {{ factura.Cliente or 'N/A' }}</p>
         </div>
-        <div>
+        <div class="no-print">
             <a href="{{ url_for('admin.admin_ventas_salidas') }}" class="btn btn-outline-secondary btn-sm px-3 py-2 rounded-3">
                 <i class="fas fa-arrow-left me-1"></i> Volver a Ventas
             </a>
         </div>
     </div>
 
-    <div class="row g-4">
+    <div class="row g-4 align-items-start">
         <!-- Columna Izquierda: Información de Factura y Productos -->
-        <div class="col-lg-8">
+        <div class="col-12 col-xl-8">
             <!-- Información de la Factura -->
             <div class="card-premium-section mb-4">
-                <div class="card-premium-header d-flex justify-content-between align-items-center">
+                <div class="card-premium-header d-flex flex-wrap justify-content-between align-items-center gap-2">
                     <h6 class="fw-bold text-slate-800 mb-0">
                         <i class="fas fa-file-invoice text-primary me-2"></i>Factura #{{ factura.ID_Factura }}
                     </h6>
@@ -77,63 +232,67 @@
                         {{ factura.Estado_Factura_Formateado }}
                     </span>
                 </div>
-                <div class="card-body p-4">
-                    <div class="row g-3">
-                        <div class="col-md-6">
-                            <table class="table table-borderless table-sm mb-0 align-middle detail-kv-table">
-                                <tr>
-                                    <th class="text-secondary small fw-bold py-2">Fecha:</th>
-                                    <td class="small text-slate-800 py-2">{{ factura.Fecha_Formateada or 'N/A' }}</td>
-                                </tr>
-                                <tr>
-                                    <th class="text-secondary small fw-bold py-2">Cliente:</th>
-                                    <td class="small fw-bold text-slate-800 py-2">{{ factura.Cliente or 'N/A' }}</td>
-                                </tr>
-                                <tr>
-                                    <th class="text-secondary small fw-bold py-2">RUC/Cédula:</th>
-                                    <td class="small text-slate-800 py-2">{{ factura.RUC_Cliente or 'N/A' }}</td>
-                                </tr>
-                                <tr>
-                                    <th class="text-secondary small fw-bold py-2">Tipo de Venta:</th>
-                                    <td class="py-2">
-                                        <span class="badge {% if factura.Tipo_Venta_Numerico == 1 %}bg-warning bg-opacity-10 text-warning-dark border border-warning border-opacity-25{% else %}bg-success bg-opacity-10 text-success border border-success border-opacity-25{% endif %} rounded-pill px-2.5 py-1.5 fw-bold">
-                                            {{ factura.Tipo_Venta_Formateado }}
-                                        </span>
-                                    </td>
-                                </tr>
+                <div class="card-body p-3 p-md-4">
+                    <div class="row g-3 g-md-4">
+                        <div class="col-12 col-md-6">
+                            <table class="table table-borderless table-sm detail-kv-table">
+                                <tbody>
+                                    <tr>
+                                        <th>Fecha:</th>
+                                        <td class="fw-semibold">{{ factura.Fecha_Formateada or 'N/A' }}</td>
+                                    </tr>
+                                    <tr>
+                                        <th>Cliente:</th>
+                                        <td class="fw-bold">{{ factura.Cliente or 'N/A' }}</td>
+                                    </tr>
+                                    <tr>
+                                        <th>RUC/Cédula:</th>
+                                        <td class="font-monospace">{{ factura.RUC_Cliente or 'N/A' }}</td>
+                                    </tr>
+                                    <tr>
+                                        <th>Tipo de Venta:</th>
+                                        <td>
+                                            <span class="badge {% if factura.Tipo_Venta_Numerico == 1 %}bg-warning bg-opacity-10 text-warning-dark border border-warning border-opacity-25{% else %}bg-success bg-opacity-10 text-success border border-success border-opacity-25{% endif %} rounded-pill px-2.5 py-1 fw-bold">
+                                                {{ factura.Tipo_Venta_Formateado }}
+                                            </span>
+                                        </td>
+                                    </tr>
+                                </tbody>
                             </table>
                         </div>
-                        <div class="col-md-6">
-                            <table class="table table-borderless table-sm mb-0 align-middle detail-kv-table">
-                                <tr>
-                                    <th class="text-secondary small fw-bold py-2">Movimiento:</th>
-                                    <td class="py-2">
-                                        {% if factura.ID_Movimiento and factura.ID_Movimiento > 0 %}
-                                        <span class="badge {% if factura.Estado_Movimiento == 'Activa' %}bg-success bg-opacity-10 text-success border border-success border-opacity-25{% else %}bg-danger bg-opacity-10 text-danger border border-danger border-opacity-25{% endif %} rounded-pill px-2.5 py-1.5 fw-bold">
-                                            {{ factura.Estado_Movimiento_Formateado }}
-                                        </span>
-                                        {% else %}
-                                        <span class="badge bg-secondary bg-opacity-10 text-secondary border border-secondary border-opacity-25 rounded-pill px-2.5 py-1.5 fw-bold">SIN MOVIMIENTO</span>
-                                        {% endif %}
-                                    </td>
-                                </tr>
-                                <tr>
-                                    <th class="text-secondary small fw-bold py-2">Bodega:</th>
-                                    <td class="small text-slate-800 py-2">{{ factura.Bodega or 'N/A' }}</td>
-                                </tr>
-                                <tr>
-                                    <th class="text-secondary small fw-bold py-2">Usuario:</th>
-                                    <td class="small text-slate-800 py-2">{{ factura.Usuario_Creacion or 'N/A' }}</td>
-                                </tr>
-                                <tr>
-                                    <th class="text-secondary small fw-bold py-2">Tipo Movimiento:</th>
-                                    <td class="small text-slate-800 py-2">{{ factura.Tipo_Movimiento or 'VENTA' }}</td>
-                                </tr>
+                        <div class="col-12 col-md-6">
+                            <table class="table table-borderless table-sm detail-kv-table">
+                                <tbody>
+                                    <tr>
+                                        <th>Movimiento:</th>
+                                        <td>
+                                            {% if factura.ID_Movimiento and factura.ID_Movimiento > 0 %}
+                                            <span class="badge {% if factura.Estado_Movimiento == 'Activa' %}bg-success bg-opacity-10 text-success border border-success border-opacity-25{% else %}bg-danger bg-opacity-10 text-danger border border-danger border-opacity-25{% endif %} rounded-pill px-2.5 py-1 fw-bold">
+                                                {{ factura.Estado_Movimiento_Formateado }}
+                                            </span>
+                                            {% else %}
+                                            <span class="badge bg-secondary bg-opacity-10 text-secondary border border-secondary border-opacity-25 rounded-pill px-2.5 py-1 fw-bold">SIN MOVIMIENTO</span>
+                                            {% endif %}
+                                        </td>
+                                    </tr>
+                                    <tr>
+                                        <th>Bodega:</th>
+                                        <td class="fw-semibold">{{ factura.Bodega or 'N/A' }}</td>
+                                    </tr>
+                                    <tr>
+                                        <th>Usuario:</th>
+                                        <td>{{ factura.Usuario_Creacion or 'N/A' }}</td>
+                                    </tr>
+                                    <tr>
+                                        <th>Tipo Movimiento:</th>
+                                        <td>{{ factura.Tipo_Movimiento or 'VENTA' }}</td>
+                                    </tr>
+                                </tbody>
                             </table>
                         </div>
                     </div>
 
-                    <!-- Observación a ancho completo (mantiene alineación perfecta) -->
+                    <!-- Observación a ancho completo -->
                     <div class="border-top pt-3 mt-3">
                         <div class="text-secondary small fw-bold mb-1.5">
                             <i class="fas fa-sticky-note text-primary me-1"></i>Observación:
@@ -149,18 +308,18 @@
                     <h6 class="fw-bold text-slate-800 mb-0">
                         <i class="fas fa-boxes text-primary me-2"></i>Productos Vendidos
                     </h6>
-                    <span class="badge bg-light text-dark border rounded-pill">{{ total_productos }} productos</span>
+                    <span class="badge bg-light text-dark border rounded-pill px-2.5 py-1">{{ total_productos }} producto{% if total_productos != 1 %}s{% endif %}</span>
                 </div>
                 <div class="card-body p-0">
                     <div class="table-responsive">
-                        <table class="table table-hover table-modern align-middle mb-0">
+                        <table class="table table-hover table-modern detail-products-table align-middle mb-0">
                             <thead>
                                 <tr>
-                                    <th style="width: 50px;">#</th>
+                                    <th style="width: 42px;" class="text-center">#</th>
                                     <th>Código</th>
                                     <th>Producto</th>
                                     <th>Categoría</th>
-                                    <th class="text-center">Cantidad</th>
+                                    <th class="text-center">Cant.</th>
                                     <th class="text-center">Unidad</th>
                                     <th class="text-end">Precio Unit.</th>
                                     <th class="text-end">Subtotal</th>
@@ -170,25 +329,25 @@
                                 {% for detalle in detalles %}
                                 {% set es_regalia = (detalle.Precio_Unitario|default(0)|float) <= 0 %}
                                 <tr class="{% if es_regalia %}table-success bg-opacity-10{% endif %}">
-                                    <td>{{ loop.index }}</td>
-                                    <td><span class="font-monospace small text-muted">{{ detalle.COD_Producto or 'N/A' }}</span></td>
+                                    <td class="text-center text-muted">{{ loop.index }}</td>
+                                    <td class="text-nowrap"><span class="font-monospace small text-muted">{{ detalle.COD_Producto or 'N/A' }}</span></td>
                                     <td class="fw-bold text-slate-800">
                                         {{ detalle.Producto or 'N/A' }}
                                         {% if es_regalia %}
-                                        <span class="badge bg-success ms-1">🎁 REGALÍA / BONIFICACIÓN</span>
+                                        <span class="badge bg-success ms-1">🎁 REGALÍA</span>
                                         {% endif %}
                                     </td>
-                                    <td>{{ detalle.Categoria or 'N/A' }}</td>
-                                    <td class="text-center fw-semibold">{{ detalle.Cantidad | cantidad }}</td>
-                                    <td class="text-center"><span class="badge bg-light text-dark border">{{ detalle.Unidad_Medida or 'UNIDAD' }}</span></td>
-                                    <td class="text-end fw-semibold text-slate-700">
+                                    <td class="small text-slate-600">{{ detalle.Categoria or 'N/A' }}</td>
+                                    <td class="text-center fw-semibold font-monospace text-nowrap">{{ detalle.Cantidad | cantidad }}</td>
+                                    <td class="text-center text-nowrap"><span class="badge bg-light text-dark border">{{ detalle.Unidad_Medida or 'UNIDAD' }}</span></td>
+                                    <td class="text-end fw-semibold text-slate-700 font-monospace text-nowrap">
                                         {% if es_regalia %}
                                         <span class="badge bg-success bg-opacity-10 text-success border border-success">REGALÍA (C$ 0.00)</span>
                                         {% else %}
                                         C$ {{ detalle.Precio_Unitario | cantidad }}
                                         {% endif %}
                                     </td>
-                                    <td class="text-end fw-bold text-slate-800">C$ {{ detalle.Subtotal | cantidad }}</td>
+                                    <td class="text-end fw-bold text-slate-800 font-monospace text-nowrap">C$ {{ detalle.Subtotal | cantidad }}</td>
                                 </tr>
                                 {% endfor %}
                             </tbody>
@@ -196,20 +355,20 @@
                                 {% if descuento is defined and descuento > 0 %}
                                 <tr class="fw-semibold text-slate-700">
                                     <td colspan="7" class="text-end">SUBTOTAL PRODUCTOS:</td>
-                                    <td class="text-end font-monospace">C$ {{ subtotal_productos | cantidad }}</td>
+                                    <td class="text-end font-monospace text-nowrap">C$ {{ subtotal_productos | cantidad }}</td>
                                 </tr>
                                 <tr class="fw-semibold text-danger">
                                     <td colspan="7" class="text-end"><i class="fas fa-tag me-1"></i>DESCUENTO:</td>
-                                    <td class="text-end font-monospace">- C$ {{ descuento | cantidad }}</td>
+                                    <td class="text-end font-monospace text-nowrap">- C$ {{ descuento | cantidad }}</td>
                                 </tr>
                                 <tr class="fw-bold text-slate-800 border-top">
                                     <td colspan="7" class="text-end">TOTAL NETO:</td>
-                                    <td class="text-end text-success font-monospace" style="font-size: 1.1rem;">C$ {{ total_venta | cantidad }}</td>
+                                    <td class="text-end text-success font-monospace text-nowrap" style="font-size: 1.05rem;">C$ {{ total_venta | cantidad }}</td>
                                 </tr>
                                 {% else %}
                                 <tr class="fw-bold text-slate-800">
                                     <td colspan="7" class="text-end">TOTAL VENTA:</td>
-                                    <td class="text-end text-success font-monospace" style="font-size: 1.1rem;">C$ {{ total_venta | cantidad }}</td>
+                                    <td class="text-end text-success font-monospace text-nowrap" style="font-size: 1.05rem;">C$ {{ total_venta | cantidad }}</td>
                                 </tr>
                                 {% endif %}
                             </tfoot>
@@ -219,8 +378,8 @@
             </div>
         </div>
 
-        <!-- Columna Derecha: Métodos de Pago y Acciones -->
-        <div class="col-lg-4">
+        <!-- Columna Derecha: Métodos de Pago, Acciones, Historial e Info Adicional -->
+        <div class="col-12 col-xl-4">
             <!-- MÉTODOS DE PAGO -->
             <div class="card-premium-section mb-4">
                 <div class="card-premium-header bg-success-soft">
@@ -228,113 +387,89 @@
                         <i class="fas fa-wallet me-2"></i>Métodos de Pago
                     </h6>
                 </div>
-                <div class="card-body p-4">
+                <div class="card-body p-3 p-md-4">
                     {% if metodos_pago and metodos_pago|length > 0 %}
-                        <div class="table-responsive mb-3">
-                            <table class="table table-sm table-modern align-middle mb-0">
-                                <thead>
-                                    <tr>
-                                        <th>Método</th>
-                                        <th class="text-end">Monto</th>
-                                        <th>Referencia</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {% for pago in metodos_pago %}
-                                    <tr>
-                                        <td>
-                                            {% if pago.nombre == 'Efectivo' %}
-                                                <i class="fas fa-money-bill-wave text-success me-1"></i>
-                                            {% elif pago.nombre == 'Transferencia' %}
-                                                <i class="fas fa-university text-primary me-1"></i>
-                                            {% elif pago.nombre == 'Depósito Bancario' %}
-                                                <i class="fas fa-piggy-bank text-info me-1"></i>
-                                            {% elif pago.nombre == 'Tarjeta Débito' or pago.nombre == 'Tarjeta Crédito' %}
-                                                <i class="fas fa-credit-card text-warning me-1"></i>
-                                            {% elif pago.nombre == 'Cheque' %}
-                                                <i class="fas fa-money-check-alt text-secondary me-1"></i>
-                                            {% else %}
-                                                <i class="fas fa-file-invoice-dollar me-1"></i>
-                                            {% endif %}
-                                            <span class="small fw-semibold">{{ pago.nombre }}</span>
-                                        </td>
-                                        <td class="text-end text-success fw-bold font-monospace small">
-                                            C$ {{ "{:,.2f}".format(pago.monto) }}
-                                        </td>
-                                        <td>
-                                            {% if pago.referencia %}
-                                                <small class="text-muted font-monospace">{{ pago.referencia }}</small>
-                                            {% else %}
-                                                <small class="text-muted">---</small>
-                                            {% endif %}
-                                        </td>
-                                    </tr>
-                                    {% endfor %}
-                                </tbody>
-                                <tfoot>
-                                    <tr class="fw-bold">
-                                        <td class="text-end small">TOTAL PAGADO:</td>
-                                        <td class="text-end text-success font-monospace small">
-                                            C$ {{ "{:,.2f}".format(total_pagado) }}
-                                        </td>
-                                        <td></td>
-                                    </tr>
-                                    {% if saldo_pendiente > 0 %}
-                                    <tr class="fw-bold">
-                                        <td class="text-end small">SALDO PENDIENTE:</td>
-                                        <td class="text-end text-danger font-monospace small">
-                                            C$ {{ "{:,.2f}".format(saldo_pendiente) }}
-                                        </td>
-                                        <td>
-                                            {% if credito_info.Fecha_Vencimiento_Max %}
-                                            <span class="badge bg-danger bg-opacity-10 text-danger border border-danger border-opacity-25 rounded-pill px-2 py-1" style="font-size: 0.65rem;">
-                                                {% if credito_info.Fecha_Vencimiento_Max is string %}
-                                                    Vence: {{ credito_info.Fecha_Vencimiento_Max }}
-                                                {% else %}
-                                                    Vence: {{ credito_info.Fecha_Vencimiento_Max.strftime('%d/%m/%Y') }}
-                                                {% endif %}
-                                            </span>
-                                            {% endif %}
-                                        </td>
-                                    </tr>
+                        <div class="payment-list-box mb-3">
+                            {% for pago in metodos_pago %}
+                            <div class="payment-item-row">
+                                <div class="payment-item-main">
+                                    <div class="d-flex align-items-center gap-1.5 small fw-semibold text-slate-800">
+                                        {% if pago.nombre == 'Efectivo' %}
+                                            <i class="fas fa-money-bill-wave text-success"></i>
+                                        {% elif pago.nombre == 'Transferencia' %}
+                                            <i class="fas fa-university text-primary"></i>
+                                        {% elif pago.nombre == 'Depósito Bancario' %}
+                                            <i class="fas fa-piggy-bank text-info"></i>
+                                        {% elif pago.nombre == 'Tarjeta Débito' or pago.nombre == 'Tarjeta Crédito' %}
+                                            <i class="fas fa-credit-card text-warning"></i>
+                                        {% elif pago.nombre == 'Cheque' %}
+                                            <i class="fas fa-money-check-alt text-secondary"></i>
+                                        {% else %}
+                                            <i class="fas fa-file-invoice-dollar text-secondary"></i>
+                                        {% endif %}
+                                        <span>{{ pago.nombre }}</span>
+                                    </div>
+                                    {% if pago.referencia %}
+                                    <div class="text-muted font-monospace mt-0.5" style="font-size: 0.74rem; word-break: break-word;">
+                                        Ref: {{ pago.referencia }}
+                                    </div>
                                     {% endif %}
-                                </tfoot>
-                            </table>
+                                </div>
+                                <div class="payment-item-amount fw-bold text-success font-monospace small">
+                                    C$ {{ "{:,.2f}".format(pago.monto) }}
+                                </div>
+                            </div>
+                            {% endfor %}
+
+                            <div class="payment-totals-box">
+                                <div class="payment-kv-row fw-bold">
+                                    <span class="text-secondary">TOTAL PAGADO:</span>
+                                    <span class="text-success font-monospace text-nowrap">C$ {{ "{:,.2f}".format(total_pagado) }}</span>
+                                </div>
+                                {% if saldo_pendiente > 0 %}
+                                <div class="payment-kv-row fw-bold">
+                                    <span class="text-secondary">SALDO PENDIENTE:</span>
+                                    <span class="text-danger font-monospace text-nowrap">C$ {{ "{:,.2f}".format(saldo_pendiente) }}</span>
+                                </div>
+                                {% if credito_info.Fecha_Vencimiento_Max %}
+                                <div class="payment-kv-row">
+                                    <span class="text-secondary small">Vencimiento:</span>
+                                    <span class="badge bg-danger bg-opacity-10 text-danger border border-danger border-opacity-25 rounded-pill px-2.5 py-1 text-nowrap" style="font-size: 0.7rem;">
+                                        {% if credito_info.Fecha_Vencimiento_Max is string %}
+                                            {{ credito_info.Fecha_Vencimiento_Max }}
+                                        {% else %}
+                                            {{ credito_info.Fecha_Vencimiento_Max.strftime('%d/%m/%Y') }}
+                                        {% endif %}
+                                    </span>
+                                </div>
+                                {% endif %}
+                                {% endif %}
+                            </div>
                         </div>
 
-                        <!-- Resumen rápido -->
-                        <div class="row g-2 mb-3">
+                        <!-- Resumen rápido fluido -->
+                        <div class="detail-summary-grid mb-3">
                             {% if descuento is defined and descuento > 0 %}
-                            <div class="col-4">
-                                <div class="bg-light border text-center p-2 rounded-3">
-                                    <small class="text-muted d-block" style="font-size: 0.68rem; font-weight: 500;">Subtotal</small>
-                                    <span class="mb-0 fw-bold text-slate-700 font-monospace small">C$ {{ "{:,.2f}".format(subtotal_productos) }}</span>
-                                </div>
+                            <div class="detail-summary-tile">
+                                <span class="tile-label">Subtotal</span>
+                                <span class="tile-value text-slate-700 font-monospace">C$ {{ "{:,.2f}".format(subtotal_productos) }}</span>
                             </div>
-                            <div class="col-4">
-                                <div class="bg-light border text-center p-2 rounded-3 border-danger-subtle" style="background-color: #fef2f2 !important;">
-                                    <small class="text-danger d-block" style="font-size: 0.68rem; font-weight: 600;">Descuento</small>
-                                    <span class="mb-0 fw-bold text-danger font-monospace small">-C$ {{ "{:,.2f}".format(descuento) }}</span>
-                                </div>
+                            <div class="detail-summary-tile border-danger-subtle" style="background-color: #fef2f2;">
+                                <span class="tile-label text-danger">Descuento</span>
+                                <span class="tile-value text-danger font-monospace">-C$ {{ "{:,.2f}".format(descuento) }}</span>
                             </div>
-                            <div class="col-4">
-                                <div class="bg-light border text-center p-2 rounded-3">
-                                    <small class="text-success d-block" style="font-size: 0.68rem; font-weight: 600;">Total Neto</small>
-                                    <span class="mb-0 fw-bold text-success font-monospace small">C$ {{ "{:,.2f}".format(total_venta) }}</span>
-                                </div>
+                            <div class="detail-summary-tile">
+                                <span class="tile-label text-success">Total Neto</span>
+                                <span class="tile-value text-success font-monospace">C$ {{ "{:,.2f}".format(total_venta) }}</span>
                             </div>
                             {% else %}
-                            <div class="col-6">
-                                <div class="bg-light border text-center p-2 rounded-3">
-                                    <small class="text-muted d-block" style="font-size: 0.7rem; font-weight: 500;">Total Factura</small>
-                                    <span class="mb-0 fw-bold text-slate-800 font-monospace small">C$ {{ "{:,.2f}".format(total_venta) }}</span>
-                                </div>
+                            <div class="detail-summary-tile">
+                                <span class="tile-label">Total Factura</span>
+                                <span class="tile-value text-slate-800 font-monospace">C$ {{ "{:,.2f}".format(total_venta) }}</span>
                             </div>
-                            <div class="col-6">
-                                <div class="bg-light border text-center p-2 rounded-3">
-                                    <small class="text-muted d-block" style="font-size: 0.7rem; font-weight: 500;">{% if saldo_pendiente > 0 %}Pendiente{% else %}Pagado{% endif %}</small>
-                                    <span class="mb-0 fw-bold {% if saldo_pendiente > 0 %}text-danger{% else %}text-success{% endif %} font-monospace small">C$ {{ "{:,.2f}".format(saldo_pendiente if saldo_pendiente > 0 else total_pagado) }}</span>
-                                </div>
+                            <div class="detail-summary-tile">
+                                <span class="tile-label">{% if saldo_pendiente > 0 %}Pendiente{% else %}Pagado{% endif %}</span>
+                                <span class="tile-value {% if saldo_pendiente > 0 %}text-danger{% else %}text-success{% endif %} font-monospace">C$ {{ "{:,.2f}".format(saldo_pendiente if saldo_pendiente > 0 else total_pagado) }}</span>
                             </div>
                             {% endif %}
                         </div>
@@ -342,16 +477,17 @@
                         <!-- Barra de progreso de pago -->
                         <div class="mt-2">
                             <div class="d-flex justify-content-between align-items-center mb-1">
-                                <small class="text-muted small">Progreso de pago</small>
+                                <small class="text-muted">Progreso de pago</small>
                                 {% set porcentaje_pagado = (total_pagado / total_venta * 100) if total_venta > 0 else 0 %}
+                                {% if porcentaje_pagado > 100 %}{% set porcentaje_pagado = 100 %}{% endif %}
                                 <span class="small fw-bold text-slate-700">{{ porcentaje_pagado | cantidad }}%</span>
                             </div>
                             <div class="progress" style="height: 8px; border-radius: 4px;">
-                                <div class="progress-bar {% if porcentaje_pagado == 100 %}bg-success{% elif porcentaje_pagado >= 50 %}bg-info{% elif porcentaje_pagado > 0 %}bg-warning text-dark{% else %}bg-secondary{% endif %}" 
-                                     role="progressbar" 
-                                     style="width: {{ porcentaje_pagado }}%;" 
-                                     aria-valuenow="{{ porcentaje_pagado }}" 
-                                     aria-valuemin="0" 
+                                <div class="progress-bar {% if porcentaje_pagado >= 99.9 %}bg-success{% elif porcentaje_pagado >= 50 %}bg-info{% elif porcentaje_pagado > 0 %}bg-warning text-dark{% else %}bg-secondary{% endif %}"
+                                     role="progressbar"
+                                     style="width: {{ porcentaje_pagado }}%;"
+                                     aria-valuenow="{{ porcentaje_pagado }}"
+                                     aria-valuemin="0"
                                      aria-valuemax="100">
                                 </div>
                             </div>
@@ -393,31 +529,28 @@
             </div>
 
             <!-- Acciones -->
-            <div class="card-premium-section mb-4">
+            <div class="card-premium-section mb-4 no-print">
                 <div class="card-premium-header bg-light">
                     <h6 class="fw-bold text-slate-800 mb-0">
                         <i class="fas fa-cog me-2"></i>Acciones
                     </h6>
                 </div>
-                <div class="card-body p-4">
+                <div class="card-body p-3 p-md-4">
                     <div class="d-grid gap-2">
-                        <!-- Botón Imprimir Ticket -->
-                        <a href="{{ url_for('admin.admin_generar_ticket', id_factura=factura.ID_Factura) }}" 
+                        <a href="{{ url_for('admin.admin_generar_ticket', id_factura=factura.ID_Factura) }}"
                            class="btn btn-outline-primary btn-sm rounded-3 py-2 fw-semibold">
                             <i class="fas fa-print me-1"></i> Imprimir Ticket
                         </a>
 
-                        <!-- Botón Anular (solo Administrador y si está ACTIVA) -->
                         {% if factura.Estado_Factura == 'Activa' and current_user.rol == 'Administrador' %}
-                        <button type="button" 
-                                class="btn btn-outline-danger btn-sm rounded-3 py-2 fw-semibold" 
+                        <button type="button"
+                                class="btn btn-outline-danger btn-sm rounded-3 py-2 fw-semibold"
                                 onclick="anularVenta({{ factura.ID_Factura }})">
                             <i class="fas fa-ban me-1"></i> Anular Venta
                         </button>
                         {% endif %}
 
-                        <!-- Volver -->
-                        <a href="{{ url_for('admin.admin_ventas_salidas') }}" 
+                        <a href="{{ url_for('admin.admin_ventas_salidas') }}"
                            class="btn btn-outline-secondary btn-sm rounded-3 py-2">
                             <i class="fas fa-arrow-left me-1"></i> Volver a Ventas
                         </a>
@@ -428,60 +561,48 @@
             <!-- Historial de Pagos -->
             {% if tiene_credito_pendiente and pagos and pagos|length > 0 %}
             <div class="card-premium-section mb-4">
-                <div class="card-premium-header">
+                <div class="card-premium-header d-flex justify-content-between align-items-center">
                     <h6 class="fw-bold text-slate-800 mb-0">
                         <i class="fas fa-history me-2 text-primary"></i>Historial de Pagos
                     </h6>
+                    <span class="badge bg-light text-dark border rounded-pill">{{ pagos|length }}</span>
                 </div>
                 <div class="card-body p-0">
-                    <div class="table-responsive">
-                        <table class="table table-hover table-modern align-middle mb-0">
-                            <thead>
-                                <tr>
-                                    <th>Fecha</th>
-                                    <th>Monto</th>
-                                    <th>Forma de Pago</th>
-                                    <th>Referencia</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {% for pago in pagos %}
-                                <tr>
-                                    <td class="small text-slate-700">
-                                        {% if pago.Fecha_Original %}
-                                            {{ pago.Fecha_Original.strftime('%d/%m/%Y %H:%M') if pago.Fecha_Original is not string else pago.Fecha_Original }}
-                                        {% else %}
-                                            {{ pago.Fecha_Pago_Formateada or 'N/A' }}
-                                        {% endif %}
-                                    </td>
-                                    <td class="text-success fw-bold font-monospace small">
-                                        C$ {{ "%.2f"|format(pago.Monto_Pago) if pago.Monto_Pago else '0.00' }}
-                                    </td>
-                                    <td>
-                                        <span class="badge {% if pago.Forma_Pago == 'Efectivo' %}bg-success{% elif pago.Forma_Pago == 'Transferencia' %}bg-info{% elif pago.Forma_Pago == 'Tarjeta' %}bg-warning{% else %}bg-secondary{% endif %} rounded-pill px-2 py-1" style="font-size: 0.75rem;">
-                                            {{ pago.Forma_Pago or 'N/A' }}
-                                        </span>
-                                    </td>
-                                    <td>
-                                        <small class="text-muted">
-                                            {{ pago.Numero_Comprobante or 'Sin referencia' }}
-                                        </small>
-                                    </td>
-                                </tr>
-                                {% endfor %}
-                            </tbody>
-                        </table>
+                    {% for pago in pagos %}
+                    <div class="payment-history-item">
+                        <div class="d-flex justify-content-between align-items-center gap-2 mb-1">
+                            <span class="small text-slate-600 font-monospace">
+                                <i class="far fa-clock me-1 text-muted"></i>
+                                {% if pago.Fecha_Original %}
+                                    {{ pago.Fecha_Original.strftime('%d/%m/%Y %H:%M') if pago.Fecha_Original is not string else pago.Fecha_Original }}
+                                {% else %}
+                                    {{ pago.Fecha_Pago_Formateada or 'N/A' }}
+                                {% endif %}
+                            </span>
+                            <span class="text-success fw-bold font-monospace small text-nowrap">
+                                C$ {{ "{:,.2f}".format(pago.Monto_Pago) if pago.Monto_Pago else '0.00' }}
+                            </span>
+                        </div>
+                        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                            <span class="badge {% if pago.Forma_Pago == 'Efectivo' %}bg-success bg-opacity-10 text-success border border-success border-opacity-25{% elif pago.Forma_Pago == 'Transferencia' %}bg-info bg-opacity-10 text-info border border-info border-opacity-25{% elif pago.Forma_Pago == 'Tarjeta' %}bg-warning bg-opacity-10 text-warning-dark border border-warning border-opacity-25{% else %}bg-secondary bg-opacity-10 text-secondary border border-secondary border-opacity-25{% endif %} rounded-pill px-2 py-1" style="font-size: 0.72rem;">
+                                {{ pago.Forma_Pago or 'N/A' }}
+                            </span>
+                            {% if pago.Numero_Comprobante %}
+                            <small class="text-muted font-monospace" style="word-break: break-word;">Ref: {{ pago.Numero_Comprobante }}</small>
+                            {% endif %}
+                        </div>
                     </div>
+                    {% endfor %}
                 </div>
             </div>
             {% elif tiene_credito_pendiente and credito_info.Saldo_Pendiente_Total > 0 %}
             <div class="card-premium-section mb-4">
                 <div class="card-premium-header bg-warning-soft">
-                    <h6 class="fw-bold text-warning mb-0">
+                    <h6 class="fw-bold text-warning-dark mb-0">
                         <i class="fas fa-exclamation-triangle me-2"></i>Información de Crédito
                     </h6>
                 </div>
-                <div class="card-body p-4">
+                <div class="card-body p-3 p-md-4">
                     <div class="bg-light p-3 rounded-3 border">
                         <div class="d-flex justify-content-between align-items-center mb-2 pb-2 border-bottom">
                             <span class="small fw-bold text-slate-700">Saldo Pendiente:</span>
@@ -490,7 +611,7 @@
                         {% if credito_info.Fecha_Vencimiento_Max %}
                         <div class="d-flex justify-content-between align-items-center mb-2 pb-2 border-bottom">
                             <span class="small text-muted">Próximo Vencimiento:</span>
-                            <span class="small fw-semibold text-slate-800">
+                            <span class="small fw-semibold text-slate-800 font-monospace">
                                 {% if credito_info.Fecha_Vencimiento_Max is string %}
                                     {{ credito_info.Fecha_Vencimiento_Max }}
                                 {% else %}
@@ -505,7 +626,7 @@
                             <span class="small fw-semibold text-slate-800">{{ credito_info.Documentos_Credito }}</span>
                         </div>
                         {% endif %}
-                        <div class="text-center mt-3">
+                        <div class="text-center mt-2">
                             <small class="text-muted"><i class="fas fa-info-circle me-1"></i>No hay pagos registrados para este crédito.</small>
                         </div>
                     </div>
@@ -520,19 +641,19 @@
                         <i class="fas fa-info-circle me-2 text-primary"></i>Información Adicional
                     </h6>
                 </div>
-                <div class="card-body p-4">
+                <div class="card-body p-3 p-md-4">
                     <div class="border-bottom pb-3 mb-3">
-                        <label class="form-label-premium filter-label-premium mb-1">Información de la Empresa</label>
+                        <div class="small fw-bold text-slate-700 mb-1">Información de la Empresa</div>
                         <div class="small text-slate-800 fw-semibold">{{ factura.Nombre_Empresa or 'Empresa' }}</div>
-                        <div class="small text-muted">
+                        <div class="small text-muted lh-base">
                             RUC: {{ factura.RUC_Empresa or 'N/A' }}<br>
                             Tel: {{ factura.Telefono_Empresa or 'N/A' }}<br>
                             Dir: {{ factura.Direccion_Empresa or 'N/A' }}
                         </div>
                     </div>
                     <div>
-                        <label class="form-label-premium filter-label-premium mb-1">Información del Documento</label>
-                        <div class="small text-muted">
+                        <div class="small fw-bold text-slate-700 mb-1">Información del Documento</div>
+                        <div class="small text-muted lh-base">
                             <span class="fw-semibold text-slate-800">Factura #:</span> {{ factura.ID_Factura }}<br>
                             <span class="fw-semibold text-slate-800">Estado Factura:</span> {{ factura.Estado_Factura_Formateado }}<br>
                             <span class="fw-semibold text-slate-800">Tipo Venta:</span> {{ factura.Tipo_Venta_Formateado }}<br>
