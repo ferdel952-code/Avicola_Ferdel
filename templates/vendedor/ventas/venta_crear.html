@@ -340,6 +340,15 @@
                 <div class="tab-content" id="modoAgregarTabContent">
                     <!-- MODO POS (RÁPIDO) -->
                     <div class="tab-pane fade show active" id="pos-pane" role="tabpanel">
+                        <div class="d-flex justify-content-between align-items-center mb-2 gap-2 flex-wrap">
+                            <small class="text-muted fw-semibold">
+                                <i class="bi bi-hand-index-thumb me-1"></i>Toca un producto para vender o agrega una regalía
+                            </small>
+                            <button type="button" class="btn btn-warning btn-sm text-dark fw-bold shadow-sm rounded-pill px-3"
+                                id="btnAbrirModalRegaliaPos">
+                                <i class="bi bi-gift me-1"></i>+ Regalía
+                            </button>
+                        </div>
                         <div class="row g-2" id="posGrid"
                             style="max-height: 400px; overflow-y: auto; overflow-x: hidden; padding-right: 4px; padding-bottom: 10px;">
                             {% for prod in inventario %}
@@ -383,7 +392,8 @@
                                     {% for prod in inventario %}
                                     <option value="{{ prod.ID_Producto }}" data-nombre="{{ prod.Nombre }}"
                                         data-codigo="{{ prod.COD_Producto }}" data-precio="{{ prod.Precio_Ruta }}"
-                                        data-stock="{{ prod.Stock_Disponible }}" data-unidad="{{ prod.Unidad_Medida }}">
+                                        data-stock="{{ prod.Stock_Disponible }}" data-unidad="{{ prod.Unidad_Medida }}"
+                                        data-categoria="{{ prod.ID_Categoria or '' }}">
                                         {{ prod.Nombre|truncate(35) }} (Stock: {{ prod.Stock_Disponible }})
                                     </option>
                                     {% endfor %}
@@ -408,6 +418,9 @@
                                     <button type="button" class="btn btn-primary flex-fill" id="btnAgregarProducto">
                                         <i class="bi bi-plus-circle me-2"></i>Agregar Manual
                                     </button>
+                                    <button type="button" class="btn btn-warning text-dark fw-bold" id="btnAgregarRegaliaManual">
+                                        <i class="bi bi-gift me-1"></i>+ Regalía
+                                    </button>
                                 </div>
                             </div>
                         </div>
@@ -423,7 +436,11 @@
                     <h5 class="mb-0">
                         <i class="bi bi-cart-check me-2"></i>Productos Agregados
                     </h5>
-                    <div class="d-flex gap-2">
+                    <div class="d-flex align-items-center gap-2 flex-wrap">
+                        <button type="button" class="btn btn-warning btn-sm text-dark fw-bold py-0.5 px-2.5 rounded-pill"
+                            id="btnAbrirModalRegalia">
+                            <i class="bi bi-gift me-1"></i>+ Regalía
+                        </button>
                         <span id="contadorProductos" class="badge bg-primary">0 productos</span>
                         <span id="indicadorTotal" class="badge bg-success">Total: C$ 0.00</span>
                     </div>
@@ -757,7 +774,8 @@
                             {% for prod in inventario %}
                             <tr data-id="{{ prod.ID_Producto }}" data-nombre="{{ prod.Nombre|replace("'", "\\'") }}"
                                 data-codigo="{{ prod.COD_Producto }}" data-precio="{{ prod.Precio_Ruta }}"
-                                data-stock="{{ prod.Stock_Disponible }}" data-unidad="{{ prod.Unidad_Medida }}">
+                                data-stock="{{ prod.Stock_Disponible }}" data-unidad="{{ prod.Unidad_Medida }}"
+                                data-categoria="{{ prod.ID_Categoria or '' }}">
                                 <td class="text-center">{{ loop.index }}</td>
                                 <td class="fw-bold small">{{ prod.Nombre|truncate(25) }}</td>
                                 <td class="small">{{ prod.COD_Producto }}</td>
@@ -788,6 +806,83 @@
 </div>
 
 
+<!-- Modal de Agregar Regalía / Bonificación -->
+<div class="modal fade" id="modalAgregarRegalia" tabindex="-1">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow-lg">
+            <div class="modal-header bg-warning text-dark">
+                <h5 class="modal-title fw-bold">
+                    <i class="bi bi-gift me-2"></i>Agregar Regalía / Bonificación
+                </h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <div class="alert alert-warning py-2 px-3 small mb-3 d-flex align-items-center gap-2">
+                    <i class="bi bi-info-circle-fill fs-5"></i>
+                    <div>Las regalías se facturan a <strong>C$ 0.00</strong> y se descuentan del inventario de ruta como movimiento de <strong>Regalías</strong>.</div>
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label fw-bold small mb-1" for="regalia_producto_select">
+                        Producto de Inventario en Ruta
+                    </label>
+                    <select class="form-select" id="regalia_producto_select">
+                        <option value="">Seleccione un producto...</option>
+                    </select>
+                    <div id="regalia_stock_info" class="form-text mt-1 fw-semibold text-muted" style="display: none;"></div>
+                </div>
+
+                <!-- Cantidad Normal -->
+                <div class="mb-3" id="regalia_cantidad_normal_wrap">
+                    <label class="form-label fw-bold small mb-1" for="regalia_cantidad">Cantidad a regalar</label>
+                    <div class="input-group">
+                        <input type="number" class="form-control fw-bold text-center" id="regalia_cantidad"
+                            min="0.01" step="0.01" value="1">
+                        <span class="input-group-text" id="regalia_unidad_label">und</span>
+                    </div>
+                </div>
+
+                <!-- Cantidad Huevos (Cajillas + Huevos Sueltos) -->
+                <div class="mb-3 d-none" id="regalia_cantidad_huevos_wrap">
+                    <label class="form-label fw-bold small mb-1">
+                        Cantidad (Cajillas y Huevos Sueltos)
+                    </label>
+                    <div class="row g-2">
+                        <div class="col-6">
+                            <div class="input-group">
+                                <input type="number" class="form-control fw-bold text-center" id="regalia_cajillas"
+                                    min="0" step="1" value="0" placeholder="Cajillas">
+                                <span class="input-group-text">caj</span>
+                            </div>
+                        </div>
+                        <div class="col-6">
+                            <div class="input-group">
+                                <input type="number" class="form-control fw-bold text-center" id="regalia_sueltos"
+                                    min="0" max="29" step="1" value="0" placeholder="Sueltos">
+                                <span class="input-group-text">und</span>
+                            </div>
+                        </div>
+                    </div>
+                    <small class="text-muted d-block mt-1" id="regalia_huevos_preview">
+                        1 cajilla equivale a 30 huevos.
+                    </small>
+                </div>
+
+                <div class="p-2.5 rounded-3 bg-light border d-flex justify-content-between align-items-center">
+                    <span class="small fw-bold text-secondary">Precio Unitario / Subtotal:</span>
+                    <span class="badge bg-warning text-dark fs-6 px-3 py-1.5">🎁 REGALÍA (C$ 0.00)</span>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
+                <button type="button" class="btn btn-warning text-dark fw-bold" id="btnConfirmarAgregarRegalia">
+                    <i class="bi bi-gift me-1"></i>Agregar Regalía
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
 <img id="logo-ferdel-fuente" src="{{ url_for('static', filename='ferdel.png') }}" style="display: none;"
     crossorigin="anonymous">
 
@@ -815,6 +910,7 @@
     // VARIABLES GLOBALES
     // ============================================
     const ID_RUTA_ACTUAL = "{{ asignacion.ID_Ruta }}";
+    const ID_CATEGORIA_HUEVOS = 1;
     let saldoClienteActual = 0;
     let facturasPendientes = [];
     let productos = [];
@@ -1095,18 +1191,22 @@
             const conceptoAbono = abono > 0 ?
                 (venta.datos.tipo_venta === '1' ? 'PAGO AL CONTADO' : (abono >= totalVenta ? 'PAGO TOTAL DE LA VENTA' : 'ABONO A CUENTA')) : '';
 
-            const productosHtml = venta.datos.productos.filter(p => (parseFloat(p.precio) || 0) > 0).map(p => {
-                const subtotal = p.cantidad * p.precio;
+            const productosHtml = venta.datos.productos.map(p => {
+                const esRegalia = Boolean(p.es_bonificacion) || (parseFloat(p.precio) || 0) <= 0;
+                const precioNum = esRegalia ? 0 : (parseFloat(p.precio) || 0);
+                const subtotal = (parseFloat(p.cantidad) || 0) * precioNum;
+                const cantTexto = formatearCantidadTicketOffline(p);
                 return `
                     <tr>
                         <td class="text-left">
                             <div class="product-desc" title="${p.nombre.replace(/"/g, '&quot;')}">
                                 ${p.nombre.length > 30 ? p.nombre.substring(0, 30) + '...' : p.nombre}
+                                ${esRegalia ? '<span class="bold">(REGALÍA)</span>' : ''}
                             </div>
                             ${p.codigo && p.codigo !== 'N/A' ? `<div class="product-code">Cod: ${p.codigo}</div>` : ''}
                         </td>
-                        <td class="text-right">${p.cantidad}</td>
-                        <td class="text-right">C$ ${p.precio.toFixed(2)}</td>
+                        <td class="text-right">${cantTexto}</td>
+                        <td class="text-right">${esRegalia ? 'REGALÍA' : 'C$ ' + precioNum.toFixed(2)}</td>
                         <td class="text-right">C$ ${subtotal.toFixed(2)}</td>
                     </tr>`;
             }).join('');
@@ -1699,43 +1799,57 @@
         }
     }
 
-    async function validarStockOffline(productos) {
+    async function validarStockOffline(productosLista) {
         try {
             const inventarioLocal = await localforage.getItem('inventario_local');
+            const requeridoPorId = {};
+            const nombresPorId = {};
+            for (let prod of productosLista) {
+                const key = String(prod.id);
+                requeridoPorId[key] = (requeridoPorId[key] || 0) + (parseFloat(prod.cantidad) || 0);
+                nombresPorId[key] = prod.nombre;
+            }
 
             if (inventarioLocal && inventarioLocal.data && inventarioLocal.data.length > 0) {
-                for (let prod of productos) {
-                    const productoLocal = inventarioLocal.data.find(p => p.ID_Producto == prod.id);
+                for (let [prodId, cantTotal] of Object.entries(requeridoPorId)) {
+                    const productoLocal = inventarioLocal.data.find(p => String(p.ID_Producto) === prodId);
                     const stockDisponible = productoLocal ? parseFloat(productoLocal.Stock_Disponible) : 0;
 
-                    if (prod.cantidad > stockDisponible) {
-                        showAlert('warning', `Stock insuficiente para ${prod.nombre}. Disponible: ${formatNumber(stockDisponible)}`);
+                    if (cantTotal > stockDisponible + 0.001) {
+                        showAlert('warning', `Stock insuficiente para ${nombresPorId[prodId]}. Solicitado total: ${formatNumber(cantTotal)}, Disponible: ${formatNumber(stockDisponible)}`);
                         return false;
                     }
                 }
                 return true;
             } else {
-                return validarStockDesdeSelect(productos);
+                return validarStockDesdeSelect(productosLista);
             }
         } catch (error) {
             console.error('Error validando stock offline:', error);
-            return validarStockDesdeSelect(productos);
+            return validarStockDesdeSelect(productosLista);
         }
     }
 
-    function validarStockDesdeSelect(productos) {
-        for (let prod of productos) {
+    function validarStockDesdeSelect(productosLista) {
+        const requeridoPorId = {};
+        const nombresPorId = {};
+        for (let prod of productosLista) {
+            const key = String(prod.id);
+            requeridoPorId[key] = (requeridoPorId[key] || 0) + (parseFloat(prod.cantidad) || 0);
+            nombresPorId[key] = prod.nombre;
+        }
+        for (let [prodId, cantTotal] of Object.entries(requeridoPorId)) {
             let stockItem = null;
             if (typeof catalogoProductosManual !== 'undefined' && catalogoProductosManual) {
-                const item = catalogoProductosManual.find(c => String(c.value) === String(prod.id));
+                const item = catalogoProductosManual.find(c => String(c.value) === prodId);
                 if (item) stockItem = parseFloat(item.stock);
             }
             if (stockItem === null) {
-                const option = document.querySelector(`#producto_select option[value="${prod.id}"]`);
+                const option = document.querySelector(`#producto_select option[value="${prodId}"]`);
                 if (option) stockItem = parseFloat(option.dataset.stock);
             }
-            if (stockItem !== null && prod.cantidad > stockItem) {
-                showAlert('warning', `Stock insuficiente para ${prod.nombre}. Disponible: ${stockItem}`);
+            if (stockItem !== null && cantTotal > stockItem + 0.001) {
+                showAlert('warning', `Stock insuficiente para ${nombresPorId[prodId]}. Solicitado total: ${formatNumber(cantTotal)}, Disponible: ${formatNumber(stockItem)}`);
                 return false;
             }
         }
@@ -1799,11 +1913,15 @@
                 option.dataset.precio = prod.Precio_Ruta;
                 option.dataset.stock = stock;
                 option.dataset.unidad = prod.Unidad_Medida;
+                option.dataset.categoria = prod.ID_Categoria || '';
                 option.textContent = opcionTexto;
                 selectFragment.appendChild(option);
                 needsAppendSelect = true;
             } else {
                 existingOpt.dataset.stock = stock;
+                if (prod.ID_Categoria !== undefined && prod.ID_Categoria !== null) {
+                    existingOpt.dataset.categoria = prod.ID_Categoria;
+                }
                 existingOpt.textContent = opcionTexto;
             }
         });
@@ -1811,6 +1929,25 @@
         if (needsAppendSelect) {
             productoSelect.appendChild(selectFragment);
         }
+
+        // Mantener actualizado el catálogo base en memoria para Manual y Modal de Regalías
+        catalogoProductosManual = [
+            { value: '', text: 'Seleccione un producto...', nombre: '', codigo: '', precio: '', stock: '', unidad: '', categoria: '' }
+        ];
+        inventario.forEach(prod => {
+            const stock = parseFloat(prod.Stock_Disponible) || 0;
+            catalogoProductosManual.push({
+                value: String(prod.ID_Producto),
+                text: `${prod.Nombre} (Stock: ${stock})`,
+                nombre: prod.Nombre || '',
+                codigo: prod.COD_Producto || '',
+                precio: String(prod.Precio_Ruta || 0),
+                stock: String(stock),
+                unidad: prod.Unidad_Medida || 'Und',
+                categoria: prod.ID_Categoria != null ? String(prod.ID_Categoria) : ''
+            });
+        });
+        actualizarOpcionesComboboxManual();
 
         const inventarioBody = document.getElementById('inventario_body');
         if (inventarioBody) {
@@ -1891,8 +2028,9 @@
                     Nombre: opt.dataset.nombre || opt.text.split(' - ')[0],
                     COD_Producto: opt.dataset.codigo || '',
                     Precio_Ruta: parseFloat(opt.dataset.precio) || 0,
-                    Stock_Disponible: parseInt(opt.dataset.stock) || 0,
-                    Unidad_Medida: opt.dataset.unidad || 'Und'
+                    Stock_Disponible: parseFloat(opt.dataset.stock) || 0,
+                    Unidad_Medida: opt.dataset.unidad || 'Und',
+                    ID_Categoria: opt.dataset.categoria ? parseInt(opt.dataset.categoria) : null
                 });
             }
         });
@@ -2712,28 +2850,31 @@
             let total = 0;
 
             productos.forEach((prod, index) => {
+                const esRegalia = Boolean(prod.es_bonificacion);
                 const cant = parseFloat(prod.cantidad) || 0;
-                const prec = parseFloat(prod.precio) || 0;
+                const prec = esRegalia ? 0 : (parseFloat(prod.precio) || 0);
                 const subtotal = cant * prec;
                 total += subtotal;
-                htmlResumen += `<div class="p-2.5 px-3 bg-white border rounded-3 d-flex justify-content-between align-items-center gap-2 shadow-sm">
+                const cantLabel = formatearCantidadItem(prod);
+                htmlResumen += `<div class="p-2.5 px-3 ${esRegalia ? 'bg-warning-subtle border-warning' : 'bg-white'} border rounded-3 d-flex justify-content-between align-items-center gap-2 shadow-sm">
                     <div class="d-flex align-items-center gap-2 min-w-0" style="flex: 1;">
-                        <span class="badge bg-primary rounded-circle flex-shrink-0" style="width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center; font-size: 0.75rem;">
+                        <span class="badge ${esRegalia ? 'bg-warning text-dark' : 'bg-primary'} rounded-circle flex-shrink-0" style="width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center; font-size: 0.75rem;">
                             ${index + 1}
                         </span>
                         <div class="min-w-0">
                             <div class="fw-bold text-dark text-truncate" style="font-size: 0.9rem;" title="${prod.nombre}">
                                 ${prod.nombre}
+                                ${esRegalia ? '<span class="badge bg-warning text-dark ms-1" style="font-size: 0.68rem;">🎁 REGALÍA</span>' : ''}
                             </div>
                             <div class="text-muted" style="font-size: 0.75rem;">
                                 ${prod.codigo && prod.codigo !== 'N/A' ? `<span class="badge bg-secondary font-monospace me-1">${prod.codigo}</span>` : ''}
-                                <span class="fw-semibold text-dark">${formatNumber(cant)} ${prod.unidad || 'Und'}</span>
-                                <span class="text-muted">× ${formatoCordoba(prec)}</span>
+                                <span class="fw-semibold text-dark">${cantLabel}</span>
+                                <span class="text-muted">× ${esRegalia ? 'REGALÍA (C$ 0.00)' : formatoCordoba(prec)}</span>
                             </div>
                         </div>
                     </div>
                     <div class="text-end flex-shrink-0 ps-2">
-                        <span class="fw-bold text-success" style="font-size: 0.95rem;">${formatoCordoba(subtotal)}</span>
+                        <span class="fw-bold ${esRegalia ? 'text-warning-emphasis' : 'text-success'}" style="font-size: 0.95rem;">${formatoCordoba(subtotal)}</span>
                     </div>
                 </div>`;
             });
@@ -2919,7 +3060,13 @@
                         observacion: formData.get('observacion') || '',
                         productos: productos.map(p => ({
                             id: p.id, codigo: p.codigo, nombre: p.nombre,
-                            cantidad: p.cantidad, precio: p.precio, subtotal: p.cantidad * p.precio
+                            cantidad: p.cantidad, precio: p.es_bonificacion ? 0 : p.precio,
+                            subtotal: p.es_bonificacion ? 0 : (p.cantidad * p.precio),
+                            unidad: p.unidad || 'Und',
+                            id_categoria: p.id_categoria || null,
+                            es_bonificacion: Boolean(p.es_bonificacion),
+                            cajillas: p.cajillas !== undefined ? p.cajillas : undefined,
+                            cantidad_sueltos: p.cantidad_sueltos !== undefined ? p.cantidad_sueltos : undefined
                         })),
                         total: totalVentaCalculada,
                         descuento: calcularDescuento().toFixed(2),
@@ -3578,30 +3725,88 @@
         verificarVentasPendientes();
     }
 
+    function obtenerStockConsumidoEnCarrito(idProducto) {
+        return productos
+            .filter(p => String(p.id) === String(idProducto))
+            .reduce((acc, p) => acc + (parseFloat(p.cantidad) || 0), 0);
+    }
+
+    function formatearCantidadItem(prod) {
+        const cant = parseFloat(prod.cantidad) || 0;
+        const esRegaliaHuevos = Boolean(prod.es_bonificacion) && Number(prod.id_categoria) === ID_CATEGORIA_HUEVOS
+            && (prod.cajillas !== undefined || prod.cantidad_sueltos !== undefined);
+        if (esRegaliaHuevos) {
+            const caj = parseInt(prod.cajillas) || 0;
+            const sueltos = parseInt(prod.cantidad_sueltos) || 0;
+            if (caj > 0 && sueltos > 0) return `${caj} caj + ${sueltos} und`;
+            if (caj === 0 && sueltos > 0) return `${sueltos} huevos (${formatNumber(cant)} caj)`;
+            return `${caj} caj`;
+        }
+        return `${formatNumber(cant)} ${prod.unidad || 'Und'}`;
+    }
+
+    function formatearCantidadTicketOffline(prod) {
+        const cant = parseFloat(prod.cantidad) || 0;
+        const esRegaliaHuevos = Boolean(prod.es_bonificacion) && Number(prod.id_categoria) === ID_CATEGORIA_HUEVOS
+            && (prod.cajillas !== undefined || prod.cantidad_sueltos !== undefined);
+        if (esRegaliaHuevos) {
+            const caj = parseInt(prod.cajillas) || 0;
+            const sueltos = parseInt(prod.cantidad_sueltos) || 0;
+            if (sueltos > 0) return `${caj}.${String(sueltos).padStart(2, '0')}`;
+            return `${caj}`;
+        }
+        return Number.isInteger(cant) ? String(cant) : String(Number(cant.toFixed(2)));
+    }
+
     function agregarProductoALista(producto) {
-        const index = productos.findIndex(p => p.id === producto.id);
+        const esBonif = Boolean(producto.es_bonificacion);
+        const cantidadNueva = Number((parseFloat(producto.cantidad) || 0).toFixed(2));
+        const stockDisponible = parseFloat(producto.stock) || 0;
+        const consumidoActual = obtenerStockConsumidoEnCarrito(producto.id);
+
+        if (consumidoActual + cantidadNueva > stockDisponible + 0.001) {
+            const restante = Math.max(0, stockDisponible - consumidoActual);
+            showAlert('warning', `Stock insuficiente para "${producto.nombre}". Disponible restante: ${formatNumber(restante)} de ${formatNumber(stockDisponible)}`);
+            return;
+        }
+
+        const index = productos.findIndex(
+            p => String(p.id) === String(producto.id) && Boolean(p.es_bonificacion) === esBonif
+        );
 
         if (index !== -1) {
-            const nuevaCantidad = productos[index].cantidad + producto.cantidad;
-            if (nuevaCantidad > productos[index].stock) {
-                showAlert('warning', `Stock insuficiente. Disponible: ${formatNumber(productos[index].stock)}`);
-                return;
+            if (esBonif && Number(producto.id_categoria) === ID_CATEGORIA_HUEVOS && (producto.cajillas !== undefined || producto.cantidad_sueltos !== undefined)) {
+                const totalSueltos = (parseInt(productos[index].cantidad_sueltos) || 0) + (parseInt(producto.cantidad_sueltos) || 0);
+                const cajExtra = Math.floor(totalSueltos / 30);
+                const sueltosFinal = totalSueltos % 30;
+                const cajFinal = (parseInt(productos[index].cajillas) || 0) + (parseInt(producto.cajillas) || 0) + cajExtra;
+                productos[index].cajillas = cajFinal;
+                productos[index].cantidad_sueltos = sueltosFinal;
+                productos[index].cantidad = Number((cajFinal + (sueltosFinal / 30)).toFixed(2));
+            } else {
+                productos[index].cantidad = Number(((parseFloat(productos[index].cantidad) || 0) + cantidadNueva).toFixed(2));
             }
-            productos[index].cantidad = nuevaCantidad;
-            productos[index].subtotal = productos[index].precio * nuevaCantidad;
-            showToast('info', 'Cantidad actualizada', `Cantidad actualizada a ${formatNumber(nuevaCantidad)}`);
+            productos[index].subtotal = esBonif ? 0 : (productos[index].precio * productos[index].cantidad);
+            showToast('info', esBonif ? 'Regalía actualizada' : 'Cantidad actualizada', `Cantidad actualizada a ${formatearCantidadItem(productos[index])}`);
         } else {
-            productos.push({
-                id: producto.id,
-                codigo: producto.codigo,
+            const nuevoItem = {
+                id: parseInt(producto.id),
+                codigo: producto.codigo || '',
                 nombre: producto.nombre,
-                cantidad: producto.cantidad,
-                precio: producto.precio,
-                stock: producto.stock,
-                unidad: producto.unidad,
-                subtotal: producto.precio * producto.cantidad
-            });
-            showToast('success', 'Producto agregado', `"${producto.nombre}" agregado`);
+                cantidad: cantidadNueva,
+                precio: esBonif ? 0 : (parseFloat(producto.precio) || 0),
+                stock: stockDisponible,
+                unidad: producto.unidad || 'Und',
+                id_categoria: producto.id_categoria ? parseInt(producto.id_categoria) : null,
+                es_bonificacion: esBonif,
+                subtotal: esBonif ? 0 : ((parseFloat(producto.precio) || 0) * cantidadNueva)
+            };
+            if (esBonif && Number(nuevoItem.id_categoria) === ID_CATEGORIA_HUEVOS) {
+                nuevoItem.cajillas = parseInt(producto.cajillas) || 0;
+                nuevoItem.cantidad_sueltos = parseInt(producto.cantidad_sueltos) || 0;
+            }
+            productos.push(nuevoItem);
+            showToast('success', esBonif ? 'Regalía agregada' : 'Producto agregado', `"${producto.nombre}" agregado${esBonif ? ' como regalía (C$ 0.00)' : ''}`);
         }
 
         const productosInput = getElement('productos');
@@ -3627,7 +3832,8 @@
                 codigo: opt.dataset.codigo || '',
                 precio: opt.dataset.precio || '',
                 stock: opt.dataset.stock || '',
-                unidad: opt.dataset.unidad || ''
+                unidad: opt.dataset.unidad || '',
+                categoria: opt.dataset.categoria || ''
             });
         });
     }
@@ -3639,7 +3845,7 @@
         inicializarCatalogoManual();
         if (!catalogoProductosManual || catalogoProductosManual.length === 0) return;
 
-        const idsAgregados = new Set(productos.map(p => String(p.id)));
+        const idsAgregadosNormales = new Set(productos.filter(p => !p.es_bonificacion).map(p => String(p.id)));
         const valorSeleccionado = select.value;
 
         select.innerHTML = '';
@@ -3649,7 +3855,7 @@
                 opt.value = '';
                 opt.textContent = item.text;
                 select.appendChild(opt);
-            } else if (!idsAgregados.has(String(item.value))) {
+            } else if (!idsAgregadosNormales.has(String(item.value))) {
                 const opt = document.createElement('option');
                 opt.value = item.value;
                 opt.textContent = item.text;
@@ -3658,11 +3864,12 @@
                 opt.dataset.precio = item.precio;
                 opt.dataset.stock = item.stock;
                 opt.dataset.unidad = item.unidad;
+                opt.dataset.categoria = item.categoria || '';
                 select.appendChild(opt);
             }
         });
 
-        if (idsAgregados.has(String(valorSeleccionado))) {
+        if (idsAgregadosNormales.has(String(valorSeleccionado))) {
             select.value = '';
             const precioInput = getElement('precio');
             if (precioInput) precioInput.value = '';
@@ -3674,6 +3881,177 @@
         }
     }
 
+    // ============================================
+    // MODAL DE REGALÍAS / BONIFICACIONES
+    // ============================================
+    function poblarSelectRegalia(preseleccionarId = '') {
+        const selectReg = getElement('regalia_producto_select');
+        if (!selectReg) return;
+
+        inicializarCatalogoManual();
+        selectReg.innerHTML = '<option value="">Seleccione un producto para regalía...</option>';
+
+        const lista = (catalogoProductosManual || []).filter(item => item.value && parseFloat(item.stock) > 0);
+        lista.forEach(item => {
+            const stockTotal = parseFloat(item.stock) || 0;
+            const consumido = obtenerStockConsumidoEnCarrito(item.value);
+            const restante = Math.max(0, Number((stockTotal - consumido).toFixed(2)));
+            const opt = document.createElement('option');
+            opt.value = item.value;
+            opt.dataset.nombre = item.nombre;
+            opt.dataset.codigo = item.codigo;
+            opt.dataset.stock = stockTotal;
+            opt.dataset.restante = restante;
+            opt.dataset.unidad = item.unidad || 'Und';
+            opt.dataset.categoria = item.categoria || '';
+            opt.textContent = `${item.nombre} (Disp: ${formatNumber(restante)} ${item.unidad || ''})`;
+            if (restante <= 0) opt.disabled = true;
+            selectReg.appendChild(opt);
+        });
+
+        if (preseleccionarId) {
+            const optMatch = Array.from(selectReg.options).find(o => o.value === String(preseleccionarId) && !o.disabled);
+            if (optMatch) selectReg.value = String(preseleccionarId);
+        }
+        actualizarVistaCantidadRegalia();
+    }
+
+    function actualizarVistaCantidadRegalia() {
+        const selectReg = getElement('regalia_producto_select');
+        const stockInfo = getElement('regalia_stock_info');
+        const normalWrap = getElement('regalia_cantidad_normal_wrap');
+        const huevosWrap = getElement('regalia_cantidad_huevos_wrap');
+        const unidadLabel = getElement('regalia_unidad_label');
+        const inputCant = getElement('regalia_cantidad');
+        const inputCaj = getElement('regalia_cajillas');
+        const inputSueltos = getElement('regalia_sueltos');
+
+        if (!selectReg) return;
+        const opt = selectReg.options[selectReg.selectedIndex];
+
+        if (!opt || !opt.value) {
+            if (stockInfo) stockInfo.style.display = 'none';
+            if (normalWrap) normalWrap.classList.remove('d-none');
+            if (huevosWrap) huevosWrap.classList.add('d-none');
+            return;
+        }
+
+        const restante = parseFloat(opt.dataset.restante) || 0;
+        const unidad = opt.dataset.unidad || 'und';
+        const idCategoria = parseInt(opt.dataset.categoria) || 0;
+
+        if (stockInfo) {
+            stockInfo.innerHTML = `<i class="bi bi-box-seam text-primary me-1"></i>Disponible restante en ruta: <strong class="text-success">${formatNumber(restante)} ${unidad}</strong>`;
+            stockInfo.style.display = 'block';
+        }
+
+        if (idCategoria === ID_CATEGORIA_HUEVOS) {
+            if (normalWrap) normalWrap.classList.add('d-none');
+            if (huevosWrap) huevosWrap.classList.remove('d-none');
+            if (inputCaj) inputCaj.value = '0';
+            if (inputSueltos) inputSueltos.value = '0';
+            actualizarPreviewHuevosRegalia();
+        } else {
+            if (normalWrap) normalWrap.classList.remove('d-none');
+            if (huevosWrap) huevosWrap.classList.add('d-none');
+            if (unidadLabel) unidadLabel.textContent = unidad;
+            if (inputCant) {
+                inputCant.max = restante;
+                inputCant.value = Math.min(1, restante) || 1;
+            }
+        }
+    }
+
+    function actualizarPreviewHuevosRegalia() {
+        const preview = getElement('regalia_huevos_preview');
+        const caj = Math.max(0, parseInt(getElement('regalia_cajillas')?.value) || 0);
+        const sueltos = Math.max(0, Math.min(29, parseInt(getElement('regalia_sueltos')?.value) || 0));
+        const equiv = Number((caj + (sueltos / 30)).toFixed(2));
+        if (preview) {
+            if (equiv > 0) {
+                preview.innerHTML = `<i class="bi bi-calculator me-1 text-primary"></i>Total a descontar del inventario: <strong>${formatNumber(equiv)} caj</strong> (${caj} caj + ${sueltos} huevos)`;
+            } else {
+                preview.textContent = '1 cajilla equivale a 30 huevos. Ingrese cajillas y/o huevos sueltos.';
+            }
+        }
+    }
+
+    function abrirModalRegalia(preseleccionarId = '') {
+        poblarSelectRegalia(preseleccionarId);
+        const modalEl = getElement('modalAgregarRegalia');
+        if (modalEl) {
+            const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+            modal.show();
+        }
+    }
+
+    function confirmarAgregarRegalia() {
+        const selectReg = getElement('regalia_producto_select');
+        if (!selectReg || !selectReg.value) {
+            showAlert('warning', 'Seleccione un producto para la regalía');
+            return;
+        }
+        const opt = selectReg.options[selectReg.selectedIndex];
+        const idProducto = parseInt(opt.value);
+        const nombre = opt.dataset.nombre || '';
+        const codigo = opt.dataset.codigo || '';
+        const stockTotal = parseFloat(opt.dataset.stock) || 0;
+        const restante = parseFloat(opt.dataset.restante) || 0;
+        const unidad = opt.dataset.unidad || 'Und';
+        const idCategoria = parseInt(opt.dataset.categoria) || 0;
+
+        let cantidadFinal = 0;
+        let cajillasVal = undefined;
+        let sueltosVal = undefined;
+
+        if (idCategoria === ID_CATEGORIA_HUEVOS) {
+            const caj = Math.max(0, parseInt(getElement('regalia_cajillas')?.value) || 0);
+            const sueltos = Math.max(0, parseInt(getElement('regalia_sueltos')?.value) || 0);
+            if (sueltos > 29) {
+                showAlert('warning', 'Los huevos sueltos deben estar entre 0 y 29 (30 huevos = 1 cajilla)');
+                return;
+            }
+            if (caj === 0 && sueltos === 0) {
+                showAlert('warning', 'Ingrese al menos 1 cajilla o 1 huevo suelto para la regalía');
+                return;
+            }
+            cajillasVal = caj;
+            sueltosVal = sueltos;
+            cantidadFinal = Number((caj + (sueltos / 30)).toFixed(2));
+        } else {
+            cantidadFinal = parseFloat(getElement('regalia_cantidad')?.value) || 0;
+            if (cantidadFinal <= 0) {
+                showAlert('warning', 'Ingrese una cantidad válida mayor a 0');
+                return;
+            }
+        }
+
+        if (cantidadFinal > restante + 0.001) {
+            showAlert('warning', `Stock insuficiente. Disponible restante: ${formatNumber(restante)} ${unidad}`);
+            return;
+        }
+
+        agregarProductoALista({
+            id: idProducto,
+            codigo: codigo,
+            nombre: nombre,
+            cantidad: cantidadFinal,
+            precio: 0,
+            stock: stockTotal,
+            unidad: unidad,
+            id_categoria: idCategoria || null,
+            es_bonificacion: true,
+            cajillas: cajillasVal,
+            cantidad_sueltos: sueltosVal
+        });
+
+        const modalEl = getElement('modalAgregarRegalia');
+        if (modalEl) {
+            const modal = bootstrap.Modal.getInstance(modalEl);
+            if (modal) modal.hide();
+        }
+    }
+
     window.agregarDesdeInventario = function (id, nombre, codigo, precio, stock, unidad) {
         const clienteSelect = getElement('cliente');
         const idCliente = clienteSelect ? clienteSelect.value : '';
@@ -3681,8 +4059,8 @@
         const precioBase = parseFloat(precio) || 0;
         const stockDisponible = parseFloat(stock) || 0;
 
-        const yaAgregado = (productos.find(p => p.id === idProducto)?.cantidad) || 0;
-        const stockRestante = stockDisponible - yaAgregado;
+        const yaAgregado = obtenerStockConsumidoEnCarrito(idProducto);
+        const stockRestante = Math.max(0, Number((stockDisponible - yaAgregado).toFixed(2)));
 
         if (stockRestante <= 0) {
             showAlert('warning', `Ya ha agregado todo el stock disponible de "${nombre}" (${formatNumber(stockDisponible)}).`);
@@ -3831,24 +4209,38 @@
 
         let html = '';
         let total = 0;
-        productos.sort((a, b) => a.nombre.localeCompare(b.nombre));
+        productos.sort((a, b) => {
+            if (Boolean(a.es_bonificacion) !== Boolean(b.es_bonificacion)) {
+                return a.es_bonificacion ? 1 : -1;
+            }
+            return a.nombre.localeCompare(b.nombre);
+        });
 
         productos.forEach((prod, index) => {
+            const esRegalia = Boolean(prod.es_bonificacion);
             const cant = parseFloat(prod.cantidad) || 0;
-            const prec = parseFloat(prod.precio) || 0;
+            const prec = esRegalia ? 0 : (parseFloat(prod.precio) || 0);
             const subtotal = cant * prec;
             total += subtotal;
-            html += `<tr>
+            const cantLabel = formatearCantidadItem(prod);
+            html += `<tr class="${esRegalia ? 'table-warning' : ''}">
                 <td class="align-middle text-center">${index + 1}</td>
-                <td class="align-middle"><div class="small fw-bold">${prod.nombre}</div></td>
+                <td class="align-middle">
+                    <div class="small fw-bold">
+                        ${prod.nombre}
+                        ${esRegalia ? '<span class="badge bg-warning text-dark ms-1"><i class="bi bi-gift me-1"></i>REGALÍA</span>' : ''}
+                    </div>
+                </td>
                 <td class="small align-middle">${prod.codigo}</td>
                 <td class="text-center align-middle">
-                    <input type="text" class="form-control form-control-sm text-center fw-bold cantidad-input" value="${formatNumber(cant)}" readonly tabindex="-1" style="width: 85px; margin: 0 auto; background-color: #f8fafc; cursor: default;">
+                    <input type="text" class="form-control form-control-sm text-center fw-bold cantidad-input" value="${cantLabel}" readonly tabindex="-1" style="min-width: 95px; margin: 0 auto; background-color: ${esRegalia ? '#fff8db' : '#f8fafc'}; cursor: default;">
                 </td>
                 <td class="text-end align-middle">
-                    <input type="text" class="form-control form-control-sm text-end fw-bold precio-input" value="${prec.toFixed(2)}" readonly tabindex="-1" style="width: 95px; margin-left: auto; background-color: #f8fafc; cursor: default;">
+                    ${esRegalia
+                        ? '<span class="badge bg-warning text-dark">REGALÍA (C$ 0.00)</span>'
+                        : `<input type="text" class="form-control form-control-sm text-end fw-bold precio-input" value="${prec.toFixed(2)}" readonly tabindex="-1" style="width: 95px; margin-left: auto; background-color: #f8fafc; cursor: default;">`}
                 </td>
-                <td class="text-end fw-bold text-success align-middle small">${formatoCordoba(subtotal)}</td>
+                <td class="text-end fw-bold ${esRegalia ? 'text-warning-emphasis' : 'text-success'} align-middle small">${formatoCordoba(subtotal)}</td>
                 <td class="text-center align-middle"><button type="button" class="btn btn-sm btn-outline-danger" onclick="event.preventDefault(); event.stopPropagation(); eliminarProducto(${index})" title="Eliminar producto"><i class="bi bi-trash3"></i></button></td>
             </tr>`;
         });
@@ -3890,13 +4282,16 @@
 
         let html = '';
         productos.forEach((prod, index) => {
+            const esRegalia = Boolean(prod.es_bonificacion);
             const cant = parseFloat(prod.cantidad) || 0;
-            const prec = parseFloat(prod.precio) || 0;
+            const prec = esRegalia ? 0 : (parseFloat(prod.precio) || 0);
             const subtotal = cant * prec;
-            html += `<div class="producto-movil-item card mb-2 border-0 shadow-sm rounded-3 overflow-hidden" data-index="${index}">
-                <div class="card-header bg-light py-1.5 px-2.5 d-flex justify-content-between align-items-center border-bottom-0">
+            const cantLabel = formatearCantidadItem(prod);
+            html += `<div class="producto-movil-item card mb-2 border-0 shadow-sm rounded-3 overflow-hidden ${esRegalia ? 'border-start border-warning border-4' : ''}" data-index="${index}" style="${esRegalia ? 'background-color: #fffdf5;' : ''}">
+                <div class="card-header ${esRegalia ? 'bg-warning-subtle' : 'bg-light'} py-1.5 px-2.5 d-flex justify-content-between align-items-center border-bottom-0">
                     <div class="d-flex align-items-center gap-1.5 flex-wrap">
-                        <span class="badge bg-primary rounded-pill px-2" style="font-size: 0.7rem;">#${index + 1}</span>
+                        <span class="badge ${esRegalia ? 'bg-warning text-dark' : 'bg-primary'} rounded-pill px-2" style="font-size: 0.7rem;">#${index + 1}</span>
+                        ${esRegalia ? '<span class="badge bg-warning text-dark border border-warning-subtle" style="font-size: 0.68rem;">🎁 REGALÍA</span>' : ''}
                         ${prod.codigo && prod.codigo !== 'N/A' ? `<span class="badge bg-secondary font-monospace" style="font-size: 0.65rem;">${prod.codigo}</span>` : ''}
                     </div>
                     <button type="button" class="btn btn-outline-danger btn-sm rounded-pill px-2 py-0 d-flex align-items-center gap-1"
@@ -3914,7 +4309,7 @@
                         </div>
                         <div class="text-end flex-shrink-0">
                             <span class="text-muted d-block" style="font-size: 0.65rem; text-transform: uppercase; letter-spacing: 0.5px;">Subtotal</span>
-                            <span class="fw-bold text-success fs-6">${formatoCordoba(subtotal)}</span>
+                            <span class="fw-bold ${esRegalia ? 'text-warning-emphasis' : 'text-success'} fs-6">${formatoCordoba(subtotal)}</span>
                         </div>
                     </div>
 
@@ -3924,8 +4319,8 @@
                                 Cantidad
                             </label>
                             <input type="text" class="form-control text-center fw-bold" 
-                                style="height: 38px; font-size: 16px; background-color: #f8fafc; cursor: default;" 
-                                value="${formatNumber(cant)}" 
+                                style="height: 38px; font-size: 14px; background-color: ${esRegalia ? '#fff8db' : '#f8fafc'}; cursor: default;" 
+                                value="${cantLabel}" 
                                 readonly 
                                 tabindex="-1">
                         </div>
@@ -3934,8 +4329,8 @@
                                 Precio
                             </label>
                             <input type="text" class="form-control text-end fw-bold" 
-                                style="height: 38px; font-size: 16px; background-color: #f8fafc; cursor: default;" 
-                                value="${prec.toFixed(2)}" 
+                                style="height: 38px; font-size: 14px; background-color: ${esRegalia ? '#fff8db' : '#f8fafc'}; cursor: default;" 
+                                value="${esRegalia ? 'REGALÍA (0.00)' : prec.toFixed(2)}" 
                                 readonly 
                                 tabindex="-1">
                         </div>
@@ -4021,22 +4416,25 @@
                 } else {
                     let htmlProds = '';
                     productos.forEach((p, idx) => {
+                        const esRegalia = Boolean(p.es_bonificacion);
                         const cant = parseFloat(p.cantidad) || 0;
-                        const prec = parseFloat(p.precio) || 0;
+                        const prec = esRegalia ? 0 : (parseFloat(p.precio) || 0);
                         const sub = cant * prec;
+                        const cantLabel = formatearCantidadItem(p);
                         htmlProds += `
-                            <div class="p-2 bg-white rounded-2 border d-flex justify-content-between align-items-center gap-2 shadow-sm mb-1.5">
+                            <div class="p-2 ${esRegalia ? 'bg-warning-subtle border-warning' : 'bg-white'} rounded-2 border d-flex justify-content-between align-items-center gap-2 shadow-sm mb-1.5">
                                 <div class="min-w-0 flex-grow-1">
                                     <div class="fw-semibold text-dark text-truncate small" title="${p.nombre}">
-                                        <span class="badge bg-secondary-subtle text-secondary me-1">#${idx + 1}</span>
+                                        <span class="badge ${esRegalia ? 'bg-warning text-dark' : 'bg-secondary-subtle text-secondary'} me-1">#${idx + 1}</span>
                                         ${p.nombre}
+                                        ${esRegalia ? '<span class="badge bg-warning text-dark ms-1" style="font-size: 0.65rem;">🎁 REGALÍA</span>' : ''}
                                     </div>
                                     <small class="text-muted" style="font-size: 0.75rem;">
-                                        ${formatNumber(cant)} ${p.unidad || 'Und'} × ${formatoCordoba(prec)}
+                                        ${cantLabel} × ${esRegalia ? 'REGALÍA (C$ 0.00)' : formatoCordoba(prec)}
                                     </small>
                                 </div>
                                 <div class="text-end flex-shrink-0">
-                                    <strong class="text-success small">${formatoCordoba(sub)}</strong>
+                                    <strong class="${esRegalia ? 'text-warning-emphasis' : 'text-success'} small">${formatoCordoba(sub)}</strong>
                                 </div>
                             </div>`;
                     });
@@ -4576,9 +4974,11 @@
                     return;
                 }
 
-                const stock = parseInt(option.dataset.stock);
-                if (cantidad > stock) {
-                    showAlert('warning', `Stock insuficiente: ${formatNumber(stock)}`);
+                const stock = parseFloat(option.dataset.stock) || 0;
+                const consumido = obtenerStockConsumidoEnCarrito(option.value);
+                if (consumido + cantidad > stock + 0.001) {
+                    const restante = Math.max(0, stock - consumido);
+                    showAlert('warning', `Stock insuficiente. Disponible restante: ${formatNumber(restante)}`);
                     return;
                 }
 
@@ -4589,7 +4989,9 @@
                     cantidad: cantidad,
                     precio: precio,
                     stock: stock,
-                    unidad: option.dataset.unidad
+                    unidad: option.dataset.unidad,
+                    id_categoria: option.dataset.categoria ? parseInt(option.dataset.categoria) : null,
+                    es_bonificacion: false
                 });
 
                 productoSelect.value = '';
@@ -4597,6 +4999,30 @@
                 if (precioInput) precioInput.value = '';
             });
         }
+
+        // Eventos para el flujo de Regalías / Bonificaciones
+        const btnAbrirRegalia = getElement('btnAbrirModalRegalia');
+        const btnAbrirRegaliaPos = getElement('btnAbrirModalRegaliaPos');
+        const btnRegaliaManual = getElement('btnAgregarRegaliaManual');
+        const selectRegaliaProd = getElement('regalia_producto_select');
+        const inputRegaliaCaj = getElement('regalia_cajillas');
+        const inputRegaliaSueltos = getElement('regalia_sueltos');
+        const btnConfirmarRegalia = getElement('btnConfirmarAgregarRegalia');
+
+        if (btnAbrirRegalia) btnAbrirRegalia.addEventListener('click', () => abrirModalRegalia(''));
+        if (btnAbrirRegaliaPos) btnAbrirRegaliaPos.addEventListener('click', () => abrirModalRegalia(''));
+        if (btnRegaliaManual) {
+            btnRegaliaManual.addEventListener('click', () => {
+                const preSel = productoSelect && productoSelect.value ? productoSelect.value : '';
+                abrirModalRegalia(preSel);
+            });
+        }
+        if (selectRegaliaProd) {
+            selectRegaliaProd.addEventListener('change', actualizarVistaCantidadRegalia);
+        }
+        if (inputRegaliaCaj) inputRegaliaCaj.addEventListener('input', actualizarPreviewHuevosRegalia);
+        if (inputRegaliaSueltos) inputRegaliaSueltos.addEventListener('input', actualizarPreviewHuevosRegalia);
+        if (btnConfirmarRegalia) btnConfirmarRegalia.addEventListener('click', confirmarAgregarRegalia);
 
         if (btnVerInventario) {
             btnVerInventario.addEventListener('click', function () {
@@ -4648,9 +5074,9 @@
 
                 tipoVentaActual = tipoVenta.value;
 
-                if (tipoVenta.value === '2' || saldoClienteActual > 0) {
-                    const totalVenta = calcularTotalVenta();
-                    mostrarModalAbono(clienteSelect.value, saldoClienteActual, totalVenta, facturasPendientes);
+                const totalVentaConfirmar = calcularTotalVenta();
+                if ((tipoVenta.value === '2' && totalVentaConfirmar > 0) || saldoClienteActual > 0) {
+                    mostrarModalAbono(clienteSelect.value, saldoClienteActual, totalVentaConfirmar, facturasPendientes);
                 } else {
                     abonoSeleccionado = 0;
                     metodoPagoSeleccionado = '';

@@ -192,6 +192,45 @@ def obtener_o_crear_tipo_merma(cursor):
         return TipoMovimientoRuta.MERMA
 
 
+def obtener_o_crear_tipo_regalias(cursor):
+    """Obtiene el ID_TipoMovimiento para 'Regalias' en catalogo_movimientos (ID 16)."""
+    clave_upper = 'REGALIAS'
+    if clave_upper in _cache_tipos_movimiento:
+        return _cache_tipos_movimiento[clave_upper]
+
+    try:
+        cursor.execute(
+            "SELECT ID_TipoMovimiento FROM catalogo_movimientos "
+            "WHERE UPPER(Descripcion) LIKE '%REGAL%' "
+            "ORDER BY ID_TipoMovimiento ASC LIMIT 1"
+        )
+        fila = cursor.fetchone()
+        if fila:
+            _cache_tipos_movimiento[clave_upper] = int(fila['ID_TipoMovimiento'])
+            return _cache_tipos_movimiento[clave_upper]
+
+        cursor.execute(
+            "SELECT ID_TipoMovimiento FROM catalogo_movimientos WHERE ID_TipoMovimiento = %s",
+            (TipoMovimientoRuta.REGALIAS,)
+        )
+        if not cursor.fetchone():
+            nuevo_id = TipoMovimientoRuta.REGALIAS
+            cursor.execute(
+                "INSERT INTO catalogo_movimientos (ID_TipoMovimiento, Descripcion, Adicion, Letra) VALUES (%s, %s, %s, %s)",
+                (nuevo_id, 'Regalias', 'SALIDA', 'S')
+            )
+        else:
+            cursor.execute(
+                "INSERT INTO catalogo_movimientos (Descripcion, Adicion, Letra) VALUES ('Regalias', 'SALIDA', 'S')"
+            )
+            nuevo_id = int(cursor.lastrowid)
+
+        _cache_tipos_movimiento[clave_upper] = nuevo_id
+        return nuevo_id
+    except Exception:
+        return TipoMovimientoRuta.REGALIAS
+
+
 def formatear_cambio_cantidad(cantidad, unidad='UND'):
     """
     Formatea una cantidad de cambio mostrando si es por cajillas, unidades o ambas.

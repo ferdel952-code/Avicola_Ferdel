@@ -8,7 +8,189 @@ from flask_login import login_required, current_user
 from config.database import get_db_cursor
 from auth.decorators import vendedor_required
 from . import vendedor_bp
-from .utils import convertir_hora_db, procesar_asignacion, procesar_lista_asignaciones, TipoMovimientoRuta, calcular_saldo_caja_ruta
+from .utils import (
+    convertir_hora_db,
+    procesar_asignacion,
+    procesar_lista_asignaciones,
+    TipoMovimientoRuta,
+    calcular_saldo_caja_ruta,
+    obtener_o_crear_tipo_regalias,
+)
+from helpers.formatters import format_cantidad
+
+ID_CATEGORIA_HUEVOS = 1
+
+
+def _es_bandera_regalia(valor):
+    if isinstance(valor, bool):
+        return valor
+    if isinstance(valor, (int, float)):
+        return valor == 1
+    if isinstance(valor, str):
+        return valor.strip().lower() in ('1', 'true', 'si', 'sí', 'yes')
+    return False
+
+
+def _normalizar_productos_venta_ruta(cursor, productos_raw, id_empresa):
+    """
+    Normaliza ítems de venta de ruta (normales y regalías/bonificaciones),
+    calculando huevos sueltos cuando aplica y forzando precio 0 en regalías.
+    """
+    if not productos_raw or not isinstance(productos_raw, list):
+        return []
+
+    productos_cache = {}
+    items = []
+
+    for prod in productos_raw:
+        if not isinstance(prod, dict):
+            continue
+        try:
+            id_producto = int(prod.get('id'))
+        except (ValueError, TypeError):
+            continue
+
+        if id_producto not in productos_cache:
+            cursor.execute("""
+                SELECT ID_Producto, ID_Categoria, Descripcion, Unidad_Medida
+                FROM productos
+                WHERE ID_Producto = %s AND ID_Empresa = %s
+            """, (id_producto, id_empresa))
+            prod_row = cursor.fetchone()
+            productos_cache[id_producto] = prod_row
+
+        prod_info = productos_cache[id_producto]
+        id_categoria = prod_info['ID_Categoria'] if prod_info else None
+        es_bonif = _es_bandera_regalia(prod.get('es_bonificacion'))
+
+        # Si es regalía de categoría Huevos y se enviaron cajillas/sueltos por separado, calcular exacto
+        if es_bonif and id_categoria == ID_CATEGORIA_HUEVOS and (
+            'cajillas' in prod or 'cantidad_sueltos' in prod
+        ):
+            cajillas = max(0.0, float(prod.get('cajillas') or 0))
+            sueltos = max(0.0, float(prod.get('cantidad_sueltos') or 0))
+            cantidad = round(cajillas + (sueltos / 30.0), 2)
+        else:
+            cantidad = round(float(prod.get('cantidad') or 0), 2)
+
+        if cantidad <= 0:
+            continue
+
+        if es_bonif:
+            precio = 0.0
+            total_linea = 0.0
+        else:
+            precio = float(prod.get('precio') or 0)
+            if precio < 0:
+                raise ValueError('El precio de un producto no puede ser negativo')
+            total_linea = round(cantidad * precio, 2)
+
+        items.append({
+            'id': id_producto,
+            'nombre': prod_info['Descripcion'] if prod_info else (prod.get('nombre') or f'Producto ID {id_producto}'),
+            'id_categoria': id_categoria,
+            'cantidad': cantidad,
+            'precio': precio,
+            'total_linea': total_linea,
+            'es_bonificacion': es_bonif,
+        })
+
+    return items
+
+
+def _registrar_movimientos_ruta_venta(
+    cursor,
+    asignacion,
+    id_vendedor,
+    id_cliente,
+    id_factura,
+    items_normalizados,
+    total_venta,
+    monto_efectivo=0.0,
+):
+    """
+    Registra en movimientos_ruta_cabecera / movimientos_ruta_detalle separando:
+    - Ítems vendidos bajo TipoMovimientoRuta.VENTA (2) -> VEN-{id_factura}
+    - Ítems de regalía bajo TipoMovimientoRuta.REGALIAS (16) -> REG-{id_factura}
+    """
+    items_venta = [it for it in items_normalizados if not it['es_bonificacion']]
+    items_regalia = [it for it in items_normalizados if it['es_bonificacion']]
+
+    id_mov_venta = None
+    id_mov_regalia = None
+
+    if items_venta:
+        total_items_venta = int(round(sum(it['cantidad'] for it in items_venta)))
+        cursor.execute("""
+            INSERT INTO movimientos_ruta_cabecera
+            (ID_Asignacion, ID_TipoMovimiento, Fecha_Movimiento, ID_Usuario_Registra,
+             Documento_Numero, ID_Cliente, Total_Productos, Total_Items,
+             Total_Subtotal, Monto_Efectivo, ID_Empresa, Estado)
+            VALUES (%s, %s, NOW(), %s, %s, %s, %s, %s, %s, %s, %s, 'ACTIVO')
+        """, (
+            asignacion['ID_Asignacion'],
+            TipoMovimientoRuta.VENTA,
+            id_vendedor,
+            f"VEN-{id_factura}",
+            int(id_cliente),
+            len(items_venta),
+            total_items_venta,
+            total_venta,
+            monto_efectivo,
+            asignacion['ID_Empresa'],
+        ))
+        id_mov_venta = cursor.lastrowid
+
+        for it in items_venta:
+            cursor.execute("""
+                INSERT INTO movimientos_ruta_detalle
+                (ID_Movimiento, ID_Producto, Cantidad, Precio_Unitario, Subtotal)
+                VALUES (%s, %s, %s, %s, %s)
+            """, (
+                id_mov_venta,
+                it['id'],
+                it['cantidad'],
+                it['precio'],
+                it['total_linea'],
+            ))
+
+    if items_regalia:
+        id_tipo_regalias = obtener_o_crear_tipo_regalias(cursor)
+        total_items_regalia = int(round(sum(it['cantidad'] for it in items_regalia)))
+        cursor.execute("""
+            INSERT INTO movimientos_ruta_cabecera
+            (ID_Asignacion, ID_TipoMovimiento, Fecha_Movimiento, ID_Usuario_Registra,
+             Documento_Numero, ID_Cliente, Total_Productos, Total_Items,
+             Total_Subtotal, Monto_Efectivo, ID_Empresa, Estado)
+            VALUES (%s, %s, NOW(), %s, %s, %s, %s, %s, %s, %s, %s, 'ACTIVO')
+        """, (
+            asignacion['ID_Asignacion'],
+            id_tipo_regalias,
+            id_vendedor,
+            f"REG-{id_factura}",
+            int(id_cliente),
+            len(items_regalia),
+            total_items_regalia,
+            0.00,
+            0.00,
+            asignacion['ID_Empresa'],
+        ))
+        id_mov_regalia = cursor.lastrowid
+
+        for it in items_regalia:
+            cursor.execute("""
+                INSERT INTO movimientos_ruta_detalle
+                (ID_Movimiento, ID_Producto, Cantidad, Precio_Unitario, Subtotal)
+                VALUES (%s, %s, %s, %s, %s)
+            """, (
+                id_mov_regalia,
+                it['id'],
+                it['cantidad'],
+                0.00,
+                0.00,
+            ))
+
+    return id_mov_venta, id_mov_regalia
 
 _DESCUENTO_LOCK = threading.Lock()
 _COLUMNA_DESCUENTO_VERIFICADA = False
@@ -350,7 +532,8 @@ def vendedor_venta_crear():
                            p.Descripcion as Nombre,
                            p.Precio_Ruta,
                            ir.Cantidad as Stock_Disponible,
-                           um.Descripcion as Unidad_Medida
+                           um.Descripcion as Unidad_Medida,
+                           p.ID_Categoria
                     FROM inventario_ruta ir
                     INNER JOIN productos p ON ir.ID_Producto = p.ID_Producto
                     LEFT JOIN unidades_medida um ON p.Unidad_Medida = um.ID_Unidad
@@ -495,9 +678,23 @@ def vendedor_venta_crear():
                 if not productos:
                     flash('Debe agregar al menos un producto a la venta', 'error')
                     return redirect(request.url)
+
+                # Normalizar productos (normales y regalías/bonificaciones)
+                items_normalizados = _normalizar_productos_venta_ruta(
+                    cursor, productos, asignacion['ID_Empresa']
+                )
+                if not items_normalizados:
+                    flash('Debe agregar al menos un producto o regalía con cantidad válida', 'error')
+                    return redirect(request.url)
+
+                # Calcular total de la venta y subtotales antes de verificar caja
+                subtotal_productos = sum(it['total_linea'] for it in items_normalizados)
+                if descuento > subtotal_productos:
+                    descuento = subtotal_productos
+                total_venta = round(max(0.0, subtotal_productos - descuento), 2)
                 
-                # ===== SOLO PARA VENTAS DE CONTADO EN EFECTIVO: VERIFICAR CAJA =====
-                if tipo_venta == '1' and id_metodo_pago_venta == 1:  # Solo ventas en efectivo físico requieren caja
+                # ===== SOLO PARA VENTAS DE CONTADO EN EFECTIVO CON MONTO > 0: VERIFICAR CAJA =====
+                if tipo_venta == '1' and id_metodo_pago_venta == 1 and total_venta > 0:  # Solo ventas en efectivo físico requieren caja
                     from datetime import date
                     hoy_local = date.today()
                     # Estrategia 1: Buscar apertura de hoy
@@ -641,38 +838,29 @@ def vendedor_venta_crear():
                             id_vendedor
                         ))
                 
-                # Validar stock
+                # Validar stock acumulado por producto (sumando venta normal + regalía si coinciden)
+                requerido_por_producto = {}
+                nombres_por_producto = {}
+                for it in items_normalizados:
+                    requerido_por_producto[it['id']] = requerido_por_producto.get(it['id'], 0.0) + it['cantidad']
+                    nombres_por_producto[it['id']] = it['nombre']
+
                 error_stock = False
                 productos_sin_stock = []
-                for prod in productos:
+                for prod_id, qty_requerida in requerido_por_producto.items():
                     cursor.execute("""
                         SELECT Cantidad FROM inventario_ruta
                         WHERE ID_Asignacion = %s AND ID_Producto = %s
-                    """, (asignacion['ID_Asignacion'], prod['id']))
+                    """, (asignacion['ID_Asignacion'], prod_id))
                     stock = cursor.fetchone()
                     
-                    if not stock or stock['Cantidad'] < prod['cantidad']:
-                        cursor.execute("""
-                            SELECT Descripcion FROM productos WHERE ID_Producto = %s
-                        """, (prod['id'],))
-                        prod_nombre = cursor.fetchone()
-                        productos_sin_stock.append(prod_nombre["Descripcion"] if prod_nombre else f"Producto ID {prod['id']}")
+                    if not stock or float(stock['Cantidad'] or 0) + 0.001 < qty_requerida:
+                        productos_sin_stock.append(nombres_por_producto.get(prod_id) or f"Producto ID {prod_id}")
                         error_stock = True
                 
                 if error_stock:
                     flash(f'Stock insuficiente para: {", ".join(productos_sin_stock)}', 'error')
                     return redirect(request.url)
-                
-                # Calcular total de la venta y subtotales
-                subtotal_productos = 0
-                total_items = 0
-                for prod in productos:
-                    subtotal_productos += float(prod['cantidad']) * float(prod['precio'])
-                    total_items += prod['cantidad']
-
-                if descuento > subtotal_productos:
-                    descuento = subtotal_productos
-                total_venta = max(0.0, subtotal_productos - descuento)
                 
                 # ===== 1. INSERTAR FACTURA (INCLUYENDO SALDO ANTERIOR, MÉTODO DE PAGO Y DESCUENTO) =====
                 from datetime import date
@@ -695,82 +883,37 @@ def vendedor_venta_crear():
                           observacion, saldo_anterior, asignacion['ID_Empresa'], id_vendedor))
                 
                 id_factura = cursor.lastrowid
-                
-                ID_TIPO_MOVIMIENTO_VENTA = TipoMovimientoRuta.VENTA  # 2: Venta
-                
-                documento_numero = f"VEN-{id_factura}" 
-                
-                cursor.execute("""
-                    INSERT INTO movimientos_ruta_cabecera
-                    (ID_Asignacion, ID_TipoMovimiento, Fecha_Movimiento, ID_Usuario_Registra,
-                     Documento_Numero, ID_Cliente, Total_Productos, Total_Items,
-                     Total_Subtotal, ID_Empresa, Estado)
-                    VALUES (%s, %s, NOW(), %s, %s, %s, %s, %s, %s, %s, 'ACTIVO')
-                """, (
-                    asignacion['ID_Asignacion'],      # ID_Asignacion
-                    ID_TIPO_MOVIMIENTO_VENTA,         # ID_TipoMovimiento
-                    id_vendedor,                      # ID_Usuario_Registra
-                    documento_numero,                 # Documento_Numero
-                    int(id_cliente),                  # ID_Cliente
-                    len(productos),                   # Total_Productos (cantidad de líneas/productos distintos)
-                    total_items,                      # Total_Items (cantidad total de productos)
-                    total_venta,                      # Total_Subtotal (subtotal)
-                    asignacion['ID_Empresa'],         # ID_Empresa
-                ))
-                
-                id_movimiento_cabecera = cursor.lastrowid
-                
-                # ===== 3. INSERTAR DETALLES EN movimientos_ruta_detalle Y ACTUALIZAR INVENTARIO =====
-                for prod in productos:
-                    total_linea = prod['cantidad'] * prod['precio']
-                    
-                    # Insertar en detalle de facturación
+
+                # ===== 2. INSERTAR DETALLE DE FACTURA Y ACTUALIZAR INVENTARIO DE RUTA =====
+                for it in items_normalizados:
                     cursor.execute("""
                         INSERT INTO detalle_facturacion_ruta
                         (ID_FacturaRuta, ID_Producto, Cantidad, Precio, Total)
                         VALUES (%s, %s, %s, %s, %s)
-                    """, (id_factura, prod['id'], prod['cantidad'], 
-                          prod['precio'], total_linea))
+                    """, (id_factura, it['id'], it['cantidad'], it['precio'], it['total_linea']))
                     
-                    # Insertar en movimientos_ruta_detalle
-                    cursor.execute("""
-                        INSERT INTO movimientos_ruta_detalle
-                        (ID_Movimiento, ID_Producto, Cantidad, Precio_Unitario, Subtotal)
-                        VALUES (%s, %s, %s, %s, %s)
-                    """, (
-                        id_movimiento_cabecera,   # ID_Movimiento
-                        prod['id'],               # ID_Producto
-                        prod['cantidad'],         # Cantidad
-                        prod['precio'],           # Precio_Unitario
-                        total_linea               # Subtotal
-                    ))
-                    
-                    
-                    # Actualizar inventario de ruta
                     cursor.execute("""
                         UPDATE inventario_ruta 
-                        SET Cantidad = Cantidad - %s
+                        SET Cantidad = GREATEST(0, Cantidad - %s)
                         WHERE ID_Asignacion = %s AND ID_Producto = %s
-                    """, (prod['cantidad'], asignacion['ID_Asignacion'], prod['id']))
+                    """, (it['cantidad'], asignacion['ID_Asignacion'], it['id']))
+
+                # ===== 3. REGISTRAR MOVIMIENTOS EN KARDEX DE RUTA (SEPARANDO VENTA Y REGALÍAS) =====
+                monto_efectivo_venta = total_venta if (tipo_venta == '1' and id_metodo_pago_venta == 1 and total_venta > 0) else 0.0
+                _registrar_movimientos_ruta_venta(
+                    cursor,
+                    asignacion,
+                    id_vendedor,
+                    id_cliente,
+                    id_factura,
+                    items_normalizados,
+                    total_venta,
+                    monto_efectivo=monto_efectivo_venta,
+                )
                 
-                
-                # ===== 4. REGISTRO EN CAJA (SOLO PARA VENTAS DE CONTADO EN EFECTIVO FÍSICO) =====
-                if tipo_venta == '1':  # CONTADO
+                # ===== 4. REGISTRO EN CAJA (SOLO PARA VENTAS DE CONTADO EN EFECTIVO FÍSICO CON TOTAL > 0) =====
+                if tipo_venta == '1' and total_venta > 0:  # CONTADO
                     if id_metodo_pago_venta == 1:
-                        # Calcular saldo actual de caja física ANTES de insertar
-                        cursor.execute("""
-                            SELECT COALESCE(SUM(CASE 
-                                WHEN Tipo = 'GASTO' THEN -Monto 
-                                WHEN Tipo = 'CIERRE' THEN 0
-                                ELSE Monto 
-                            END), 0) as Saldo_Actual
-                            FROM movimientos_caja_ruta 
-                            WHERE ID_Asignacion = %s 
-                              AND Estado = 'ACTIVO'
-                              AND Tipo != 'CIERRE'
-                        """, (asignacion['ID_Asignacion'],))
-                        
-                        saldo_result = cursor.fetchone()
                         saldo_actual = calcular_saldo_caja_ruta(cursor, asignacion['ID_Asignacion'])
                         nuevo_saldo = saldo_actual + total_venta
                         
@@ -788,26 +931,11 @@ def vendedor_venta_crear():
                             int(id_cliente),
                             nuevo_saldo
                         ))
-                        
-                        # Actualizar el monto efectivo en la cabecera del movimiento
-                        cursor.execute("""
-                            UPDATE movimientos_ruta_cabecera
-                            SET Monto_Efectivo = %s
-                            WHERE ID_Movimiento = %s
-                        """, (total_venta, id_movimiento_cabecera))
-                    else:
-                        # Movimiento digital (Transferencia, Cheque, Tarjeta, etc.): NO se registra en caja física
-                        cursor.execute("""
-                            UPDATE movimientos_ruta_cabecera
-                            SET Monto_Efectivo = 0
-                            WHERE ID_Movimiento = %s
-                        """, (id_movimiento_cabecera,))
-                        
-                else:  # CREDITO - NO SE REGISTRA NADA EN CAJA
+                else:  # CREDITO o factura solo regalías (total 0) - NO SE REGISTRA NADA EN CAJA
                     pass
                 
-                # ===== 5. CREAR CUENTA POR COBRAR (si es crédito) =====
-                if tipo_venta == '2':  # Crédito
+                # ===== 5. CREAR CUENTA POR COBRAR (si es crédito y total_venta > 0) =====
+                if tipo_venta == '2' and total_venta > 0:  # Crédito
                     try:
                         fecha_vencimiento = (datetime.now() + timedelta(days=30)).strftime('%Y-%m-%d')
                         
@@ -1081,6 +1209,7 @@ def vendedor_generar_ticket_ruta(id_venta):
                     df.Precio,
                     df.Total as Subtotal,
                     p.ID_Producto,
+                    p.ID_Categoria,
                     COALESCE(p.COD_Producto, 'N/A') as COD_Producto,
                     COALESCE(p.Descripcion, 'PRODUCTO ELIMINADO') as Producto,
                     cat.Descripcion as Categoria,
@@ -1115,7 +1244,8 @@ def vendedor_generar_ticket_ruta(id_venta):
                 es_regalia = float(detalle.get('Precio') or 0) <= 0
                 detalle['Es_Bonificacion'] = es_regalia
                 detalle['Subtotal_Calculado'] = float(detalle['Cantidad']) * float(detalle['Precio'])
-                detalle['Cantidad_Formateada'] = f"{float(detalle['Cantidad']):g}"
+                unidad_fmt = detalle.get('Unidad') or ('Caja' if detalle.get('ID_Categoria') == ID_CATEGORIA_HUEVOS else 'Unidad')
+                detalle['Cantidad_Formateada'] = format_cantidad(detalle['Cantidad'], unidad_fmt)
                 detalle['Precio_Formateado'] = "REGALÍA" if es_regalia else f"C$ {float(detalle['Precio']):,.2f}"
                 detalle['Subtotal_Formateado'] = f"C$ {float(detalle['Subtotal']):,.2f}"
             
@@ -1624,13 +1754,22 @@ def vendedor_venta_anular(id_venta):
                         WHERE ID_Asignacion = %s AND ID_Producto = %s
                     """, (item['Cantidad'], item['ID_Asignacion'], item['ID_Producto']))
             
-            # 3. Anular factura de ruta
+            # 3. Anular factura de ruta y movimientos de kardex de ruta (venta y regalías)
             cursor.execute("""
                 UPDATE facturacion_ruta 
                 SET Estado = 'Anulada',
                     Observacion = CONCAT(COALESCE(Observacion, ''), ' | ANULADA: ', %s)
                 WHERE ID_FacturaRuta = %s
             """, (motivo, id_venta))
+
+            cursor.execute("""
+                UPDATE movimientos_ruta_cabecera
+                SET Estado = 'ANULADO',
+                    Fecha_Anulacion = NOW()
+                WHERE ID_Asignacion = %s
+                  AND Documento_Numero IN (%s, %s)
+                  AND Estado = 'ACTIVO'
+            """, (venta_data[0]['ID_Asignacion'], f"VEN-{id_venta}", f"REG-{id_venta}"))
             
             # 4. Obtener y anular movimientos en caja de ruta (tanto venta como abonos)
             cursor.execute("""
@@ -1939,21 +2078,29 @@ def api_verificar_stock_venta():
         
         with get_db_cursor() as cursor:
             errores = []
+            requerido = {}
+            nombres = {}
             for producto in productos:
+                pid = int(producto['id'])
+                requerido[pid] = requerido.get(pid, 0.0) + float(producto.get('cantidad') or 0)
+                if producto.get('nombre'):
+                    nombres[pid] = producto.get('nombre')
+
+            for pid, cant_total in requerido.items():
                 cursor.execute("""
                     SELECT ir.Cantidad, p.Descripcion
                     FROM inventario_ruta ir
                     INNER JOIN productos p ON ir.ID_Producto = p.ID_Producto
                     WHERE ir.ID_Asignacion = %s AND ir.ID_Producto = %s
-                """, (id_asignacion, producto['id']))
+                """, (id_asignacion, pid))
                 
                 stock = cursor.fetchone()
-                if not stock or float(stock['Cantidad']) < float(producto['cantidad']):
+                if not stock or float(stock['Cantidad'] or 0) + 0.001 < cant_total:
                     errores.append({
-                        'producto_id': producto['id'],
-                        'nombre': producto.get('nombre', stock['Descripcion'] if stock else 'Producto'),
+                        'producto_id': pid,
+                        'nombre': nombres.get(pid, stock['Descripcion'] if stock else 'Producto'),
                         'stock_disponible': float(stock['Cantidad']) if stock else 0,
-                        'solicitado': float(producto['cantidad'])
+                        'solicitado': cant_total
                     })
             
             if errores:
@@ -2063,6 +2210,26 @@ def api_registrar_venta_offline():
                         id_vendedor
                     ))
             
+            # Normalizar productos offline (normales y regalías)
+            items_normalizados = _normalizar_productos_venta_ruta(
+                cursor, data.get('productos', []), asignacion['ID_Empresa']
+            )
+            if not items_normalizados:
+                return jsonify({'success': False, 'error': 'Debe incluir al menos un producto o regalía válida'}), 400
+
+            # Validar stock acumulado por producto
+            requerido_offline = {}
+            for it in items_normalizados:
+                requerido_offline[it['id']] = requerido_offline.get(it['id'], 0.0) + it['cantidad']
+            for pid, req_qty in requerido_offline.items():
+                cursor.execute("""
+                    SELECT Cantidad FROM inventario_ruta
+                    WHERE ID_Asignacion = %s AND ID_Producto = %s
+                """, (asignacion['ID_Asignacion'], pid))
+                st = cursor.fetchone()
+                if not st or float(st['Cantidad'] or 0) + 0.001 < req_qty:
+                    return jsonify({'success': False, 'error': f'Stock insuficiente para producto ID {pid}'}), 400
+
             # Método de pago offline
             try:
                 id_metodo_pago_offline = int(data.get('id_metodo_pago') or data.get('metodo_pago') or 1)
@@ -2075,7 +2242,7 @@ def api_registrar_venta_offline():
             except (ValueError, TypeError):
                 descuento_offline = 0.0
 
-            subtotal_offline = sum(float(p['cantidad']) * float(p['precio']) for p in data['productos'])
+            subtotal_offline = sum(it['total_linea'] for it in items_normalizados)
             if descuento_offline > subtotal_offline:
                 descuento_offline = subtotal_offline
 
@@ -2120,37 +2287,35 @@ def api_registrar_venta_offline():
             id_factura = cursor.lastrowid
             
             # Insertar detalles y actualizar inventario
-            for producto in data['productos']:
-                total_linea = float(producto['cantidad']) * float(producto['precio'])
-                
+            for it in items_normalizados:
                 cursor.execute("""
                     INSERT INTO detalle_facturacion_ruta
                     (ID_FacturaRuta, ID_Producto, Cantidad, Precio, Total)
                     VALUES (%s, %s, %s, %s, %s)
-                """, (id_factura, producto['id'], producto['cantidad'], 
-                      producto['precio'], total_linea))
+                """, (id_factura, it['id'], it['cantidad'], it['precio'], it['total_linea']))
                 
-                # Actualizar inventario
                 cursor.execute("""
                     UPDATE inventario_ruta 
-                    SET Cantidad = Cantidad - %s
+                    SET Cantidad = GREATEST(0, Cantidad - %s)
                     WHERE ID_Asignacion = %s AND ID_Producto = %s
-                """, (producto['cantidad'], asignacion['ID_Asignacion'], producto['id']))
+                """, (it['cantidad'], asignacion['ID_Asignacion'], it['id']))
             
-            total_venta = max(0.0, subtotal_offline - descuento_offline)
+            total_venta = round(max(0.0, subtotal_offline - descuento_offline), 2)
+
+            monto_efectivo_offline = total_venta if (str(data['tipo_venta']) == '1' and id_metodo_pago_offline == 1 and total_venta > 0) else 0.0
+            _registrar_movimientos_ruta_venta(
+                cursor,
+                asignacion,
+                id_vendedor,
+                int(data['cliente_id']),
+                id_factura,
+                items_normalizados,
+                total_venta,
+                monto_efectivo=monto_efectivo_offline,
+            )
             
-            # Registrar en caja según tipo de venta (SOLO SI ES CONTADO Y EFECTIVO FÍSICO)
-            if data['tipo_venta'] == '1' and id_metodo_pago_offline == 1:
-                cursor.execute("""
-                    SELECT COALESCE(SUM(CASE 
-                        WHEN Tipo = 'GASTO' THEN -Monto 
-                        ELSE Monto 
-                    END), 0) as Saldo_Actual
-                    FROM movimientos_caja_ruta 
-                    WHERE ID_Asignacion = %s 
-                      AND Estado = 'ACTIVO'
-                      AND Tipo != 'CIERRE'
-                """, (asignacion['ID_Asignacion'],))
+            # Registrar en caja según tipo de venta (SOLO SI ES CONTADO, EFECTIVO FÍSICO Y TOTAL > 0)
+            if str(data['tipo_venta']) == '1' and id_metodo_pago_offline == 1 and total_venta > 0:
                 saldo_actual = calcular_saldo_caja_ruta(cursor, asignacion['ID_Asignacion'])
                 nuevo_saldo = saldo_actual + total_venta
                 
@@ -2168,7 +2333,7 @@ def api_registrar_venta_offline():
                     int(data['cliente_id']),
                     nuevo_saldo
                 ))
-            elif data['tipo_venta'] == '2':  # Crédito
+            elif str(data['tipo_venta']) == '2' and total_venta > 0:  # Crédito
                 # Crear cuenta por cobrar
                 fecha_vencimiento = (datetime.now() + timedelta(days=30)).strftime('%Y-%m-%d')
                 cursor.execute("""
