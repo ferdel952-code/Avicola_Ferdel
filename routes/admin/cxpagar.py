@@ -7,7 +7,15 @@ from config.database import get_db_cursor
 from auth.decorators import admin_required
 from . import admin_bp
 from .utils import get_empresa_id
-from helpers.bitacora import bitacora_decorator
+from helpers.bitacora import bitacora_decorator, registrar_bitacora
+from helpers.cruce_cuentas import (
+    CruceValidationError,
+    crear_registro_cruce,
+    recalcular_estado_cuenta_pagar,
+    recalcular_saldo_proveedor,
+    anular_cruce_cuentas,
+    anular_cruce_historico,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -381,13 +389,27 @@ def registrar_pago_cuenta():
                 else:
                     nuevo_estado = 'Parcial'
                 
+                id_cruce_pago = None
+                if es_cruce:
+                    id_cruce_pago = crear_registro_cruce(
+                        cursor=cursor,
+                        id_empresa=id_empresa,
+                        id_cliente=cli_vinc['ID_Cliente'],
+                        id_proveedor=cuenta['ID_Proveedor'],
+                        monto_total=float(monto_pago),
+                        origen='PAGO_CXP',
+                        id_origen=id_cuenta,
+                        observacion=f"Pago CxP #{id_cuenta} (Doc: {num_documento or 'S/D'}) - {comentarios or 'Cruce de Cuentas'}",
+                        id_usuario=id_usuario,
+                    )
+
                 # Registrar el pago en pagos_cuentaspagar
                 cursor.execute("""
                     INSERT INTO pagos_cuentaspagar 
-                    (ID_Cuenta, Fecha, Monto, ID_MetodoPago, Detalles_Metodo, Comentarios, ID_Usuario_Creacion)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s)
+                    (ID_Cuenta, Fecha, Monto, ID_MetodoPago, Detalles_Metodo, Comentarios, ID_Usuario_Creacion, Estado, ID_Cruce)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, 'Activo', %s)
                 """, (id_cuenta, f"{fecha_pago} 00:00:00", float(monto_pago), id_metodo_pago, 
-                      detalles_metodo, comentarios, id_usuario))
+                      detalles_metodo, comentarios, id_usuario, id_cruce_pago))
                 
                 id_pago = cursor.lastrowid
                 
@@ -444,14 +466,14 @@ def registrar_pago_cuenta():
                             nuevo_est_inv = 'Pendiente'
                         cursor.execute("""
                             INSERT INTO pagos_cuentascobrar 
-                            (ID_Movimiento, Monto, ID_MetodoPago, Comentarios, Detalles_Metodo, ID_Usuario_Creacion)
-                            VALUES (%s, %s, %s, %s, %s, %s)
-                        """, (cxc['ID_Movimiento'], float(abono_cxc), id_metodo_pago, nota_cxc, 'Cruce de Cuentas Contable', id_usuario))
+                            (ID_Movimiento, Monto, ID_MetodoPago, Comentarios, Detalles_Metodo, ID_Usuario_Creacion, Estado, ID_Cruce)
+                            VALUES (%s, %s, %s, %s, %s, %s, 'Activo', %s)
+                        """, (cxc['ID_Movimiento'], float(abono_cxc), id_metodo_pago, nota_cxc, 'Cruce de Cuentas Contable', id_usuario, id_cruce_pago))
                         cursor.execute("""
                             INSERT INTO abonos_general 
-                            (ID_Usuario, ID_Cliente, ID_CuentaCobrar, Monto_Aplicado, Saldo_Anterior, Saldo_Nuevo, ID_MetodoPago, caja_movimientos)
-                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-                        """, (id_usuario, id_cli, cxc['ID_Movimiento'], float(abono_cxc), float(s_inv), float(nuevo_s_inv), id_metodo_pago, 'Cruce de Cuentas'))
+                            (ID_Usuario, ID_Cliente, ID_CuentaCobrar, Monto_Aplicado, Saldo_Anterior, Saldo_Nuevo, ID_MetodoPago, caja_movimientos, Estado, ID_Cruce)
+                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'Activo', %s)
+                        """, (id_usuario, id_cli, cxc['ID_Movimiento'], float(abono_cxc), float(s_inv), float(nuevo_s_inv), id_metodo_pago, 'Cruce de Cuentas', id_cruce_pago))
                         cursor.execute("""
                             UPDATE cuentas_por_cobrar
                             SET Saldo_Pendiente = %s, Estado = %s
@@ -491,6 +513,8 @@ def historial_pagos_cuenta(id_cuenta):
             cursor.execute("""
                 SELECT 
                     cpp.ID_Cuenta,
+                    cpp.ID_Proveedor,
+                    cpp.ID_Movimiento,
                     DATE(cpp.Fecha) as Fecha,
                     p.Nombre as Proveedor,
                     cpp.Num_Documento,
@@ -522,12 +546,29 @@ def historial_pagos_cuenta(id_cuenta):
                     pcp.Detalles_Metodo,
                     pcp.Comentarios,
                     u.NombreUsuario as Usuario_Registro,
-                    pcp.Fecha as Fecha_Orden
+                    pcp.Fecha as Fecha_Orden,
+                    COALESCE(pcp.Estado, 'Activo') as Estado_Pago,
+                    pcp.ID_Cruce,
+                    pcp.Fecha_Anulacion,
+                    pcp.Motivo_Anulacion,
+                    u_an.NombreUsuario as Usuario_Anulacion,
+                    (pcp.ID_Cruce IS NOT NULL OR COALESCE(pcp.Detalles_Metodo, '') LIKE %s OR COALESCE(pcp.Comentarios, '') LIKE %s) as Es_Cruce
                 FROM pagos_cuentaspagar pcp
                 LEFT JOIN metodos_pago mp ON pcp.ID_MetodoPago = mp.ID_MetodoPago
                 LEFT JOIN usuarios u ON pcp.ID_Usuario_Creacion = u.ID_Usuario
+                LEFT JOIN usuarios u_an ON pcp.ID_Usuario_Anula = u_an.ID_Usuario
                 WHERE pcp.ID_Cuenta = %s
-                  AND COALESCE(pcp.Detalles_Metodo, '') NOT LIKE %s
+                  AND NOT (
+                      (pcp.ID_Cruce IS NOT NULL OR COALESCE(pcp.Detalles_Metodo, '') LIKE %s)
+                      AND EXISTS (
+                          SELECT 1 FROM abonos_proveedores_detalle apd_dup
+                          WHERE apd_dup.ID_CuentaPagar = pcp.ID_Cuenta
+                            AND (
+                                (pcp.ID_Cruce IS NOT NULL AND apd_dup.ID_Cruce = pcp.ID_Cruce)
+                                OR (pcp.ID_Cruce IS NULL AND COALESCE(apd_dup.Detalles_Metodo, '') LIKE %s)
+                            )
+                      )
+                  )
                 
                 UNION ALL
                 
@@ -541,24 +582,39 @@ def historial_pagos_cuenta(id_cuenta):
                     CONCAT('Saldo anterior: C$', FORMAT(apd.Saldo_Anterior, 2), ' | Saldo nuevo: C$', FORMAT(apd.Saldo_Nuevo, 2)) as Detalles_Metodo,
                     COALESCE(NULLIF(apd.Comentarios, ''), 'Abono global aplicado en cascada') as Comentarios,
                     u.NombreUsuario as Usuario_Registro,
-                    apd.Fecha as Fecha_Orden
+                    apd.Fecha as Fecha_Orden,
+                    COALESCE(apd.Estado, 'Activo') as Estado_Pago,
+                    apd.ID_Cruce,
+                    apd.Fecha_Anulacion,
+                    apd.Motivo_Anulacion,
+                    u_an.NombreUsuario as Usuario_Anulacion,
+                    (apd.ID_Cruce IS NOT NULL OR COALESCE(apd.Detalles_Metodo, '') LIKE %s OR COALESCE(apd.Comentarios, '') LIKE %s) as Es_Cruce
                 FROM abonos_proveedores_detalle apd
                 LEFT JOIN metodos_pago mp ON apd.ID_MetodoPago = mp.ID_MetodoPago
                 LEFT JOIN usuarios u ON apd.ID_Usuario = u.ID_Usuario
+                LEFT JOIN usuarios u_an ON apd.ID_Usuario_Anula = u_an.ID_Usuario
                 WHERE apd.ID_CuentaPagar = %s
                 
                 ORDER BY Fecha_Orden DESC
-            """, (id_cuenta, '%Cruce de Cuentas%', id_cuenta))
+            """, (
+                '%Cruce de Cuentas%', '%Cruce de Cuentas%', id_cuenta, '%Cruce de Cuentas%', '%Cruce de Cuentas%',
+                '%Cruce de Cuentas%', '%Cruce de Cuentas%', id_cuenta,
+            ))
             
             pagos = cursor.fetchall()
             
-            # 3. Calcular total pagado
-            total_pagado = sum((Decimal(str(p['Monto'])) for p in pagos if p.get('Monto')), Decimal('0'))
+            # 3. Calcular total pagado (únicamente pagos con Estado = 'Activo')
+            total_pagado = sum(
+                (Decimal(str(p['Monto'])) for p in pagos if p.get('Monto') and (p.get('Estado_Pago') or 'Activo') == 'Activo'),
+                Decimal('0')
+            )
+            pagos_activos_count = sum(1 for p in pagos if (p.get('Estado_Pago') or 'Activo') == 'Activo')
             
             # 4. Renderizar template
             return render_template('admin/compras/cxpagar/historial_pagos.html', 
                                 cuenta=cuenta,
                                 pagos=pagos,
+                                pagos_activos_count=pagos_activos_count,
                                 total_pagado=float(total_pagado),
                                 total_cuenta=float(cuenta['Monto_Movimiento']) if cuenta['Monto_Movimiento'] else 0.0)
             
@@ -693,6 +749,23 @@ def registrar_abono_proveedor_global():
                 
                 saldo_disponible = monto_abono
                 detalles_aplicados = []
+                ref_caja_global = (
+                    f"ABONO-GLOBAL-PROV-{id_proveedor}-{datetime.now().strftime('%Y%m%d%H%M%S')}"
+                    if es_efectivo else None
+                )
+                id_cruce_abono = None
+                if es_cruce:
+                    id_cruce_abono = crear_registro_cruce(
+                        cursor=cursor,
+                        id_empresa=id_empresa,
+                        id_cliente=cli_vinc['ID_Cliente'],
+                        id_proveedor=id_proveedor,
+                        monto_total=float(monto_abono),
+                        origen='ABONO_PROV',
+                        id_origen=id_proveedor,
+                        observacion=f"Abono Global a Proveedor #{id_proveedor} ({prov_nombre}) - {comentarios or 'Cruce de Cuentas'}",
+                        id_usuario=id_usuario,
+                    )
                 
                 # 1. Aplicar en cascada a facturas existentes
                 for cuenta in cuentas:
@@ -712,9 +785,9 @@ def registrar_abono_proveedor_global():
                     
                     cursor.execute("""
                         INSERT INTO abonos_proveedores_detalle 
-                        (ID_Usuario, ID_Proveedor, ID_CuentaPagar, Monto_Aplicado, Saldo_Anterior, Saldo_Nuevo, Fecha, ID_MetodoPago, Detalles_Metodo, Comentarios)
-                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                    """, (id_usuario, id_proveedor, id_cuenta, float(monto_aplicado), float(saldo_pendiente), float(saldo_nuevo), f"{fecha_pago} 00:00:00", id_metodo_pago, detalles_metodo, comentarios))
+                        (ID_Usuario, ID_Proveedor, ID_CuentaPagar, Monto_Aplicado, Saldo_Anterior, Saldo_Nuevo, Fecha, ID_MetodoPago, Detalles_Metodo, Comentarios, Estado, ID_Cruce, Referencia_Caja)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'Activo', %s, %s)
+                    """, (id_usuario, id_proveedor, id_cuenta, float(monto_aplicado), float(saldo_pendiente), float(saldo_nuevo), f"{fecha_pago} 00:00:00", id_metodo_pago, detalles_metodo, comentarios, id_cruce_abono, ref_caja_global))
                     
                     cursor.execute("""
                         UPDATE cuentas_por_pagar 
@@ -746,9 +819,9 @@ def registrar_abono_proveedor_global():
                     
                     cursor.execute("""
                         INSERT INTO abonos_proveedores_detalle 
-                        (ID_Usuario, ID_Proveedor, ID_CuentaPagar, Monto_Aplicado, Saldo_Anterior, Saldo_Nuevo, Fecha, ID_MetodoPago, Detalles_Metodo, Comentarios)
-                        VALUES (%s, %s, %s, %s, 0.00, 0.00, %s, %s, %s, %s)
-                    """, (id_usuario, id_proveedor, id_cuenta_comodin, float(saldo_disponible), f"{fecha_pago} 00:00:00", id_metodo_pago, detalles_metodo, comentarios))
+                        (ID_Usuario, ID_Proveedor, ID_CuentaPagar, Monto_Aplicado, Saldo_Anterior, Saldo_Nuevo, Fecha, ID_MetodoPago, Detalles_Metodo, Comentarios, Estado, ID_Cruce, Referencia_Caja)
+                        VALUES (%s, %s, %s, %s, 0.00, 0.00, %s, %s, %s, %s, 'Activo', %s, %s)
+                    """, (id_usuario, id_proveedor, id_cuenta_comodin, float(saldo_disponible), f"{fecha_pago} 00:00:00", id_metodo_pago, detalles_metodo, comentarios, id_cruce_abono, ref_caja_global))
                     
                     detalles_aplicados.append(f"Abono directo / Excedente: C${saldo_disponible:,.2f}")
                 
@@ -768,7 +841,7 @@ def registrar_abono_proveedor_global():
                     """, (
                         desc_caja,
                         float(monto_abono),
-                        f"ABONO-GLOBAL-PROV-{id_proveedor}-{datetime.now().strftime('%Y%m%d%H%M%S')}",
+                        ref_caja_global,
                         id_usuario
                     ))
                 elif es_cruce:
@@ -797,14 +870,14 @@ def registrar_abono_proveedor_global():
                             nuevo_est_inv = 'Pendiente'
                         cursor.execute("""
                             INSERT INTO pagos_cuentascobrar 
-                            (ID_Movimiento, Monto, ID_MetodoPago, Comentarios, Detalles_Metodo, ID_Usuario_Creacion)
-                            VALUES (%s, %s, %s, %s, %s, %s)
-                        """, (cxc['ID_Movimiento'], float(abono_cxc), id_metodo_pago, nota_cxc, 'Cruce de Cuentas Contable', id_usuario))
+                            (ID_Movimiento, Monto, ID_MetodoPago, Comentarios, Detalles_Metodo, ID_Usuario_Creacion, Estado, ID_Cruce)
+                            VALUES (%s, %s, %s, %s, %s, %s, 'Activo', %s)
+                        """, (cxc['ID_Movimiento'], float(abono_cxc), id_metodo_pago, nota_cxc, 'Cruce de Cuentas Contable', id_usuario, id_cruce_abono))
                         cursor.execute("""
                             INSERT INTO abonos_general 
-                            (ID_Usuario, ID_Cliente, ID_CuentaCobrar, Monto_Aplicado, Saldo_Anterior, Saldo_Nuevo, ID_MetodoPago, caja_movimientos)
-                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-                        """, (id_usuario, id_cli, cxc['ID_Movimiento'], float(abono_cxc), float(s_inv), float(nuevo_s_inv), id_metodo_pago, 'Cruce de Cuentas'))
+                            (ID_Usuario, ID_Cliente, ID_CuentaCobrar, Monto_Aplicado, Saldo_Anterior, Saldo_Nuevo, ID_MetodoPago, caja_movimientos, Estado, ID_Cruce)
+                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'Activo', %s)
+                        """, (id_usuario, id_cli, cxc['ID_Movimiento'], float(abono_cxc), float(s_inv), float(nuevo_s_inv), id_metodo_pago, 'Cruce de Cuentas', id_cruce_abono))
                         cursor.execute("""
                             UPDATE cuentas_por_cobrar
                             SET Saldo_Pendiente = %s, Estado = %s
@@ -863,6 +936,7 @@ def admin_historial_abonos_proveedores():
                 SELECT 
                     'pago' as tipo_registro,
                     pcp.ID_Pago as id_registro,
+                    pcp.ID_Cuenta as id_cuenta,
                     pcp.Monto as monto,
                     pcp.Fecha,
                     pcp.Comentarios as descripcion,
@@ -870,16 +944,31 @@ def admin_historial_abonos_proveedores():
                     u.NombreUsuario as usuario_registro,
                     prov.Nombre as proveedor_nombre,
                     cpp.Num_Documento as documento_afectado,
-                    prov.ID_Proveedor
+                    prov.ID_Proveedor,
+                    COALESCE(pcp.Estado, 'Activo') as estado_pago,
+                    pcp.ID_Cruce as id_cruce,
+                    pcp.Motivo_Anulacion as motivo_anulacion,
+                    pcp.Fecha_Anulacion as fecha_anulacion,
+                    (pcp.ID_Cruce IS NOT NULL OR COALESCE(pcp.Detalles_Metodo, '') LIKE %s OR COALESCE(pcp.Comentarios, '') LIKE %s) as es_cruce
                 FROM pagos_cuentaspagar pcp
                 INNER JOIN cuentas_por_pagar cpp ON pcp.ID_Cuenta = cpp.ID_Cuenta
                 INNER JOIN proveedores prov ON cpp.ID_Proveedor = prov.ID_Proveedor
                 INNER JOIN usuarios u ON pcp.ID_Usuario_Creacion = u.ID_Usuario
                 LEFT JOIN metodos_pago mp ON pcp.ID_MetodoPago = mp.ID_MetodoPago
                 WHERE cpp.ID_Empresa = %s
-                  AND COALESCE(pcp.Detalles_Metodo, '') NOT LIKE %s
+                  AND NOT (
+                      (pcp.ID_Cruce IS NOT NULL OR COALESCE(pcp.Detalles_Metodo, '') LIKE %s)
+                      AND EXISTS (
+                          SELECT 1 FROM abonos_proveedores_detalle apd_dup
+                          WHERE apd_dup.ID_CuentaPagar = pcp.ID_Cuenta
+                            AND (
+                                (pcp.ID_Cruce IS NOT NULL AND apd_dup.ID_Cruce = pcp.ID_Cruce)
+                                OR (pcp.ID_Cruce IS NULL AND COALESCE(apd_dup.Detalles_Metodo, '') LIKE %s)
+                            )
+                      )
+                  )
             """
-            params_pago = [id_empresa, '%Cruce de Cuentas%']
+            params_pago = ['%Cruce de Cuentas%', '%Cruce de Cuentas%', id_empresa, '%Cruce de Cuentas%', '%Cruce de Cuentas%']
             
             if fecha_inicio:
                 query += " AND DATE(pcp.Fecha) >= %s"
@@ -897,6 +986,7 @@ def admin_historial_abonos_proveedores():
                 SELECT 
                     'abono' as tipo_registro,
                     apd.ID_Detalle as id_registro,
+                    apd.ID_CuentaPagar as id_cuenta,
                     apd.Monto_Aplicado as monto,
                     apd.Fecha,
                     CASE 
@@ -908,7 +998,12 @@ def admin_historial_abonos_proveedores():
                     u2.NombreUsuario as usuario_registro,
                     prov2.Nombre as proveedor_nombre,
                     cpp2.Num_Documento as documento_afectado,
-                    prov2.ID_Proveedor
+                    prov2.ID_Proveedor,
+                    COALESCE(apd.Estado, 'Activo') as estado_pago,
+                    apd.ID_Cruce as id_cruce,
+                    apd.Motivo_Anulacion as motivo_anulacion,
+                    apd.Fecha_Anulacion as fecha_anulacion,
+                    (apd.ID_Cruce IS NOT NULL OR COALESCE(apd.Detalles_Metodo, '') LIKE %s OR COALESCE(apd.Comentarios, '') LIKE %s) as es_cruce
                 FROM abonos_proveedores_detalle apd
                 INNER JOIN proveedores prov2 ON apd.ID_Proveedor = prov2.ID_Proveedor
                 INNER JOIN usuarios u2 ON apd.ID_Usuario = u2.ID_Usuario
@@ -916,7 +1011,7 @@ def admin_historial_abonos_proveedores():
                 LEFT JOIN cuentas_por_pagar cpp2 ON apd.ID_CuentaPagar = cpp2.ID_Cuenta
                 WHERE prov2.ID_Empresa = %s
             """
-            params_abono = ['%Cruce de Cuentas%', id_empresa]
+            params_abono = ['%Cruce de Cuentas%', '%Cruce de Cuentas%', '%Cruce de Cuentas%', id_empresa]
             
             if fecha_inicio:
                 query += " AND DATE(apd.Fecha) >= %s"
@@ -944,15 +1039,16 @@ def admin_historial_abonos_proveedores():
             for reg in registros_raw:
                 reg_dict = dict(reg)
                 monto = Decimal(str(reg_dict['monto']))
-                total_egresado += monto
-                
-                mp_upper = reg_dict['metodo_pago'].upper()
-                if 'EFECTIVO' in mp_upper or 'CASH' in mp_upper:
-                    total_cash += monto
-                elif 'TRANSFERENCIA' in mp_upper or 'DEPOSITO' in mp_upper:
-                    total_transfer += monto
-                else:
-                    total_other += monto
+                if (reg_dict.get('estado_pago') or 'Activo') == 'Activo':
+                    total_egresado += monto
+                    
+                    mp_upper = reg_dict['metodo_pago'].upper()
+                    if 'EFECTIVO' in mp_upper or 'CASH' in mp_upper:
+                        total_cash += monto
+                    elif 'TRANSFERENCIA' in mp_upper or 'DEPOSITO' in mp_upper:
+                        total_transfer += monto
+                    else:
+                        total_other += monto
                 
                 if reg_dict['Fecha'] and hasattr(reg_dict['Fecha'], 'strftime'):
                     reg_dict['FechaFormateada'] = reg_dict['Fecha'].strftime('%d/%m/%Y %H:%M:%S')
@@ -1086,15 +1182,21 @@ def anular_cuenta_por_pagar(id_cuenta):
                     )
                 }), 400
 
-            cursor.execute("SELECT COUNT(*) AS cnt FROM pagos_cuentaspagar WHERE ID_Cuenta = %s", (id_cuenta,))
+            cursor.execute(
+                "SELECT COUNT(*) AS cnt FROM pagos_cuentaspagar WHERE ID_Cuenta = %s AND COALESCE(Estado, 'Activo') = 'Activo'",
+                (id_cuenta,)
+            )
             pagos_cnt = int((cursor.fetchone() or {}).get('cnt') or 0)
-            cursor.execute("SELECT COUNT(*) AS cnt FROM abonos_proveedores_detalle WHERE ID_CuentaPagar = %s", (id_cuenta,))
+            cursor.execute(
+                "SELECT COUNT(*) AS cnt FROM abonos_proveedores_detalle WHERE ID_CuentaPagar = %s AND COALESCE(Estado, 'Activo') = 'Activo'",
+                (id_cuenta,)
+            )
             abonos_cnt = int((cursor.fetchone() or {}).get('cnt') or 0)
 
             if pagos_cnt > 0 or abonos_cnt > 0:
                 return jsonify({
                     'success': False,
-                    'message': 'No se puede anular una cuenta por pagar que ya tiene pagos o abonos registrados.'
+                    'message': 'No se puede anular una cuenta por pagar que tiene pagos o abonos activos. Anule primero los pagos desde el historial de esta cuenta.'
                 }), 400
 
             nota_anulacion = (
@@ -1130,3 +1232,234 @@ def anular_cuenta_por_pagar(id_cuenta):
     except Exception:
         logger.exception("Error al anular cuenta por pagar #%s", id_cuenta)
         return jsonify({'success': False, 'message': 'Error interno al anular la cuenta por pagar.'}), 500
+
+
+@admin_bp.route('/admin/compras/cuentas-por-pagar/anular-pago', methods=['POST'])
+@admin_required
+@bitacora_decorator("COMPRAS-ANULAR-PAGO-CXP")
+def anular_pago_cuenta_por_pagar():
+    """
+    Anula lógicamente un pago directo (`pagos_cuentaspagar`) o un abono global (`abonos_proveedores_detalle`)
+    sin borrar registros históricos. Revierte caja, restaura el saldo de la CxP y del proveedor, y si
+    el pago pertenece a un Cruce de Cuentas, revierte atómicamente ambos lados (CxP y CxC).
+    """
+    try:
+        id_empresa = get_empresa_id()
+        id_usuario = current_user.id
+
+        data = request.get_json(silent=True) if request.is_json else {}
+        if not isinstance(data, dict):
+            data = {}
+
+        tipo = (data.get('tipo') or request.form.get('tipo') or '').strip().lower()
+        id_pago_raw = data.get('id_pago') if 'id_pago' in data else request.form.get('id_pago')
+        motivo = (data.get('motivo') or request.form.get('motivo') or '').strip()
+
+        if tipo not in ('directo', 'abono_global', 'pago', 'abono'):
+            return jsonify({'success': False, 'error': 'Tipo de pago no válido.'}), 400
+        if not str(id_pago_raw or '').strip().isdigit():
+            return jsonify({'success': False, 'error': 'ID de pago inválido.'}), 400
+        if len(motivo) < 10:
+            return jsonify({'success': False, 'error': 'Debe ingresar un motivo de al menos 10 caracteres.'}), 400
+
+        id_pago = int(id_pago_raw)
+        es_directo = tipo in ('directo', 'pago')
+
+        with get_db_cursor(commit=True) as cursor:
+            if es_directo:
+                cursor.execute("""
+                    SELECT
+                        pcp.ID_Pago, pcp.ID_Cuenta, pcp.Fecha, pcp.Monto,
+                        pcp.Detalles_Metodo, pcp.Comentarios,
+                        COALESCE(pcp.Estado, 'Activo') AS Estado_Pago,
+                        pcp.ID_Cruce,
+                        cpp.ID_Proveedor, cpp.ID_Empresa, cpp.Num_Documento,
+                        p.Nombre AS Proveedor_Nombre
+                    FROM pagos_cuentaspagar pcp
+                    INNER JOIN cuentas_por_pagar cpp ON pcp.ID_Cuenta = cpp.ID_Cuenta
+                    LEFT JOIN proveedores p ON cpp.ID_Proveedor = p.ID_Proveedor
+                    WHERE pcp.ID_Pago = %s AND cpp.ID_Empresa = %s
+                    FOR UPDATE
+                """, (id_pago, id_empresa))
+                reg = cursor.fetchone()
+                if not reg:
+                    return jsonify({'success': False, 'error': 'Pago no encontrado o no pertenece a su empresa.'}), 404
+                if reg['Estado_Pago'] != 'Activo':
+                    return jsonify({'success': False, 'error': 'Este pago ya se encuentra anulado.'}), 400
+
+                det_txt = f"{reg.get('Detalles_Metodo') or ''} {reg.get('Comentarios') or ''}".lower()
+                es_cruce = bool(reg.get('ID_Cruce')) or ('cruce de cuentas' in det_txt)
+
+                if es_cruce:
+                    if reg.get('ID_Cruce'):
+                        res_c = anular_cruce_cuentas(cursor, reg['ID_Cruce'], id_empresa, id_usuario, motivo)
+                    else:
+                        f_min = reg['Fecha'].strftime('%Y-%m-%d %H:%M') if reg.get('Fecha') else None
+                        res_c = anular_cruce_historico(
+                            cursor=cursor,
+                            id_empresa=id_empresa,
+                            id_usuario=id_usuario,
+                            motivo=motivo,
+                            id_proveedor=reg['ID_Proveedor'],
+                            comentario_ref=reg.get('Comentarios'),
+                            fecha_minuto=f_min,
+                            cxp_ids_filtro=[reg['ID_Cuenta']],
+                        )
+                    msg_exito = (
+                        f"Pago por Cruce de Cuentas #{res_c['id_cruce']} anulado correctamente (C$ {res_c['monto_revertido']:,.2f}). "
+                        f"Se restauraron los saldos de {res_c['proveedor_nombre']} y {res_c['cliente_nombre']}."
+                    )
+                    nuevo_saldo_prov = res_c['nuevo_saldo_proveedor']
+                else:
+                    monto = Decimal(str(reg['Monto'] or '0'))
+                    cursor.execute("""
+                        UPDATE pagos_cuentaspagar
+                        SET Estado = 'Anulado',
+                            Fecha_Anulacion = NOW(),
+                            ID_Usuario_Anula = %s,
+                            Motivo_Anulacion = %s
+                        WHERE ID_Pago = %s
+                    """, (id_usuario, motivo[:500], id_pago))
+
+                    cursor.execute("""
+                        UPDATE caja_movimientos
+                        SET Estado = 'ANULADO',
+                            Fecha_Anulacion = NOW(),
+                            ID_Usuario_Anula = %s,
+                            Comentario_Ajuste = %s
+                        WHERE Referencia_Documento = %s AND Estado = 'ACTIVO'
+                    """, (id_usuario, f"Anulación de pago CxP #{id_pago}: {motivo[:200]}", f"PAGO-CXP-{id_pago}"))
+
+                    recalcular_estado_cuenta_pagar(cursor, reg['ID_Cuenta'], id_empresa, delta_restaurar=monto)
+                    nuevo_saldo_prov = recalcular_saldo_proveedor(cursor, reg['ID_Proveedor'], id_empresa)
+                    msg_exito = (
+                        f"Pago #{id_pago} por C$ {monto:,.2f} anulado lógicamente. "
+                        f"Saldo pendiente actual de {reg.get('Proveedor_Nombre') or 'Proveedor'}: C$ {nuevo_saldo_prov:,.2f}."
+                    )
+            else:
+                cursor.execute("""
+                    SELECT
+                        apd.ID_Detalle, apd.ID_Proveedor, apd.ID_CuentaPagar,
+                        apd.Monto_Aplicado, apd.Fecha, apd.Detalles_Metodo,
+                        apd.Comentarios, apd.Referencia_Caja,
+                        COALESCE(apd.Estado, 'Activo') AS Estado_Pago,
+                        apd.ID_Cruce,
+                        p.Nombre AS Proveedor_Nombre, p.ID_Empresa
+                    FROM abonos_proveedores_detalle apd
+                    INNER JOIN proveedores p ON apd.ID_Proveedor = p.ID_Proveedor
+                    WHERE apd.ID_Detalle = %s AND p.ID_Empresa = %s
+                    FOR UPDATE
+                """, (id_pago, id_empresa))
+                reg = cursor.fetchone()
+                if not reg:
+                    return jsonify({'success': False, 'error': 'Abono no encontrado o no pertenece a su empresa.'}), 404
+                if reg['Estado_Pago'] != 'Activo':
+                    return jsonify({'success': False, 'error': 'Este abono ya se encuentra anulado.'}), 400
+
+                det_txt = f"{reg.get('Detalles_Metodo') or ''} {reg.get('Comentarios') or ''}".lower()
+                es_cruce = bool(reg.get('ID_Cruce')) or ('cruce de cuentas' in det_txt)
+
+                if es_cruce:
+                    if reg.get('ID_Cruce'):
+                        res_c = anular_cruce_cuentas(cursor, reg['ID_Cruce'], id_empresa, id_usuario, motivo)
+                    else:
+                        f_min = reg['Fecha'].strftime('%Y-%m-%d %H:%M') if reg.get('Fecha') else None
+                        res_c = anular_cruce_historico(
+                            cursor=cursor,
+                            id_empresa=id_empresa,
+                            id_usuario=id_usuario,
+                            motivo=motivo,
+                            id_proveedor=reg['ID_Proveedor'],
+                            comentario_ref=reg.get('Comentarios'),
+                            fecha_minuto=f_min,
+                        )
+                    msg_exito = (
+                        f"Cruce de Cuentas #{res_c['id_cruce']} anulado correctamente (C$ {res_c['monto_revertido']:,.2f}). "
+                        f"Se restauraron {len(res_c.get('cxp_restauradas') or [])} CxP y {len(res_c.get('cxc_restauradas') or [])} CxC."
+                    )
+                    nuevo_saldo_prov = res_c['nuevo_saldo_proveedor']
+                else:
+                    ref_caja = (reg.get('Referencia_Caja') or '').strip()
+                    if ref_caja:
+                        cursor.execute("""
+                            SELECT ID_Detalle, ID_CuentaPagar, Monto_Aplicado
+                            FROM abonos_proveedores_detalle
+                            WHERE Referencia_Caja = %s AND COALESCE(Estado, 'Activo') = 'Activo'
+                            FOR UPDATE
+                        """, (ref_caja,))
+                        filas_lote = cursor.fetchall() or []
+                    else:
+                        filas_lote = [{
+                            'ID_Detalle': reg['ID_Detalle'],
+                            'ID_CuentaPagar': reg['ID_CuentaPagar'],
+                            'Monto_Aplicado': reg['Monto_Aplicado'],
+                        }]
+
+                    lote_ids = [f['ID_Detalle'] for f in filas_lote]
+                    ph = ','.join(['%s'] * len(lote_ids))
+                    cursor.execute(
+                        f"""
+                        UPDATE abonos_proveedores_detalle
+                        SET Estado = 'Anulado',
+                            Fecha_Anulacion = NOW(),
+                            ID_Usuario_Anula = %s,
+                            Motivo_Anulacion = %s
+                        WHERE ID_Detalle IN ({ph})
+                        """,
+                        (id_usuario, motivo[:500]) + tuple(lote_ids),
+                    )
+
+                    if ref_caja:
+                        cursor.execute("""
+                            UPDATE caja_movimientos
+                            SET Estado = 'ANULADO',
+                                Fecha_Anulacion = NOW(),
+                                ID_Usuario_Anula = %s,
+                                Comentario_Ajuste = %s
+                            WHERE Referencia_Documento = %s AND Estado = 'ACTIVO'
+                        """, (id_usuario, f"Anulación de abono global ({ref_caja}): {motivo[:200]}", ref_caja))
+
+                    monto_total_rev = Decimal('0.00')
+                    for fila in filas_lote:
+                        m_f = Decimal(str(fila['Monto_Aplicado'] or '0'))
+                        monto_total_rev += m_f
+                        cid = fila['ID_CuentaPagar']
+                        cursor.execute(
+                            "SELECT Num_Documento, Monto_Movimiento FROM cuentas_por_pagar WHERE ID_Cuenta = %s AND ID_Empresa = %s",
+                            (cid, id_empresa)
+                        )
+                        c_info = cursor.fetchone()
+                        if c_info and c_info.get('Num_Documento') == 'ABONO-GLOBAL' and float(c_info.get('Monto_Movimiento') or 0) == 0.0:
+                            cursor.execute(
+                                "UPDATE cuentas_por_pagar SET Estado = 'Anulada', Saldo_Pendiente = 0.00 WHERE ID_Cuenta = %s AND ID_Empresa = %s",
+                                (cid, id_empresa)
+                            )
+                        else:
+                            recalcular_estado_cuenta_pagar(cursor, cid, id_empresa, delta_restaurar=m_f)
+
+                    nuevo_saldo_prov = recalcular_saldo_proveedor(cursor, reg['ID_Proveedor'], id_empresa)
+                    msg_exito = (
+                        f"Abono global anulado lógicamente por C$ {monto_total_rev:,.2f} ({len(filas_lote)} aplicación(es)). "
+                        f"Saldo pendiente actual de {reg.get('Proveedor_Nombre') or 'Proveedor'}: C$ {nuevo_saldo_prov:,.2f}."
+                    )
+
+        try:
+            registrar_bitacora(
+                id_usuario=id_usuario,
+                modulo="COMPRAS-ANULAR-PAGO-CXP",
+                accion=f"ANULACIÓN PAGO CXP ({tipo.upper()}) #{id_pago} | {msg_exito} | Motivo: {motivo[:150]}",
+            )
+        except Exception:
+            logger.warning("No se pudo registrar bitácora detallada de anulación de pago #%s", id_pago)
+
+        return jsonify({
+            'success': True,
+            'message': msg_exito,
+            'nuevo_saldo_proveedor': nuevo_saldo_prov,
+        })
+
+    except CruceValidationError as ve:
+        return jsonify({'success': False, 'error': str(ve)}), 400
+    except Exception:
+        logger.exception("Error al anular pago de cuenta por pagar")
+        return jsonify({'success': False, 'error': 'Ocurrió un error interno al anular el pago.'}), 500

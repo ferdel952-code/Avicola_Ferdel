@@ -159,7 +159,7 @@
                     <!-- Estadísticas de Pagos -->
                     <div class="mt-3 text-center">
                         <span class="badge" style="color: #0369a1 !important; background-color: rgba(3, 105, 161, 0.08) !important; border: 1px solid rgba(3, 105, 161, 0.15) !important;">
-                            <i class="fas fa-credit-card me-1"></i> Total de Pagos: {{ pagos|length }}
+                            <i class="fas fa-credit-card me-1"></i> Pagos Activos: {{ pagos_activos_count if pagos_activos_count is defined else pagos|length }} / {{ pagos|length }} registrados
                         </span>
                     </div>
                 </div>
@@ -186,27 +186,34 @@
                             <th>Método de Pago</th>
                             <th>Detalles</th>
                             <th>Comentarios</th>
+                            <th>Estado</th>
                             <th>Registrado por</th>
                             <th>Acciones</th>
                         </tr>
                     </thead>
                     <tbody>
                         {% for pago in pagos %}
-                        <tr>
+                        {% set es_anulado = (pago.Estado_Pago or 'Activo') == 'Anulado' %}
+                        <tr class="{% if es_anulado %}table-light text-muted opacity-75{% endif %}">
                             <td>{{ loop.index }}</td>
                             <td>
-                                <span class="text-primary fw-bold">{{ pago.Fecha_Pago if pago.Fecha_Pago else 'N/A' }}</span>
+                                <span class="text-primary fw-bold {% if es_anulado %}text-decoration-line-through{% endif %}">{{ pago.Fecha_Pago if pago.Fecha_Pago else 'N/A' }}</span>
                                 {% if pago.Hora_Pago %}
                                 <br><small class="text-muted">{{ pago.Hora_Pago }}</small>
                                 {% endif %}
                             </td>
-                            <td class="fw-bold text-success font-monospace">
+                            <td class="fw-bold font-monospace {% if es_anulado %}text-muted text-decoration-line-through{% else %}text-success{% endif %}">
                                 {{ pago.Monto|float | currency }}
                             </td>
                             <td>
                                 <span class="badge bg-info bg-opacity-10 text-info border border-info border-opacity-25 rounded-pill px-2.5 py-1.5 fw-bold">{{ pago.Metodo_Pago or 'No especificado' }}</span>
                                 {% if pago.Tipo_Pago_Origen == 'abono_global' %}
                                 <span class="badge bg-primary bg-opacity-10 text-primary border border-primary border-opacity-25 rounded-pill px-2.5 py-1.5 fw-bold ms-1">Abono Global</span>
+                                {% endif %}
+                                {% if pago.Es_Cruce %}
+                                <span class="badge bg-warning bg-opacity-15 text-warning border border-warning border-opacity-50 rounded-pill px-2 py-1 fw-bold ms-1" style="color:#92400e !important;">
+                                    Cruce{% if pago.ID_Cruce %} #{{ pago.ID_Cruce }}{% endif %}
+                                </span>
                                 {% endif %}
                             </td>
                             <td>
@@ -226,11 +233,26 @@
                                 {% else %}
                                 <span class="text-muted">--</span>
                                 {% endif %}
+                                {% if es_anulado and pago.Motivo_Anulacion %}
+                                <div class="mt-1">
+                                    <small class="text-danger"><i class="fas fa-ban me-1"></i><strong>Anulado:</strong> {{ pago.Motivo_Anulacion }}</small>
+                                </div>
+                                {% endif %}
+                            </td>
+                            <td>
+                                {% if es_anulado %}
+                                <span class="badge bg-danger bg-opacity-10 text-danger border border-danger border-opacity-25 rounded-pill px-2.5 py-1 fw-bold">Anulado</span>
+                                {% if pago.Usuario_Anulacion %}
+                                <br><small class="text-muted" style="font-size:0.7rem;">por {{ pago.Usuario_Anulacion }}</small>
+                                {% endif %}
+                                {% else %}
+                                <span class="badge bg-success bg-opacity-10 text-success border border-success border-opacity-25 rounded-pill px-2.5 py-1 fw-bold">Activo</span>
+                                {% endif %}
                             </td>
                             <td>
                                 <i class="fas fa-user-circle text-muted"></i> <small class="text-slate-800">{{ pago.Usuario_Registro or 'Sistema' }}</small>
                             </td>
-                            <td>
+                            <td class="text-nowrap">
                                 <button type="button" class="btn btn-sm btn-outline-primary rounded-3 btn-ver-detalle-pago" 
                                         data-id="{{ pago.ID_Pago }}"
                                         data-monto="{{ pago.Monto or 0 }}"
@@ -239,24 +261,40 @@
                                         data-detalles="{{ pago.Detalles_Metodo or '' }}"
                                         data-comentarios="{{ pago.Comentarios or '' }}"
                                         data-usuario="{{ pago.Usuario_Registro or 'Sistema' }}"
+                                        data-estado="{{ pago.Estado_Pago or 'Activo' }}"
+                                        data-motivo-anulacion="{{ pago.Motivo_Anulacion or '' }}"
+                                        data-usuario-anulacion="{{ pago.Usuario_Anulacion or '' }}"
                                         title="Ver detalles del pago"
                                         data-bs-toggle="tooltip">
                                     <i class="fas fa-eye"></i>
                                 </button>
+                                {% if not es_anulado %}
+                                <button type="button" class="btn btn-sm btn-outline-danger rounded-3 btn-anular-pago-cxp ms-1"
+                                        data-id="{{ pago.ID_Pago }}"
+                                        data-tipo="{{ pago.Tipo_Pago_Origen }}"
+                                        data-monto="{{ pago.Monto or 0 }}"
+                                        data-metodo="{{ pago.Metodo_Pago or 'No especificado' }}"
+                                        data-es-cruce="{{ '1' if pago.Es_Cruce else '0' }}"
+                                        data-id-cruce="{{ pago.ID_Cruce or '' }}"
+                                        title="Anular pago (con trazabilidad)"
+                                        data-bs-toggle="tooltip">
+                                    <i class="fas fa-undo-alt"></i>
+                                </button>
+                                {% endif %}
                             </td>
                         </tr>
                         {% endfor %}
                     </tbody>
                     <tfoot class="table-light">
                         <tr class="fw-bold">
-                            <td colspan="2" class="text-end">TOTAL PAGADO:</td>
+                            <td colspan="2" class="text-end">TOTAL PAGADO (ACTIVO):</td>
                             <td class="text-success font-monospace">{{ total_pagado | currency }}</td>
-                            <td colspan="5"></td>
+                            <td colspan="6"></td>
                         </tr>
                         <tr class="fw-bold">
                             <td colspan="2" class="text-end">SALDO PENDIENTE:</td>
                             <td class="text-warning font-monospace">{{ cuenta.Saldo_Pendiente|float | currency }}</td>
-                            <td colspan="5"></td>
+                            <td colspan="6"></td>
                         </tr>
                     </tfoot>
                 </table>
@@ -314,11 +352,13 @@ document.addEventListener('DOMContentLoaded', function() {
             },
             "pageLength": 10,
             "columnDefs": [
-                { "orderable": false, "targets": [0, 7] }
+                { "orderable": false, "targets": [0, 8] }
             ],
             "responsive": true
         });
     }
+
+    const ANULAR_PAGO_URL = "{{ url_for('admin.anular_pago_cuenta_por_pagar') }}";
 
     document.querySelectorAll('.btn-ver-detalle-pago').forEach(function(btn) {
         btn.addEventListener('click', function() {
@@ -329,8 +369,78 @@ document.addEventListener('DOMContentLoaded', function() {
                 this.dataset.metodo,
                 this.dataset.detalles,
                 this.dataset.comentarios,
-                this.dataset.usuario
+                this.dataset.usuario,
+                this.dataset.estado,
+                this.dataset.motivoAnulacion,
+                this.dataset.usuarioAnulacion
             );
+        });
+    });
+
+    document.querySelectorAll('.btn-anular-pago-cxp').forEach(function(btn) {
+        btn.addEventListener('click', function() {
+            const idPago = this.dataset.id;
+            const tipo = this.dataset.tipo;
+            const monto = parseFloat(this.dataset.monto || '0');
+            const metodo = this.dataset.metodo || 'N/A';
+            const esCruce = this.dataset.esCruce === '1';
+            const idCruce = this.dataset.idCruce || '';
+
+            const avisoCruce = esCruce
+                ? `<div class="alert alert-warning small text-start py-2 px-3 mb-2"><i class="fas fa-exchange-alt me-1"></i><strong>Este pago pertenece a un Cruce de Cuentas${idCruce ? ' #' + escaparHtml(idCruce) : ''}:</strong> al anularlo se revertirán <strong>ambos lados</strong> (Proveedor CxP y Cliente vinculado CxC) sin borrar historial.</div>`
+                : `<div class="alert alert-info small text-start py-2 px-3 mb-2">El pago quedará marcado como <strong>Anulado</strong> (sin borrarse), se anulará su movimiento en caja si aplica y se restaurará el saldo de esta Cuenta por Pagar.</div>`;
+
+            Swal.fire({
+                icon: 'warning',
+                title: `¿Anular Pago #${escaparHtml(idPago)}?`,
+                html: `
+                    <p class="small text-start mb-2">
+                        Monto: <strong class="text-danger">C$ ${monto.toFixed(2)}</strong> &bull; Método: <strong>${escaparHtml(metodo)}</strong>
+                    </p>
+                    ${avisoCruce}
+                `,
+                input: 'textarea',
+                inputLabel: 'Motivo de anulación (obligatorio, mínimo 10 caracteres)',
+                inputPlaceholder: 'Ej: Pago registrado por error / necesidad de anular compra asociada...',
+                inputAttributes: { maxlength: 500 },
+                showCancelButton: true,
+                confirmButtonText: 'Confirmar Anulación',
+                cancelButtonText: 'Cancelar',
+                confirmButtonColor: '#dc2626',
+                preConfirm: (val) => {
+                    if (!val || val.trim().length < 10) {
+                        Swal.showValidationMessage('Ingrese un motivo de al menos 10 caracteres.');
+                        return false;
+                    }
+                    return val.trim();
+                }
+            }).then(async (result) => {
+                if (!result.isConfirmed || !result.value) return;
+                try {
+                    const resp = await fetch(ANULAR_PAGO_URL, {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'X-Requested-With': 'XMLHttpRequest',
+                            'Accept': 'application/json'
+                        },
+                        body: JSON.stringify({ tipo: tipo, id_pago: idPago, motivo: result.value })
+                    });
+                    const data = await resp.json().catch(() => null);
+                    if (!resp.ok || !data || data.success === false) {
+                        throw new Error((data && data.error) ? data.error : `Error (${resp.status})`);
+                    }
+                    await Swal.fire({
+                        icon: 'success',
+                        title: '¡Pago Anulado!',
+                        text: data.message || 'Pago anulado correctamente.',
+                        confirmButtonColor: '#16a34a'
+                    });
+                    window.location.reload();
+                } catch (err) {
+                    Swal.fire({ icon: 'error', title: 'No se pudo anular', text: err.message, confirmButtonColor: '#dc2626' });
+                }
+            });
         });
     });
 });
@@ -345,7 +455,7 @@ function escaparHtml(str) {
 }
 
 // Función para ver detalle de pago
-function verDetallePago(id_pago, monto, fecha, metodo, detalles, comentarios, usuario) {
+function verDetallePago(id_pago, monto, fecha, metodo, detalles, comentarios, usuario, estado, motivoAnulacion, usuarioAnulacion) {
     Swal.fire({
         title: 'Detalle del Pago',
         html: `
@@ -358,6 +468,10 @@ function verDetallePago(id_pago, monto, fecha, metodo, detalles, comentarios, us
                     <tr>
                         <td class="text-muted" style="width: 40%;"><strong>ID Pago:</strong></td>
                         <td>${escaparHtml(id_pago)}</td>
+                    </tr>
+                    <tr>
+                        <td class="text-muted"><strong>Estado:</strong></td>
+                        <td>${estado === 'Anulado' ? '<span class="badge bg-danger">Anulado</span>' : '<span class="badge bg-success">Activo</span>'}</td>
                     </tr>
                     <tr>
                         <td class="text-muted"><strong>Monto:</strong></td>
@@ -387,10 +501,16 @@ function verDetallePago(id_pago, monto, fecha, metodo, detalles, comentarios, us
                         <td><small>${escaparHtml(comentarios)}</small></td>
                     </tr>
                     ` : ''}
+                    ${estado === 'Anulado' ? `
+                    <tr>
+                        <td class="text-danger"><strong>Motivo Anulación:</strong></td>
+                        <td class="text-danger"><small>${escaparHtml(motivoAnulacion || 'N/A')} ${usuarioAnulacion ? '(por ' + escaparHtml(usuarioAnulacion) + ')' : ''}</small></td>
+                    </tr>
+                    ` : ''}
                 </table>
             </div>
         `,
-        icon: 'info',
+        icon: estado === 'Anulado' ? 'warning' : 'info',
         confirmButtonText: 'Cerrar',
         confirmButtonColor: '#4e73df'
     });

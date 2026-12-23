@@ -986,6 +986,40 @@
                         </div>
                     </div>
 
+                    <!-- Banner de pagos o cruces posteriores bloqueantes (trazabilidad 2 pasos) -->
+                    <div id="pagosBloqueantesBanner" class="alert alert-danger border-0 border-start border-4 border-danger rounded-3 mb-3 p-3 shadow-sm" style="display: none;">
+                        <div class="d-flex align-items-start gap-2">
+                            <i class="fas fa-lock text-danger fs-4 mt-1"></i>
+                            <div class="w-100">
+                                <h6 class="fw-bold text-danger mb-1">Esta compra tiene pagos o cruces posteriores activos</h6>
+                                <p class="small text-slate-700 mb-2">
+                                    Para preservar la trazabilidad contable, primero debe anular lógicamente los siguientes pagos/cruces (sin borrar historial) y luego podrá anular esta compra:
+                                </p>
+                                <div id="pagosBloqueantesLista" class="small mb-2"></div>
+                                <div class="d-flex flex-wrap gap-2" id="pagosBloqueantesAcciones"></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Banner de Cruce de Cuentas automático originado por esta misma compra -->
+                    <div id="cruceAutomaticoBanner" class="alert alert-warning border border-warning rounded-3 mb-3 p-3 shadow-sm" style="display: none; background-color: #fffbeb;">
+                        <div class="d-flex align-items-start gap-2">
+                            <i class="fas fa-exchange-alt fs-4 mt-1" style="color: #b45309;"></i>
+                            <div class="w-100">
+                                <h6 class="fw-bold mb-1" style="color: #92400e;">
+                                    Cruce de Cuentas automático vinculado a esta compra
+                                </h6>
+                                <div id="cruceAutomaticoDetails" class="small text-slate-800 mb-2"></div>
+                                <div class="form-check p-2.5 rounded-2 bg-white border border-warning mt-2">
+                                    <input class="form-check-input border-warning ms-0 me-2" type="checkbox" id="confirmarReversionCruce" style="width: 1.15em; height: 1.15em; cursor: pointer;">
+                                    <label class="form-check-label small fw-bold text-slate-900" for="confirmarReversionCruce" style="cursor: pointer;">
+                                        CONFIRMO revertir lógicamente este Cruce de Cuentas (ambos lados: Proveedor CxP y Cliente CxC) junto con la anulación de la compra
+                                    </label>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
                     <div class="row g-3">
                         <!-- Columna Izquierda: Resumen y Formulario -->
                         <div class="col-12 col-lg-5">
@@ -1031,6 +1065,7 @@
                                 </div>
                                 <div class="card-body p-3">
                                     <input type="hidden" name="motivo_anulacion" id="hiddenMotivoAnulacion">
+                                    <input type="hidden" name="revertir_cruce_automatico" id="hiddenRevertirCruce" value="0">
 
                                     <!-- Botones de motivos rápidos -->
                                     <div class="mb-2">
@@ -1643,6 +1678,69 @@
             }
         }
 
+        // 1.1 Control de pagos bloqueantes (trazabilidad en 2 pasos)
+        const pagosBloqBanner = document.getElementById('pagosBloqueantesBanner');
+        const pagosBloqLista = document.getElementById('pagosBloqueantesLista');
+        const pagosBloqAcciones = document.getElementById('pagosBloqueantesAcciones');
+        const tieneBloqueantes = Array.isArray(compra.pagos_bloqueantes) && compra.pagos_bloqueantes.length > 0;
+        if (pagosBloqBanner) {
+            if (tieneBloqueantes) {
+                pagosBloqBanner.style.display = 'block';
+                let listaHtml = '<ul class="mb-0 ps-3">';
+                let hayCruceBloq = false;
+                compra.pagos_bloqueantes.forEach(pb => {
+                    if (pb.es_cruce) hayCruceBloq = true;
+                    const etiquetaTipo = pb.es_cruce
+                        ? `Cruce de Cuentas${pb.id_cruce ? ' #' + pb.id_cruce : ' (Histórico)'}`
+                        : (pb.tipo === 'abono_global' ? 'Abono Global' : `Pago Directo #${pb.id}`);
+                    listaHtml += `<li><strong>${etiquetaTipo}</strong> (${pb.fecha}) — <strong class="font-monospace">${formatearMoneda(pb.monto)}</strong> [${pb.metodo}]: ${pb.comentarios || ''}</li>`;
+                });
+                listaHtml += '</ul>';
+                if (pagosBloqLista) pagosBloqLista.innerHTML = listaHtml;
+
+                let accionesHtml = '';
+                if (compra.url_historial_pagos_cxp) {
+                    accionesHtml += `<a href="${compra.url_historial_pagos_cxp}" class="btn btn-sm btn-danger rounded-3 fw-semibold"><i class="fas fa-history me-1"></i>Ir al Historial de Pagos CxP</a>`;
+                }
+                if (hayCruceBloq && compra.url_cruce_cuentas) {
+                    accionesHtml += `<a href="${compra.url_cruce_cuentas}" class="btn btn-sm btn-outline-danger rounded-3 fw-semibold"><i class="fas fa-exchange-alt me-1"></i>Ir a Cruce de Cuentas</a>`;
+                }
+                if (pagosBloqAcciones) pagosBloqAcciones.innerHTML = accionesHtml;
+            } else {
+                pagosBloqBanner.style.display = 'none';
+            }
+        }
+
+        // 1.2 Control de Cruce de Cuentas automático originado por esta misma compra
+        const cruceBanner = document.getElementById('cruceAutomaticoBanner');
+        const cruceDetails = document.getElementById('cruceAutomaticoDetails');
+        const chkCruce = document.getElementById('confirmarReversionCruce');
+        if (chkCruce) chkCruce.checked = false;
+        if (cruceBanner) {
+            if (!tieneBloqueantes && compra.cruce_automatico) {
+                const cr = compra.cruce_automatico;
+                cruceBanner.style.display = 'block';
+                let cxcHtml = '';
+                if (cr.cxc_afectadas && cr.cxc_afectadas.length > 0) {
+                    cxcHtml = '<div class="mt-1"><strong>Facturas del cliente que volverán a quedar pendientes:</strong><ul class="mb-0 ps-3">';
+                    cr.cxc_afectadas.forEach(cxc => {
+                        cxcHtml += `<li>Doc <code>${cxc.documento}</code>: se restauran <strong class="font-monospace">${formatearMoneda(cxc.monto)}</strong></li>`;
+                    });
+                    cxcHtml += '</ul></div>';
+                }
+                const refCruce = cr.id_cruce ? `Cruce #${cr.id_cruce}` : 'Cruce histórico automático';
+                if (cruceDetails) {
+                    cruceDetails.innerHTML = `
+                        <div>Al registrar esta compra se aplicó el <strong>${refCruce}</strong> por <strong class="font-monospace text-danger">${formatearMoneda(cr.monto_total)}</strong> con el cliente vinculado <strong>${cr.cliente_nombre || 'Cliente'}</strong>.</div>
+                        <div class="text-slate-600 mt-1">Al confirmar, el cruce quedará marcado como <strong>Anulado</strong> (sin borrar historial) y ambos saldos se restaurarán atómicamente.</div>
+                        ${cxcHtml}
+                    `;
+                }
+            } else {
+                cruceBanner.style.display = 'none';
+            }
+        }
+
         // 2. Resumen ejecutivo de la compra (4 tarjetas informativas)
         const contenedor = document.getElementById('compraInfoContent');
         const tipoBadge = compra.tipo_compra === 'CONTADO'
@@ -1701,11 +1799,20 @@
         const infoContent = document.getElementById('infoFinancieraContent');
         if (infoCard && infoContent) {
             infoCard.style.display = 'block';
-            if (compra.tiene_cuenta_pagar && (compra.saldo_pendiente > 0 || compra.tipo_compra === 'CREDITO')) {
+            const abonosIni = Array.isArray(compra.abonos_iniciales) ? compra.abonos_iniciales : [];
+            const totalAbonoIni = abonosIni.reduce((acc, a) => acc + (parseFloat(a.monto) || 0), 0);
+            const bloqueAbonoIni = abonosIni.length > 0
+                ? `<div class="small text-slate-700 border-top pt-2 mt-2" style="font-size: 0.75rem;">
+                        <i class="fas fa-receipt text-primary me-1"></i>
+                        Incluye abono inicial al crear compra por <strong class="font-monospace">${formatearMoneda(totalAbonoIni)}</strong>: quedará marcado como <strong>Anulado</strong> (con trazabilidad) y se anulará su movimiento en caja si fue en efectivo.
+                   </div>`
+                : '';
+
+            if (compra.tiene_cuenta_pagar && (compra.saldo_pendiente > 0 || compra.tipo_compra === 'CREDITO' || compra.cruce_automatico || abonosIni.length > 0)) {
                 infoContent.innerHTML = `
                     <div class="p-3 bg-danger bg-opacity-10 border border-danger border-opacity-25 rounded-3">
                         <div class="d-flex justify-content-between align-items-center mb-1.5">
-                            <span class="small fw-semibold text-slate-700">Saldo pendiente CxP:</span>
+                            <span class="small fw-semibold text-slate-700">Saldo pendiente CxP actual:</span>
                             <strong class="text-danger font-monospace fs-6">${formatearMoneda(compra.saldo_pendiente || 0)}</strong>
                         </div>
                         <div class="d-flex justify-content-between align-items-center mb-2">
@@ -1716,8 +1823,9 @@
                         </div>
                         <div class="small text-slate-700 border-top pt-2" style="font-size: 0.75rem;">
                             <i class="fas fa-check-circle text-success me-1"></i>
-                            La cuenta por pagar asociada se marcará como <strong>Anulada</strong> y se descontará este monto del saldo pendiente de <strong>${compra.proveedor || 'Proveedor'}</strong>.
+                            La cuenta por pagar asociada se marcará como <strong>Anulada</strong> y se sincronizará el saldo pendiente de <strong>${compra.proveedor || 'Proveedor'}</strong>.
                         </div>
+                        ${bloqueAbonoIni}
                     </div>`;
             } else {
                 infoContent.innerHTML = `
@@ -1832,6 +1940,7 @@
     function validarFormularioAnulacion() {
         const motivo = document.getElementById('motivoAnulacion');
         const confirmado = document.getElementById('confirmarAnulacion');
+        const confirmarCruce = document.getElementById('confirmarReversionCruce');
         const btnConfirmar = document.getElementById('btnConfirmarAnulacion');
         const charCount = document.getElementById('charCount');
         const motivoMinLength = document.getElementById('motivoMinLength');
@@ -1843,6 +1952,9 @@
         const isMotivoValid = motivoLength >= 10 && motivoLength <= 500;
         const isConfirmado = confirmado.checked;
         const hayStock = !datosCompraActual || datosCompraActual.stock_suficiente !== false;
+        const puedePorPagos = !datosCompraActual || datosCompraActual.puede_anular_por_pagos !== false;
+        const requiereConfirmarCruce = Boolean(datosCompraActual && puedePorPagos && datosCompraActual.cruce_automatico);
+        const cruceConfirmado = !requiereConfirmarCruce || Boolean(confirmarCruce && confirmarCruce.checked);
 
         if (charCount) charCount.textContent = motivoLength;
 
@@ -1866,11 +1978,15 @@
             motivo.classList.remove('is-invalid', 'is-valid');
         }
 
-        const isValid = isMotivoValid && isConfirmado && hayStock;
+        const isValid = isMotivoValid && isConfirmado && hayStock && puedePorPagos && cruceConfirmado;
         btnConfirmar.disabled = !isValid;
 
         if (!hayStock) {
             btnConfirmar.title = "No es posible anular la compra porque no hay stock suficiente en la bodega de destino.";
+        } else if (!puedePorPagos) {
+            btnConfirmar.title = "Anule primero los pagos o cruces posteriores activos desde Cuentas por Pagar o Cruce de Cuentas.";
+        } else if (!cruceConfirmado) {
+            btnConfirmar.title = "Debe marcar la confirmación de reversión del Cruce de Cuentas automático.";
         } else {
             btnConfirmar.removeAttribute('title');
         }
@@ -1883,6 +1999,11 @@
 
         const motivo = document.getElementById('motivoAnulacion').value.trim();
         document.getElementById('hiddenMotivoAnulacion').value = motivo;
+        const chkCruceEl = document.getElementById('confirmarReversionCruce');
+        const hiddenCruceEl = document.getElementById('hiddenRevertirCruce');
+        if (hiddenCruceEl) {
+            hiddenCruceEl.value = (chkCruceEl && chkCruceEl.checked) ? '1' : '0';
+        }
 
         const form = document.getElementById('formAnularCompra');
         const url = form.getAttribute('action') || form.action;
@@ -1917,7 +2038,10 @@
                 if (typeof Swal !== 'undefined') {
                     let detalleDescuento = '';
                     if (data && data.saldo_descontado_proveedor > 0) {
-                        detalleDescuento = `<p class="mt-2 mb-0 small text-success"><strong>✓ Saldo descontado al proveedor:</strong> ${formatearMoneda(data.saldo_descontado_proveedor)}</p>`;
+                        detalleDescuento += `<p class="mt-2 mb-0 small text-success"><strong>✓ Saldo descontado al proveedor:</strong> ${formatearMoneda(data.saldo_descontado_proveedor)}</p>`;
+                    }
+                    if (data && data.cruce_revertido) {
+                        detalleDescuento += `<p class="mt-1 mb-0 small text-warning" style="color:#92400e !important;"><strong>⇄ Cruce #${data.cruce_revertido.id_cruce} revertido lógicamente:</strong> ${formatearMoneda(data.cruce_revertido.monto_revertido)} (saldo cliente actualizado: ${formatearMoneda(data.cruce_revertido.nuevo_saldo_cliente)})</p>`;
                     }
                     await Swal.fire({
                         icon: 'success',
@@ -2088,6 +2212,14 @@
                 document.getElementById('infoFinancieraCard').style.display = 'none';
                 const stockBanner = document.getElementById('stockWarningBanner');
                 if (stockBanner) stockBanner.style.display = 'none';
+                const pagosBloqBanner = document.getElementById('pagosBloqueantesBanner');
+                if (pagosBloqBanner) pagosBloqBanner.style.display = 'none';
+                const cruceBanner = document.getElementById('cruceAutomaticoBanner');
+                if (cruceBanner) cruceBanner.style.display = 'none';
+                const chkCruce = document.getElementById('confirmarReversionCruce');
+                if (chkCruce) chkCruce.checked = false;
+                const hidCruce = document.getElementById('hiddenRevertirCruce');
+                if (hidCruce) hidCruce.value = '0';
 
                 document.getElementById('modalCompraId').textContent = '#-';
                 document.getElementById('compraInfoContent').innerHTML = '';
@@ -2113,6 +2245,7 @@
         // Validación de anulación
         document.getElementById('motivoAnulacion')?.addEventListener('input', validarFormularioAnulacion);
         document.getElementById('confirmarAnulacion')?.addEventListener('change', validarFormularioAnulacion);
+        document.getElementById('confirmarReversionCruce')?.addEventListener('change', validarFormularioAnulacion);
 
         document.getElementById('btnConfirmarAnulacion')?.addEventListener('click', function (e) {
             e.preventDefault();

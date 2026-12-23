@@ -966,6 +966,11 @@
                                     <i class="bi bi-calendar3 me-1"></i> Por Mes (<span id="dynMensualCount">0</span>)
                                 </button>
                             </li>
+                            <li class="nav-item" role="presentation">
+                                <button class="nav-link" id="dynTabCrucesBtn" data-bs-toggle="tab" data-bs-target="#dynTabCruces" type="button" role="tab">
+                                    <i class="bi bi-arrow-left-right me-1"></i> Cruces (<span id="dynCrucesCount">0</span>)
+                                </button>
+                            </li>
                         </ul>
 
                         <div class="d-flex flex-wrap align-items-center gap-2">
@@ -1041,6 +1046,30 @@
                                 </table>
                             </div>
                         </div>
+
+                        <!-- Pestaña 3: Historial y Anulación de Cruces de Cuentas -->
+                        <div class="tab-pane fade" id="dynTabCruces" role="tabpanel">
+                            <div class="alert alert-light border small text-slate-700 mb-2 py-2 px-3">
+                                <i class="bi bi-shield-check text-venta me-1"></i>
+                                <strong>Trazabilidad bilateral:</strong> Al anular un cruce se marcan como <em>Anulado</em> ambos lados (sin borrar historial) y se restauran exactamente las cuentas por cobrar del cliente y las cuentas por pagar del proveedor.
+                            </div>
+                            <div class="table-responsive border rounded-3">
+                                <table class="table table-hover align-middle mb-0 small">
+                                    <thead class="table-light">
+                                        <tr>
+                                            <th style="width: 90px;">Ref.</th>
+                                            <th style="width: 130px;">Fecha</th>
+                                            <th style="width: 110px;">Origen</th>
+                                            <th>Observación / Auditoría</th>
+                                            <th class="text-end" style="width: 130px;">Monto</th>
+                                            <th class="text-center" style="width: 100px;">Estado</th>
+                                            <th class="text-center" style="width: 115px;">Acción</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="dynTableCrucesBody"></tbody>
+                                </table>
+                            </div>
+                        </div>
                     </div>
                 </div>
 
@@ -1107,9 +1136,12 @@
         const modalMovEl = document.getElementById('modalMovimientosDinamico');
         let bsModalMov = null;
         let currentUrlMovimientos = '';
+        let currentClienteId = null;
+        let currentProveedorId = null;
         let cachedComparativoRows = [];
         let cachedResumen = {};
         let currentOpFilter = 'ALL';
+        const ANULAR_CRUCE_URL = "{{ url_for('admin.admin_cruce_cuentas_anular') }}";
 
         function escapeHtml(str) {
             return String(str ?? '')
@@ -1339,6 +1371,122 @@
                         `;
                     }
 
+                    // 3. Tabla de Cruces Aplicados (con anulación lógica auditable)
+                    const crucesList = data.cruces_registrados || [];
+                    document.getElementById('dynCrucesCount').textContent = crucesList.length;
+                    const tbodyCruces = document.getElementById('dynTableCrucesBody');
+                    if (tbodyCruces) {
+                        if (crucesList.length === 0) {
+                            tbodyCruces.innerHTML = '<tr><td colspan="7" class="text-center py-4 text-slate-500">No hay cruces de cuentas registrados para esta contraparte.</td></tr>';
+                        } else {
+                            let htmlCruces = '';
+                            crucesList.forEach((cr, idx) => {
+                                const esAnulado = (cr.estado || '').toLowerCase() === 'anulado';
+                                const refLabel = cr.id_cruce
+                                    ? `<span class="fw-bold font-monospace">#${cr.id_cruce}</span>`
+                                    : '<span class="badge bg-secondary bg-opacity-10 text-secondary border">Histórico</span>';
+                                const estadoBadge = esAnulado
+                                    ? '<span class="badge-modern badge-anulada" style="padding:0.2rem 0.5rem;font-size:0.72rem;">Anulado</span>'
+                                    : '<span class="badge-modern badge-activa" style="padding:0.2rem 0.5rem;font-size:0.72rem;">Activo</span>';
+                                const origenMap = {
+                                    'COMPRA': 'Compra',
+                                    'COMPRA_HIST': 'Compra (Hist.)',
+                                    'MANUAL': 'Manual',
+                                    'AUTO': 'Automático',
+                                    'PAGO_CXP': 'Pago CxP',
+                                    'ABONO_PROV': 'Abono Global',
+                                    'SALDAR_PROVEEDOR': 'Saldar Prov.',
+                                    'HISTORICO': 'Histórico'
+                                };
+                                const origenTxt = (origenMap[cr.origen] || cr.origen || 'Manual') + (cr.id_origen ? ` #${cr.id_origen}` : '');
+                                const auditoriaExtra = esAnulado
+                                    ? `<div class="text-danger mt-1" style="font-size:0.72rem;"><i class="bi bi-x-circle me-1"></i>Anulado el ${escapeHtml(cr.fecha_anulacion)} por <strong>${escapeHtml(cr.usuario_anulacion || 'Admin')}</strong>: ${escapeHtml(cr.motivo_anulacion || '')}</div>`
+                                    : `<div class="text-slate-400" style="font-size:0.72rem;">Registrado por: ${escapeHtml(cr.usuario || 'Sistema')}</div>`;
+                                const accionBtn = esAnulado
+                                    ? '<span class="text-slate-400 small">—</span>'
+                                    : `<button type="button" class="btn btn-sm btn-outline-danger rounded-3 py-1 px-2 btn-anular-cruce"
+                                            data-id-cruce="${cr.id_cruce || ''}"
+                                            data-es-historico="${cr.es_historico ? '1' : '0'}"
+                                            data-monto="${Number(cr.monto || 0).toFixed(2)}"
+                                            data-fecha="${escapeHtml(cr.fecha)}"
+                                            data-comentario-ref="${escapeHtml(cr.comentario_ref || '')}"
+                                            data-fecha-minuto="${escapeHtml(cr.fecha_minuto || '')}">
+                                            <i class="bi bi-arrow-counterclockwise me-1"></i>Anular
+                                       </button>`;
+                                htmlCruces += `
+                                    <tr class="${esAnulado ? 'row-anulada' : ''}">
+                                        <td>${refLabel}</td>
+                                        <td class="font-monospace text-slate-700">${escapeHtml(cr.fecha)}</td>
+                                        <td><span class="badge-modern badge-op-cruce" style="padding:0.2rem 0.5rem;font-size:0.72rem;">${escapeHtml(origenTxt)}</span></td>
+                                        <td>
+                                            <div class="text-slate-800">${escapeHtml(cr.observacion || 'Cruce de cuentas')}</div>
+                                            ${auditoriaExtra}
+                                        </td>
+                                        <td class="text-end fw-bold font-monospace">${formatMoney(cr.monto)}</td>
+                                        <td class="text-center">${estadoBadge}</td>
+                                        <td class="text-center">${accionBtn}</td>
+                                    </tr>
+                                `;
+                            });
+                            tbodyCruces.innerHTML = htmlCruces;
+
+                            tbodyCruces.querySelectorAll('.btn-anular-cruce').forEach(btnAnular => {
+                                btnAnular.addEventListener('click', function () {
+                                    const idCruce = this.dataset.idCruce || null;
+                                    const esHist = this.dataset.esHistorico === '1';
+                                    const montoVal = this.dataset.monto || '0.00';
+                                    const comentarioRef = this.dataset.comentarioRef || '';
+                                    const fechaMinuto = this.dataset.fechaMinuto || '';
+
+                                    const titulo = idCruce ? `¿Anular Cruce de Cuentas #${idCruce}?` : '¿Anular Cruce Histórico?';
+                                    const textoDetalle = `Se revertirán C$ ${Number(montoVal).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} restaurando el saldo pendiente tanto en el Cliente (CxC) como en el Proveedor (CxP), dejando registro completo de auditoría.`;
+
+                                    if (typeof Swal === 'undefined') {
+                                        const motivo = prompt(`${titulo}\n${textoDetalle}\n\nIngrese el motivo (mínimo 10 caracteres):`);
+                                        if (!motivo || motivo.trim().length < 10) return;
+                                        ejecutarAnulacionCruce({ id_cruce: idCruce, id_cliente: currentClienteId, id_proveedor: currentProveedorId, comentario_ref: comentarioRef, fecha_minuto: fechaMinuto, motivo: motivo.trim() });
+                                        return;
+                                    }
+
+                                    Swal.fire({
+                                        icon: 'warning',
+                                        title: titulo,
+                                        html: `
+                                            <p class="small text-start mb-2">${escapeHtml(textoDetalle)}</p>
+                                            ${esHist ? '<div class="alert alert-warning small text-start py-2 px-3 mb-2"><strong>Cruce histórico:</strong> se creará un registro retroactivo en <code>cruces_cuentas</code> con estado <em>Anulado</em> para mantener trazabilidad.</div>' : ''}
+                                        `,
+                                        input: 'textarea',
+                                        inputLabel: 'Motivo de anulación (obligatorio, mínimo 10 caracteres)',
+                                        inputPlaceholder: 'Ej: Error en registro de compra vinculada o cruce aplicado por equivocación...',
+                                        inputAttributes: { maxlength: 500 },
+                                        showCancelButton: true,
+                                        confirmButtonText: 'Confirmar Anulación de Cruce',
+                                        cancelButtonText: 'Cancelar',
+                                        confirmButtonColor: '#dc2626',
+                                        preConfirm: (value) => {
+                                            if (!value || value.trim().length < 10) {
+                                                Swal.showValidationMessage('Ingrese un motivo de al menos 10 caracteres.');
+                                                return false;
+                                            }
+                                            return value.trim();
+                                        }
+                                    }).then((result) => {
+                                        if (result.isConfirmed && result.value) {
+                                            ejecutarAnulacionCruce({
+                                                id_cruce: idCruce,
+                                                id_cliente: currentClienteId,
+                                                id_proveedor: currentProveedorId,
+                                                comentario_ref: comentarioRef,
+                                                fecha_minuto: fechaMinuto,
+                                                motivo: result.value
+                                            });
+                                        }
+                                    });
+                                });
+                            });
+                        }
+                    }
+
                     document.getElementById('dynModalLoading').style.display = 'none';
                     document.getElementById('dynModalContent').style.display = 'block';
                 })
@@ -1374,12 +1522,47 @@
             cargarMovimientosContraparte('', '');
         });
 
+        async function ejecutarAnulacionCruce(payload) {
+            try {
+                const resp = await fetch(ANULAR_CRUCE_URL, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-Requested-With': 'XMLHttpRequest',
+                        'Accept': 'application/json'
+                    },
+                    body: JSON.stringify(payload)
+                });
+                const data = await resp.json().catch(() => null);
+                if (!resp.ok || !data || data.success === false) {
+                    throw new Error((data && data.error) ? data.error : `Error del servidor (${resp.status})`);
+                }
+                if (typeof Swal !== 'undefined') {
+                    await Swal.fire({
+                        icon: 'success',
+                        title: '¡Cruce Anulado!',
+                        text: data.message || 'El cruce fue anulado y los saldos fueron restaurados.',
+                        confirmButtonColor: '#15803d'
+                    });
+                }
+                window.location.reload();
+            } catch (err) {
+                if (typeof Swal !== 'undefined') {
+                    Swal.fire({ icon: 'error', title: 'No se pudo anular el cruce', text: err.message, confirmButtonColor: '#dc2626' });
+                } else {
+                    alert('Error: ' + err.message);
+                }
+            }
+        }
+
         document.querySelectorAll('.btn-ver-movimientos').forEach(btn => {
             btn.addEventListener('click', function () {
                 const nomCli = this.dataset.clienteNombre;
                 const nomProv = this.dataset.proveedorNombre;
                 const urlCli = this.dataset.urlCliente;
                 const urlProv = this.dataset.urlProveedor;
+                currentClienteId = this.dataset.clienteId;
+                currentProveedorId = this.dataset.proveedorId;
                 currentUrlMovimientos = this.dataset.urlMovimientos;
 
                 document.getElementById('dynModalTitle').textContent = nomCli;

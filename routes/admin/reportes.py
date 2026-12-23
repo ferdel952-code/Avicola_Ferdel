@@ -564,6 +564,7 @@ def reporte_estado_resultados():
                 WHERE ag.Fecha >= %s
                   AND ag.Fecha < %s
                   AND c.ID_Empresa = %s
+                  AND COALESCE(ag.Estado, 'Activo') = 'Activo'
                   AND COALESCE(ag.caja_movimientos, '') NOT IN ('Cruce de Cuentas', 'AJUSTE_SALDO')
                 UNION ALL
                 SELECT pc.Monto AS Monto
@@ -571,6 +572,7 @@ def reporte_estado_resultados():
                 INNER JOIN cuentas_por_cobrar cxc ON pc.ID_Movimiento = cxc.ID_Movimiento
                 WHERE pc.Fecha >= %s
                   AND pc.Fecha < %s
+                  AND COALESCE(pc.Estado, 'Activo') = 'Activo'
                   AND cxc.Estado != 'Anulada'
                   AND cxc.ID_Empresa = %s
             ) cobros_cartera
@@ -2353,6 +2355,7 @@ def reporte_diario():
             WHERE ag.Fecha >= %s
               AND ag.Fecha < DATE_ADD(%s, INTERVAL 1 DAY)
               AND c.ID_Empresa = %s
+              AND COALESCE(ag.Estado, 'Activo') = 'Activo'
               AND COALESCE(ag.caja_movimientos, '') NOT IN ('Cruce de Cuentas', 'AJUSTE_SALDO')
 
             UNION ALL
@@ -2375,6 +2378,7 @@ def reporte_diario():
             LEFT JOIN metodos_pago mp ON pc.ID_MetodoPago = mp.ID_MetodoPago
             WHERE pc.Fecha >= %s
               AND pc.Fecha < DATE_ADD(%s, INTERVAL 1 DAY)
+              AND COALESCE(pc.Estado, 'Activo') = 'Activo'
               AND cxc.Estado != 'Anulada'
               AND cxc.ID_Empresa = %s
             ORDER BY Fecha ASC
@@ -2747,6 +2751,7 @@ def reporte_diario():
                 INNER JOIN clientes c3 ON ag.ID_Cliente = c3.ID_Cliente
                 WHERE ag.Fecha >= %s AND ag.Fecha < DATE_ADD(%s, INTERVAL 1 DAY)
                   AND c3.ID_Empresa = %s
+                  AND COALESCE(ag.Estado, 'Activo') = 'Activo'
                   AND COALESCE(ag.caja_movimientos, '') NOT IN ('Cruce de Cuentas', 'AJUSTE_SALDO')
             )
             ORDER BY Saldo_Actual DESC, c.Nombre ASC
@@ -2923,6 +2928,7 @@ def reporte_diario():
                 WHERE ag.Fecha >= %s
                   AND ag.Fecha < DATE_ADD(%s, INTERVAL 1 DAY)
                   AND c.ID_Empresa = %s
+                  AND COALESCE(ag.Estado, 'Activo') = 'Activo'
                   AND COALESCE(ag.caja_movimientos, '') NOT IN ('Cruce de Cuentas', 'AJUSTE_SALDO')
                   AND (ag.ID_MetodoPago = 1 OR mp.Nombre LIKE '%%Efectivo%%' OR ag.ID_MetodoPago IS NULL)
                 
@@ -2934,6 +2940,7 @@ def reporte_diario():
                 LEFT JOIN metodos_pago mp ON pc.ID_MetodoPago = mp.ID_MetodoPago
                 WHERE pc.Fecha >= %s
                   AND pc.Fecha < DATE_ADD(%s, INTERVAL 1 DAY)
+                  AND COALESCE(pc.Estado, 'Activo') = 'Activo'
                   AND cxc.Estado != 'Anulada'
                   AND cxc.ID_Empresa = %s
                   AND (pc.ID_MetodoPago = 1 OR mp.Nombre LIKE '%%Efectivo%%' OR pc.ID_MetodoPago IS NULL)
@@ -3299,6 +3306,7 @@ def reporte_competencia_vendedores():
                 WHERE ag.Fecha >= %s
                   AND ag.Fecha < DATE_ADD(%s, INTERVAL 1 DAY)
                   AND c.ID_Empresa = %s
+                  AND COALESCE(ag.Estado, 'Activo') = 'Activo'
                   AND COALESCE(ag.caja_movimientos, '') NOT IN ('Cruce de Cuentas', 'AJUSTE_SALDO')
                   {filter_abonos_no_ruta}
                 
@@ -3314,6 +3322,7 @@ def reporte_competencia_vendedores():
                 INNER JOIN cuentas_por_cobrar cxc ON pc.ID_Movimiento = cxc.ID_Movimiento
                 WHERE pc.Fecha >= %s
                   AND pc.Fecha < DATE_ADD(%s, INTERVAL 1 DAY)
+                  AND COALESCE(pc.Estado, 'Activo') = 'Activo'
                   AND cxc.Estado != 'Anulada'
                   AND cxc.ID_Empresa = %s
                   {filter_abonos_no_ruta}

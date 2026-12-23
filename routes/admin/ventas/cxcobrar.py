@@ -643,6 +643,7 @@ def admin_detalle_cuentacobrar(id_movimiento):
                 LEFT JOIN metodos_pago mp ON p.ID_MetodoPago = mp.ID_MetodoPago
                 LEFT JOIN usuarios u ON p.ID_Usuario_Creacion = u.ID_Usuario
                 WHERE p.ID_Movimiento = %s
+                  AND COALESCE(p.Estado, 'Activo') = 'Activo'
                   AND COALESCE(p.Detalles_Metodo, '') NOT LIKE '%%Cruce de Cuentas%%'
                   AND COALESCE(p.Comentarios, '') NOT LIKE '%%Cruce de Cuentas%%'
                 
@@ -703,6 +704,7 @@ def admin_detalle_cuentacobrar(id_movimiento):
                 LEFT JOIN usuarios u3 ON ag.ID_Usuario = u3.ID_Usuario
                 LEFT JOIN metodos_pago mp3 ON ag.ID_MetodoPago = mp3.ID_MetodoPago
                 WHERE ag.ID_CuentaCobrar = %s
+                  AND COALESCE(ag.Estado, 'Activo') = 'Activo'
                 
                 ORDER BY Fecha DESC
             """, (id_movimiento, id_movimiento, id_movimiento))
@@ -1452,6 +1454,7 @@ def admin_abono_recibo(id_abono):
                         (SELECT COALESCE(SUM(p2.Monto), 0)
                          FROM pagos_cuentascobrar p2
                          WHERE p2.ID_Movimiento = cxc.ID_Movimiento
+                           AND COALESCE(p2.Estado, 'Activo') = 'Activo'
                            AND p2.Fecha <= %s
                            AND COALESCE(p2.Detalles_Metodo, '') NOT LIKE '%%Cruce de Cuentas%%'
                            AND COALESCE(p2.Comentarios, '') NOT LIKE '%%Cruce de Cuentas%%')
@@ -1464,6 +1467,7 @@ def admin_abono_recibo(id_abono):
                         (SELECT COALESCE(SUM(ag2.Monto_Aplicado), 0)
                          FROM abonos_general ag2
                          WHERE ag2.ID_CuentaCobrar = cxc.ID_Movimiento
+                           AND COALESCE(ag2.Estado, 'Activo') = 'Activo'
                            AND ag2.Fecha <= %s)
                     ))
                 ), 0) AS saldo_otras_facturas
@@ -1577,6 +1581,7 @@ def admin_pago_recibo(id_pago):
                         (SELECT COALESCE(SUM(p2.Monto), 0)
                          FROM pagos_cuentascobrar p2
                          WHERE p2.ID_Movimiento = %s
+                           AND COALESCE(p2.Estado, 'Activo') = 'Activo'
                            AND (p2.Fecha < %s OR (p2.Fecha = %s AND p2.ID_Pago < %s))
                            AND COALESCE(p2.Detalles_Metodo, '') NOT LIKE '%%Cruce de Cuentas%%'
                            AND COALESCE(p2.Comentarios, '') NOT LIKE '%%Cruce de Cuentas%%')
@@ -1587,7 +1592,7 @@ def admin_pago_recibo(id_pago):
                         +
                         (SELECT COALESCE(SUM(ag.Monto_Aplicado), 0)
                          FROM abonos_general ag
-                         WHERE ag.ID_CuentaCobrar = %s AND ag.Fecha < %s) AS pagado_antes
+                         WHERE ag.ID_CuentaCobrar = %s AND COALESCE(ag.Estado, 'Activo') = 'Activo' AND ag.Fecha < %s) AS pagado_antes
                 """, (
                     pago['id_movimiento'], pago['Fecha'], pago['Fecha'], pago['id_pago'],
                     pago['id_movimiento'], pago['Fecha'],
@@ -1687,6 +1692,7 @@ def admin_historial_abonos():
                 INNER JOIN usuarios u ON p.ID_Usuario_Creacion = u.ID_Usuario
                 LEFT JOIN metodos_pago mp ON p.ID_MetodoPago = mp.ID_MetodoPago
                 WHERE cxc.ID_Empresa = %s
+                  AND COALESCE(p.Estado, 'Activo') = 'Activo'
                   AND COALESCE(p.Detalles_Metodo, '') NOT LIKE '%%Cruce de Cuentas%%'
                   AND COALESCE(p.Comentarios, '') NOT LIKE '%%Cruce de Cuentas%%'
             """
@@ -1726,6 +1732,7 @@ def admin_historial_abonos():
                 LEFT JOIN metodos_pago mp2 ON ag.ID_MetodoPago = mp2.ID_MetodoPago
                 LEFT JOIN cuentas_por_cobrar cxc2 ON ag.ID_CuentaCobrar = cxc2.ID_Movimiento
                 WHERE c2.ID_Empresa = %s
+                  AND COALESCE(ag.Estado, 'Activo') = 'Activo'
                   AND COALESCE(ag.caja_movimientos, '') NOT LIKE '%%AJUSTE%%'
             """
             params_abono = [id_empresa]

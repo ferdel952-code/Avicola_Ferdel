@@ -4,6 +4,28 @@
 
 {% block extra_css %}
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+<style>
+    .detail-kv-table th {
+        width: 42%;
+        white-space: nowrap;
+        vertical-align: top;
+    }
+    .detail-kv-table td {
+        word-break: break-word;
+        vertical-align: top;
+    }
+    .detail-obs-box {
+        background-color: #f8fafc;
+        border: 1px solid #e2e8f0;
+        border-radius: 10px;
+        padding: 0.75rem 1rem;
+        font-size: 0.84rem;
+        color: #475569;
+        white-space: pre-line;
+        word-break: break-word;
+        line-height: 1.5;
+    }
+</style>
 {% endblock %}
 
 {% block content %}
@@ -28,7 +50,7 @@
     </nav>
 
     <!-- Encabezado -->
-    <div class="historial-header d-flex flex-wrap justify-content-between align-items-center gap-3">
+    <div class="historial-header d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
         <div>
             <h3 class="fw-bold text-slate-800 mb-1">
                 <i class="fas fa-receipt text-primary me-2"></i>Detalles de Venta
@@ -58,9 +80,9 @@
                 <div class="card-body p-4">
                     <div class="row g-3">
                         <div class="col-md-6">
-                            <table class="table table-borderless table-sm mb-0 align-middle">
+                            <table class="table table-borderless table-sm mb-0 align-middle detail-kv-table">
                                 <tr>
-                                    <th width="40%" class="text-secondary small fw-bold py-2">Fecha:</th>
+                                    <th class="text-secondary small fw-bold py-2">Fecha:</th>
                                     <td class="small text-slate-800 py-2">{{ factura.Fecha_Formateada or 'N/A' }}</td>
                                 </tr>
                                 <tr>
@@ -82,9 +104,9 @@
                             </table>
                         </div>
                         <div class="col-md-6">
-                            <table class="table table-borderless table-sm mb-0 align-middle">
+                            <table class="table table-borderless table-sm mb-0 align-middle detail-kv-table">
                                 <tr>
-                                    <th width="40%" class="text-secondary small fw-bold py-2">Movimiento:</th>
+                                    <th class="text-secondary small fw-bold py-2">Movimiento:</th>
                                     <td class="py-2">
                                         {% if factura.ID_Movimiento and factura.ID_Movimiento > 0 %}
                                         <span class="badge {% if factura.Estado_Movimiento == 'Activa' %}bg-success bg-opacity-10 text-success border border-success border-opacity-25{% else %}bg-danger bg-opacity-10 text-danger border border-danger border-opacity-25{% endif %} rounded-pill px-2.5 py-1.5 fw-bold">
@@ -107,12 +129,16 @@
                                     <th class="text-secondary small fw-bold py-2">Tipo Movimiento:</th>
                                     <td class="small text-slate-800 py-2">{{ factura.Tipo_Movimiento or 'VENTA' }}</td>
                                 </tr>
-                                <tr>
-                                    <th class="text-secondary small fw-bold py-2">Observación:</th>
-                                    <td class="small text-muted py-2"><em>{{ factura.Observacion or 'Sin observación' }}</em></td>
-                                </tr>
                             </table>
                         </div>
+                    </div>
+
+                    <!-- Observación a ancho completo (mantiene alineación perfecta) -->
+                    <div class="border-top pt-3 mt-3">
+                        <div class="text-secondary small fw-bold mb-1.5">
+                            <i class="fas fa-sticky-note text-primary me-1"></i>Observación:
+                        </div>
+                        <div class="detail-obs-box">{{ (factura.Observacion or 'Sin observación')|trim }}</div>
                     </div>
                 </div>
             </div>
@@ -307,7 +333,7 @@
                             <div class="col-6">
                                 <div class="bg-light border text-center p-2 rounded-3">
                                     <small class="text-muted d-block" style="font-size: 0.7rem; font-weight: 500;">{% if saldo_pendiente > 0 %}Pendiente{% else %}Pagado{% endif %}</small>
-                                    <span class="mb-0 fw-bold {% if saldo_pendiente > 0 %}text-danger{% else %}text-success{% endif %} font-monospace small">C$ {{ "{:,.2f}".format(saldo_pendiente if saldo_pendiente > 0 else 0) }}</span>
+                                    <span class="mb-0 fw-bold {% if saldo_pendiente > 0 %}text-danger{% else %}text-success{% endif %} font-monospace small">C$ {{ "{:,.2f}".format(saldo_pendiente if saldo_pendiente > 0 else total_pagado) }}</span>
                                 </div>
                             </div>
                             {% endif %}
@@ -525,32 +551,54 @@
 <script>
 function anularVenta(idFactura) {
     Swal.fire({
-        title: '¿Está seguro que desea ANULAR esta venta?',
-        text: 'Esta acción no se puede deshacer y revertirá el inventario.',
+        title: `¿Anular Venta #${idFactura}?`,
+        text: 'Esta acción revertirá el inventario, la caja y las cuentas por cobrar asociadas dejando trazabilidad.',
         icon: 'warning',
+        input: 'textarea',
+        inputLabel: 'Motivo de anulación (obligatorio, mínimo 10 caracteres)',
+        inputPlaceholder: 'Describa claramente el motivo de la anulación...',
+        inputAttributes: { maxlength: 500 },
         showCancelButton: true,
-        confirmButtonText: 'Sí, anular',
-        cancelButtonText: 'Cancelar'
-    }).then((result) => {
-        if (result.isConfirmed) {
-            fetch(`/admin/ventas/anular/${idFactura}`, {
+        confirmButtonColor: '#dc2626',
+        cancelButtonColor: '#6c757d',
+        confirmButtonText: '<i class="fas fa-ban me-1"></i> Confirmar Anulación',
+        cancelButtonText: 'Cancelar',
+        showLoaderOnConfirm: true,
+        preConfirm: (motivo) => {
+            if (!motivo || motivo.trim().length < 10) {
+                Swal.showValidationMessage('Ingrese un motivo de al menos 10 caracteres.');
+                return false;
+            }
+            return fetch(`/admin/ventas/anular/${idFactura}`, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
-                }
+                    'X-Requested-With': 'XMLHttpRequest',
+                    'Accept': 'application/json'
+                },
+                body: JSON.stringify({ motivo: motivo.trim(), motivo_anulacion: motivo.trim() })
             })
-            .then(response => response.json())
-            .then(data => {
-                if (data.success) {
-                    Swal.fire(data.message, '', 'success');
-                    location.reload();
-                } else {
-                    Swal.fire('Error: ' + (data.error || 'Error desconocido'), '', 'error');
+            .then(async response => {
+                const data = await response.json().catch(() => ({}));
+                if (!response.ok || !data.success) {
+                    throw new Error(data.error || 'Error al procesar la anulación');
                 }
+                return data;
             })
             .catch(error => {
-                console.error('Error:', error);
-                Swal.fire('Error al anular la venta', '', 'error');
+                Swal.showValidationMessage(error.message || 'Error de conexión con el servidor');
+            });
+        },
+        allowOutsideClick: () => !Swal.isLoading()
+    }).then((result) => {
+        if (result.isConfirmed && result.value) {
+            Swal.fire({
+                icon: 'success',
+                title: '¡Venta Anulada!',
+                text: result.value.message || 'La venta ha sido anulada exitosamente.',
+                confirmButtonColor: '#16a34a'
+            }).then(() => {
+                location.reload();
             });
         }
     });

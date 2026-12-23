@@ -125,6 +125,74 @@ def crear_tablas_sistema():
             except Exception as e_col:
                 logger.warning(f"Nota al verificar columna Descuento en {tabla_desc}: {e_col}")
 
+        # Asegurar tabla maestra cruces_cuentas y columnas de trazabilidad/anulación lógica
+        try:
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS cruces_cuentas (
+                    ID_Cruce INT NOT NULL AUTO_INCREMENT,
+                    ID_Empresa INT NOT NULL,
+                    ID_Cliente INT NOT NULL,
+                    ID_Proveedor INT NOT NULL,
+                    Monto_Total DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+                    Origen VARCHAR(40) NOT NULL DEFAULT 'MANUAL',
+                    ID_Origen INT DEFAULT NULL,
+                    Observacion TEXT,
+                    Fecha DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    ID_Usuario_Creacion INT DEFAULT NULL,
+                    Estado ENUM('Activo', 'Anulado') NOT NULL DEFAULT 'Activo',
+                    Fecha_Anulacion DATETIME DEFAULT NULL,
+                    ID_Usuario_Anula INT DEFAULT NULL,
+                    Motivo_Anulacion VARCHAR(500) DEFAULT NULL,
+                    PRIMARY KEY (ID_Cruce),
+                    KEY idx_cruce_empresa_estado (ID_Empresa, Estado),
+                    KEY idx_cruce_cliente_prov (ID_Cliente, ID_Proveedor),
+                    KEY idx_cruce_origen (Origen, ID_Origen)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+            """)
+        except Exception as e_cruce_tbl:
+            logger.warning(f"Nota al verificar tabla cruces_cuentas: {e_cruce_tbl}")
+
+        columnas_trazabilidad = {
+            'pagos_cuentaspagar': [
+                ('Estado', "ENUM('Activo','Anulado') NOT NULL DEFAULT 'Activo'"),
+                ('ID_Cruce', 'INT DEFAULT NULL'),
+                ('Fecha_Anulacion', 'DATETIME DEFAULT NULL'),
+                ('ID_Usuario_Anula', 'INT DEFAULT NULL'),
+                ('Motivo_Anulacion', 'VARCHAR(500) DEFAULT NULL'),
+            ],
+            'abonos_proveedores_detalle': [
+                ('Estado', "ENUM('Activo','Anulado') NOT NULL DEFAULT 'Activo'"),
+                ('ID_Cruce', 'INT DEFAULT NULL'),
+                ('Fecha_Anulacion', 'DATETIME DEFAULT NULL'),
+                ('ID_Usuario_Anula', 'INT DEFAULT NULL'),
+                ('Motivo_Anulacion', 'VARCHAR(500) DEFAULT NULL'),
+                ('Referencia_Caja', 'VARCHAR(120) DEFAULT NULL'),
+            ],
+            'pagos_cuentascobrar': [
+                ('Estado', "ENUM('Activo','Anulado') NOT NULL DEFAULT 'Activo'"),
+                ('ID_Cruce', 'INT DEFAULT NULL'),
+                ('Fecha_Anulacion', 'DATETIME DEFAULT NULL'),
+                ('ID_Usuario_Anula', 'INT DEFAULT NULL'),
+                ('Motivo_Anulacion', 'VARCHAR(500) DEFAULT NULL'),
+            ],
+            'abonos_general': [
+                ('Estado', "ENUM('Activo','Anulado') NOT NULL DEFAULT 'Activo'"),
+                ('ID_Cruce', 'INT DEFAULT NULL'),
+                ('Fecha_Anulacion', 'DATETIME DEFAULT NULL'),
+                ('ID_Usuario_Anula', 'INT DEFAULT NULL'),
+                ('Motivo_Anulacion', 'VARCHAR(500) DEFAULT NULL'),
+            ],
+        }
+        for tabla_traza, cols_def in columnas_trazabilidad.items():
+            try:
+                cursor.execute(f"SHOW COLUMNS FROM `{tabla_traza}`")
+                existentes = {row['Field'] for row in (cursor.fetchall() or [])}
+                for col_name, col_sql in cols_def:
+                    if col_name not in existentes:
+                        cursor.execute(f"ALTER TABLE `{tabla_traza}` ADD COLUMN `{col_name}` {col_sql}")
+            except Exception as e_traza:
+                logger.warning(f"Nota al verificar columnas de trazabilidad en {tabla_traza}: {e_traza}")
+
         # Asegurar existencia y SQL SECURITY INVOKER de la vista pagos_cxc requerida por el módulo de facturación
         try:
             cursor.execute("""
@@ -144,7 +212,8 @@ def crear_tablas_sistema():
                     pc.ID_Usuario_Creacion
                 FROM pagos_cuentascobrar pc
                 INNER JOIN cuentas_por_cobrar cxc ON pc.ID_Movimiento = cxc.ID_Movimiento
-                LEFT JOIN metodos_pago mp ON pc.ID_MetodoPago = mp.ID_MetodoPago;
+                LEFT JOIN metodos_pago mp ON pc.ID_MetodoPago = mp.ID_MetodoPago
+                WHERE COALESCE(pc.Estado, 'Activo') = 'Activo';
             """)
         except Exception as e_view:
             logger.warning(f"Nota al verificar vista pagos_cxc: {e_view}")

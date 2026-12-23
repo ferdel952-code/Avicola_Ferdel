@@ -1881,7 +1881,8 @@ def admin_detalles_venta(id_factura):
                             pc.ID_MetodoPago
                         FROM pagos_cuentascobrar pc
                         LEFT JOIN metodos_pago mp ON pc.ID_MetodoPago = mp.ID_MetodoPago
-                        WHERE pc.ID_Movimiento IN (
+                        WHERE COALESCE(pc.Estado, 'Activo') = 'Activo'
+                          AND pc.ID_Movimiento IN (
                             SELECT ID_Movimiento 
                             FROM cuentas_por_cobrar 
                             WHERE ID_Factura = %s
@@ -1921,6 +1922,9 @@ def admin_detalles_venta(id_factura):
             
             # DEBUG: Imprimir información para verificar
             
+            if factura.get('Fecha_Original') and hasattr(factura['Fecha_Original'], 'strftime'):
+                factura['Fecha_Formateada'] = factura['Fecha_Original'].strftime('%d/%m/%Y')
+
             return render_template('admin/ventas/detalle_venta.html',
                                  factura=factura,
                                  detalles=detalles,

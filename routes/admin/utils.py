@@ -113,6 +113,7 @@ def obtener_metricas_kpis(id_empresa=None):
                 WHERE ag.Fecha >= CURDATE() AND ag.Fecha < CURDATE() + INTERVAL 1 DAY
                 AND ag.ID_MetodoPago = 1
                 AND c.ID_Empresa = %s
+                AND COALESCE(ag.Estado, 'Activo') = 'Activo'
                 AND COALESCE(ag.caja_movimientos, '') NOT IN ('Cruce de Cuentas', 'AJUSTE_SALDO')
                 
                 UNION ALL
@@ -123,6 +124,7 @@ def obtener_metricas_kpis(id_empresa=None):
                 INNER JOIN clientes c ON cxc.ID_Cliente = c.ID_Cliente
                 WHERE pc.Fecha >= CURDATE() AND pc.Fecha < CURDATE() + INTERVAL 1 DAY
                 AND pc.ID_MetodoPago = 1
+                AND COALESCE(pc.Estado, 'Activo') = 'Activo'
                 AND cxc.Estado != 'Anulada'
                 AND c.ID_Empresa = %s
             ) AS Cobros

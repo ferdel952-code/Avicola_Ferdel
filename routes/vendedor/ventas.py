@@ -1678,6 +1678,7 @@ def vendedor_venta_detalle(id_venta):
                         FROM pagos_cuentascobrar p
                         INNER JOIN metodos_pago mp ON p.ID_MetodoPago = mp.ID_MetodoPago
                         WHERE p.ID_Movimiento = %s
+                          AND COALESCE(p.Estado, 'Activo') = 'Activo'
                         ORDER BY p.Fecha DESC
                     """, (cuentas_cobrar['ID_Movimiento'],))
                     

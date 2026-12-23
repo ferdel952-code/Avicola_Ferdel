@@ -158,15 +158,17 @@
                             <th>Método de Pago</th>
                             <th>Documento Afectado</th>
                             <th>Detalles / Comentario</th>
+                            <th>Estado</th>
                             <th>Registrado por</th>
                         </tr>
                     </thead>
                     <tbody>
                         {% for reg in registros %}
-                        <tr>
+                        {% set es_anulado = (reg.estado_pago or 'Activo') == 'Anulado' %}
+                        <tr class="{% if es_anulado %}table-light text-muted opacity-75{% endif %}">
                             <!-- Fecha -->
                             <td>
-                                <span class="fw-bold text-primary">{{ reg.FechaFormateada }}</span>
+                                <span class="fw-bold text-primary {% if es_anulado %}text-decoration-line-through{% endif %}">{{ reg.FechaFormateada }}</span>
                             </td>
                             
                             <!-- Proveedor -->
@@ -185,10 +187,15 @@
                                     <i class="fas fa-coins me-1"></i> Abono Global
                                 </span>
                                 {% endif %}
+                                {% if reg.es_cruce %}
+                                <span class="badge bg-warning bg-opacity-15 border border-warning border-opacity-50 ms-1" style="color:#92400e !important;">
+                                    Cruce{% if reg.id_cruce %} #{{ reg.id_cruce }}{% endif %}
+                                </span>
+                                {% endif %}
                             </td>
                             
                             <!-- Monto -->
-                            <td class="fw-bold text-danger text-end">
+                            <td class="fw-bold text-end {% if es_anulado %}text-muted text-decoration-line-through{% else %}text-danger{% endif %}">
                                 {{ reg.monto | currency }}
                             </td>
                             
@@ -205,6 +212,18 @@
                             <!-- Detalles -->
                             <td>
                                 <small class="text-muted">{{ reg.descripcion or 'Sin notas' }}</small>
+                                {% if es_anulado and reg.motivo_anulacion %}
+                                <div class="text-danger small mt-1"><i class="fas fa-ban me-1"></i>{{ reg.motivo_anulacion }}</div>
+                                {% endif %}
+                            </td>
+
+                            <!-- Estado -->
+                            <td>
+                                {% if es_anulado %}
+                                <span class="badge bg-danger bg-opacity-10 text-danger border border-danger border-opacity-25 rounded-pill">Anulado</span>
+                                {% else %}
+                                <span class="badge bg-success bg-opacity-10 text-success border border-success border-opacity-25 rounded-pill">Activo</span>
+                                {% endif %}
                             </td>
                             
                             <!-- Usuario -->

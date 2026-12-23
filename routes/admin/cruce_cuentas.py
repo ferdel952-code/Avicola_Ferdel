@@ -4,8 +4,15 @@ from flask import render_template, redirect, url_for, request, flash, jsonify
 from flask_login import current_user
 from config.database import get_db_cursor
 from auth.decorators import admin_required
-from helpers.bitacora import bitacora_decorator
-from helpers.cruce_cuentas import procesar_compensacion_vinculada, auto_compensar_saldos_mutuos
+from helpers.bitacora import bitacora_decorator, registrar_bitacora
+from helpers.cruce_cuentas import (
+    CruceValidationError,
+    procesar_compensacion_vinculada,
+    auto_compensar_saldos_mutuos,
+    listar_cruces_contraparte,
+    anular_cruce_cuentas,
+    anular_cruce_historico,
+)
 from . import admin_bp
 from .utils import get_empresa_id
 
@@ -205,6 +212,7 @@ def admin_cruce_cuentas():
                         COALESCE(SUM(CASE WHEN (ag.caja_movimientos = 'Cruce de Cuentas' OR ag.caja_movimientos LIKE '%%Cruce%%') THEN ag.Monto_Aplicado ELSE 0 END), 0) as monto_cruzado
                     FROM abonos_general ag
                     WHERE ag.ID_Cliente IN ({fmt_c})
+                      AND COALESCE(ag.Estado, 'Activo') = 'Activo'
                     GROUP BY ag.ID_Cliente
                 """, tuple(client_ids))
                 for row in cursor.fetchall():
@@ -240,6 +248,7 @@ def admin_cruce_cuentas():
                         INNER JOIN cuentas_por_cobrar cxc ON pcc.ID_Movimiento = cxc.ID_Movimiento
                         WHERE cxc.ID_Cliente IN ({fmt_c})
                           AND cxc.ID_Empresa = %s
+                          AND COALESCE(pcc.Estado, 'Activo') = 'Activo'
                           AND COALESCE(pcc.Detalles_Metodo, '') NOT LIKE '%%Cruce de Cuentas%%'
                           AND COALESCE(pcc.Comentarios, '') NOT LIKE '%%Cruce de Cuentas%%'
                         GROUP BY cxc.ID_Cliente
@@ -263,6 +272,7 @@ def admin_cruce_cuentas():
                         COALESCE(SUM(apd.Monto_Aplicado), 0) as monto_pagos
                     FROM abonos_proveedores_detalle apd
                     WHERE apd.ID_Proveedor IN ({fmt_p})
+                      AND COALESCE(apd.Estado, 'Activo') = 'Activo'
                     GROUP BY apd.ID_Proveedor
                 """, tuple(prov_ids))
                 for row in cursor.fetchall():
@@ -278,6 +288,7 @@ def admin_cruce_cuentas():
                         INNER JOIN cuentas_por_pagar cpp ON pcp.ID_Cuenta = cpp.ID_Cuenta
                         WHERE cpp.ID_Proveedor IN ({fmt_p})
                           AND cpp.ID_Empresa = %s
+                          AND COALESCE(pcp.Estado, 'Activo') = 'Activo'
                           AND COALESCE(pcp.Detalles_Metodo, '') NOT LIKE '%%Cruce de Cuentas%%'
                           AND COALESCE(pcp.Comentarios, '') NOT LIKE '%%Cruce de Cuentas%%'
                         GROUP BY cpp.ID_Proveedor
@@ -739,6 +750,7 @@ def admin_cruce_cuentas_movimientos(id_cliente, id_proveedor):
                 LEFT JOIN metodos_pago mp ON ag.ID_MetodoPago = mp.ID_MetodoPago
                 LEFT JOIN cuentas_por_cobrar cxc ON ag.ID_CuentaCobrar = cxc.ID_Movimiento
                 WHERE ag.ID_Cliente = %s
+                  AND COALESCE(ag.Estado, 'Activo') = 'Activo'
                 {filtro_ag_sql}
                 ORDER BY ag.Fecha DESC, ag.ID_Detalle DESC
                 LIMIT 200
@@ -838,6 +850,7 @@ def admin_cruce_cuentas_movimientos(id_cliente, id_proveedor):
                     LEFT JOIN metodos_pago mp ON pcc.ID_MetodoPago = mp.ID_MetodoPago
                     WHERE cxc.ID_Cliente = %s
                       AND cxc.ID_Empresa = %s
+                      AND COALESCE(pcc.Estado, 'Activo') = 'Activo'
                       AND COALESCE(pcc.Detalles_Metodo, '') NOT LIKE '%%Cruce de Cuentas%%'
                       AND COALESCE(pcc.Comentarios, '') NOT LIKE '%%Cruce de Cuentas%%'
                       {filtro_pcc_sql}
@@ -890,6 +903,7 @@ def admin_cruce_cuentas_movimientos(id_cliente, id_proveedor):
                 LEFT JOIN metodos_pago mp ON apd.ID_MetodoPago = mp.ID_MetodoPago
                 LEFT JOIN cuentas_por_pagar cpp ON apd.ID_CuentaPagar = cpp.ID_Cuenta
                 WHERE apd.ID_Proveedor = %s
+                  AND COALESCE(apd.Estado, 'Activo') = 'Activo'
                 {filtro_apd_sql}
                 ORDER BY apd.Fecha DESC, apd.ID_Detalle DESC
                 LIMIT 200
@@ -937,6 +951,7 @@ def admin_cruce_cuentas_movimientos(id_cliente, id_proveedor):
                     LEFT JOIN metodos_pago mp ON pcp.ID_MetodoPago = mp.ID_MetodoPago
                     WHERE cpp.ID_Proveedor = %s
                       AND cpp.ID_Empresa = %s
+                      AND COALESCE(pcp.Estado, 'Activo') = 'Activo'
                       AND COALESCE(pcp.Detalles_Metodo, '') NOT LIKE '%%Cruce de Cuentas%%'
                       AND COALESCE(pcp.Comentarios, '') NOT LIKE '%%Cruce de Cuentas%%'
                       {filtro_pcp_sql}
@@ -1199,11 +1214,14 @@ def admin_cruce_cuentas_movimientos(id_cliente, id_proveedor):
                 'pct_compras': pct_compras
             }
 
+            cruces_registrados = listar_cruces_contraparte(cursor, id_cliente, id_proveedor, id_empresa)
+
             return jsonify({
                 'success': True,
                 'resumen_comparativo': resumen_comparativo,
                 'comparativo_movimientos': comparativo_movimientos,
                 'comparativo_mensual': comparativo_mensual,
+                'cruces_registrados': cruces_registrados,
                 'ventas': ultimas_ventas,
                 'compras': ultimas_compras,
                 'abonos': ultimos_abonos,
@@ -1314,3 +1332,90 @@ def admin_cruce_cuentas_compensar_todos():
         flash("Error al procesar compensaciones automáticas.", "danger")
 
     return redirect(url_for('admin.admin_cruce_cuentas'))
+
+
+@admin_bp.route('/admin/cruce-cuentas/anular', methods=['POST'])
+@admin_required
+@bitacora_decorator("ADMIN-CRUCE-CUENTAS-ANULAR")
+def admin_cruce_cuentas_anular():
+    """
+    Anula lógicamente un Cruce de Cuentas (tanto nuevo con ID_Cruce como histórico sin ID_Cruce),
+    restaurando atómicamente los saldos de CxC del cliente y CxP del proveedor sin borrar registros.
+    """
+    try:
+        id_empresa = get_empresa_id()
+        id_usuario = current_user.id
+
+        data = request.get_json(silent=True) if request.is_json else {}
+        if not isinstance(data, dict):
+            data = {}
+
+        motivo = (data.get('motivo') or request.form.get('motivo') or '').strip()
+        if len(motivo) < 10:
+            return jsonify({
+                'success': False,
+                'error': 'Debe ingresar un motivo de al menos 10 caracteres para anular el cruce de cuentas.'
+            }), 400
+
+        id_cruce_raw = data.get('id_cruce') if 'id_cruce' in data else request.form.get('id_cruce')
+        id_cruce = int(id_cruce_raw) if str(id_cruce_raw or '').strip().isdigit() else None
+
+        with get_db_cursor(commit=True) as cursor:
+            if id_cruce:
+                res = anular_cruce_cuentas(
+                    cursor=cursor,
+                    id_cruce=id_cruce,
+                    id_empresa=id_empresa,
+                    id_usuario=id_usuario,
+                    motivo=motivo,
+                )
+            else:
+                id_cliente_raw = data.get('id_cliente') if 'id_cliente' in data else request.form.get('id_cliente')
+                id_proveedor_raw = data.get('id_proveedor') if 'id_proveedor' in data else request.form.get('id_proveedor')
+                id_cliente = int(id_cliente_raw) if str(id_cliente_raw or '').strip().isdigit() else None
+                id_proveedor = int(id_proveedor_raw) if str(id_proveedor_raw or '').strip().isdigit() else None
+                comentario_ref = (data.get('comentario_ref') or request.form.get('comentario_ref') or '').strip() or None
+                fecha_minuto = (data.get('fecha_minuto') or request.form.get('fecha_minuto') or '').strip() or None
+
+                if not id_proveedor:
+                    return jsonify({'success': False, 'error': 'Faltan datos del proveedor para ubicar el cruce histórico.'}), 400
+
+                res = anular_cruce_historico(
+                    cursor=cursor,
+                    id_empresa=id_empresa,
+                    id_usuario=id_usuario,
+                    motivo=motivo,
+                    id_cliente=id_cliente,
+                    id_proveedor=id_proveedor,
+                    comentario_ref=comentario_ref,
+                    fecha_minuto=fecha_minuto,
+                )
+
+        try:
+            registrar_bitacora(
+                id_usuario=id_usuario,
+                modulo="ADMIN-CRUCE-CUENTAS-ANULAR",
+                accion=(
+                    f"ANULACIÓN CRUCE #{res['id_cruce']} ({'HISTÓRICO' if res.get('es_historico') else 'REGISTRADO'}) | "
+                    f"Cliente: {res.get('cliente_nombre')} | Proveedor: {res.get('proveedor_nombre')} | "
+                    f"Monto: C${res.get('monto_revertido', 0):,.2f} | Motivo: {motivo[:150]}"
+                ),
+            )
+        except Exception:
+            logger.warning("No se pudo registrar detalle adicional en bitácora para cruce #%s", res.get('id_cruce'))
+
+        return jsonify({
+            'success': True,
+            'message': (
+                f"Cruce #{res['id_cruce']} anulado correctamente (C$ {res['monto_revertido']:,.2f}). "
+                f"Se restauraron {len(res.get('cxc_restauradas') or [])} cuenta(s) por cobrar y "
+                f"{len(res.get('cxp_restauradas') or [])} cuenta(s) por pagar."
+            ),
+            'resultado': res,
+        })
+
+    except CruceValidationError as ve:
+        return jsonify({'success': False, 'error': str(ve)}), 400
+    except Exception:
+        logger.exception("Error al anular cruce de cuentas")
+        return jsonify({'success': False, 'error': 'Ocurrió un error interno al anular el cruce de cuentas.'}), 500

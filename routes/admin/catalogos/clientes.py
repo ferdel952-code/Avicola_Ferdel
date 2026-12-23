@@ -445,6 +445,7 @@ def _obtener_datos_estado_cuenta_cliente(
             LEFT JOIN usuarios u ON ag.ID_Usuario = u.ID_Usuario
             LEFT JOIN cuentas_por_cobrar cxc ON ag.ID_CuentaCobrar = cxc.ID_Movimiento
             WHERE ag.ID_Cliente = %s
+              AND COALESCE(ag.Estado, 'Activo') = 'Activo'
               {filtro_ag}
 
             UNION ALL
@@ -485,6 +486,7 @@ def _obtener_datos_estado_cuenta_cliente(
             WHERE cxc.ID_Cliente = %s
               AND cxc.ID_Empresa = %s
               AND cxc.Estado != 'Anulada'
+              AND COALESCE(pc.Estado, 'Activo') = 'Activo'
               AND COALESCE(pc.Detalles_Metodo, '') NOT LIKE '%%Cruce de Cuentas%%'
               AND COALESCE(pc.Comentarios, '') NOT LIKE '%%Cruce de Cuentas%%'
               {filtro_pc}
@@ -2094,7 +2096,7 @@ def admin_saldar_proveedor_cruce(id):
             nombre_prov = datos.get('Nombre_Proveedor', 'Proveedor')
             nombre_cli = datos.get('Nombre_Cliente', 'Cliente')
 
-            from helpers.cruce_cuentas import obtener_o_crear_metodo_pago_cruce
+            from helpers.cruce_cuentas import obtener_o_crear_metodo_pago_cruce, crear_registro_cruce
             id_metodo_pago = obtener_o_crear_metodo_pago_cruce(cursor)
             nota_cxp = f"Compensación contable por compra ya cruzada contra saldo de cliente #{id} ({nombre_cli})"
 
@@ -2106,23 +2108,39 @@ def admin_saldar_proveedor_cruce(id):
                   AND Estado IN ('Pendiente', 'Vencida', 'Parcial')
                   AND Saldo_Pendiente > 0
                 ORDER BY ID_Cuenta ASC
+                FOR UPDATE
             """, (id_prov, id_empresa))
             cuentas = cursor.fetchall()
+
+            monto_saldado_total = sum(float(c['Saldo_Pendiente'] or 0) for c in cuentas if float(c['Saldo_Pendiente'] or 0) > 0)
+            id_cruce_saldar = None
+            if monto_saldado_total > 0:
+                id_cruce_saldar = crear_registro_cruce(
+                    cursor=cursor,
+                    id_empresa=id_empresa,
+                    id_cliente=id,
+                    id_proveedor=id_prov,
+                    monto_total=monto_saldado_total,
+                    origen='SALDAR_PROVEEDOR',
+                    id_origen=None,
+                    observacion=nota_cxp,
+                    id_usuario=id_usuario,
+                )
 
             for c in cuentas:
                 s_pend = float(c['Saldo_Pendiente'] or 0)
                 if s_pend > 0:
                     cursor.execute("""
                         INSERT INTO pagos_cuentaspagar
-                        (ID_Cuenta, Fecha, Monto, ID_MetodoPago, Detalles_Metodo, Comentarios, ID_Usuario_Creacion)
-                        VALUES (%s, NOW(), %s, %s, %s, %s, %s)
-                    """, (c['ID_Cuenta'], s_pend, id_metodo_pago, 'Cruce de Cuentas Contable', nota_cxp, id_usuario))
+                        (ID_Cuenta, Fecha, Monto, ID_MetodoPago, Detalles_Metodo, Comentarios, ID_Usuario_Creacion, Estado, ID_Cruce)
+                        VALUES (%s, NOW(), %s, %s, %s, %s, %s, 'Activo', %s)
+                    """, (c['ID_Cuenta'], s_pend, id_metodo_pago, 'Cruce de Cuentas Contable', nota_cxp, id_usuario, id_cruce_saldar))
 
                     cursor.execute("""
                         INSERT INTO abonos_proveedores_detalle
-                        (ID_Usuario, ID_Proveedor, ID_CuentaPagar, Monto_Aplicado, Saldo_Anterior, Saldo_Nuevo, ID_MetodoPago, Detalles_Metodo, Comentarios)
-                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
-                    """, (id_usuario, id_prov, c['ID_Cuenta'], s_pend, s_pend, 0.0, id_metodo_pago, 'Cruce de Cuentas Contable', nota_cxp))
+                        (ID_Usuario, ID_Proveedor, ID_CuentaPagar, Monto_Aplicado, Saldo_Anterior, Saldo_Nuevo, ID_MetodoPago, Detalles_Metodo, Comentarios, Estado, ID_Cruce)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'Activo', %s)
+                    """, (id_usuario, id_prov, c['ID_Cuenta'], s_pend, s_pend, 0.0, id_metodo_pago, 'Cruce de Cuentas Contable', nota_cxp, id_cruce_saldar))
 
                     cursor.execute("""
                         UPDATE cuentas_por_pagar

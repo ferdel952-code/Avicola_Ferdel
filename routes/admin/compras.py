@@ -9,12 +9,181 @@ from auth.decorators import admin_required
 from . import admin_bp
 from .utils import get_empresa_id
 from helpers.bitacora import bitacora_decorator
+from helpers.cruce_cuentas import (
+    CruceValidationError,
+    inspeccionar_cruce_por_id,
+    inspeccionar_cruce_historico_compra,
+    anular_cruce_cuentas,
+    anular_cruce_historico,
+)
 
 logger = logging.getLogger(__name__)
 
 
 class _CompraValidationError(ValueError):
     """Error controlado de validación de negocio en operaciones de compra."""
+
+
+def _analizar_pagos_cxp_compra(cursor, id_movimiento, id_empresa, cxp_activas_ids, id_proveedor):
+    """
+    Clasifica los pagos/abonos ACTIVOS asociados a las cuentas por pagar de una compra en:
+    - abonos_iniciales: registrados en el mismo acto al crear la compra (reversibles con la compra).
+    - cruce_automatico: cruce de cuentas originado automáticamente por esta misma compra (reversible con confirmación explícita).
+    - pagos_bloqueantes: pagos posteriores, abonos globales o cruces manuales/compartidos (deben anularse primero en CxP/Cruce).
+    """
+    resultado = {
+        'abonos_iniciales': [],
+        'cruce_automatico': None,
+        'pagos_bloqueantes': [],
+        'puede_anular_directo': True,
+    }
+    if not cxp_activas_ids:
+        return resultado
+
+    cxp_id_set = set(cxp_activas_ids)
+    placeholders = ','.join(['%s'] * len(cxp_activas_ids))
+
+    # 1. Detectar si existe un cruce automático generado por ESTA misma compra
+    cruce_auto = None
+    cursor.execute(
+        """
+        SELECT ID_Cruce
+        FROM cruces_cuentas
+        WHERE ID_Empresa = %s
+          AND Estado = 'Activo'
+          AND Origen = 'COMPRA'
+          AND ID_Origen = %s
+        ORDER BY ID_Cruce DESC
+        LIMIT 1
+        """,
+        (id_empresa, id_movimiento),
+    )
+    row_cruce = cursor.fetchone()
+    if row_cruce and row_cruce.get('ID_Cruce'):
+        info_cruce = inspeccionar_cruce_por_id(cursor, row_cruce['ID_Cruce'], id_empresa)
+        if info_cruce and info_cruce.get('estado') == 'Activo':
+            cxp_del_cruce = {c['id_cuenta'] for c in (info_cruce.get('cxp_afectadas') or [])}
+            # Solo permitir reversión integrada si el cruce tocó exclusivamente CxP de esta compra
+            if cxp_del_cruce and cxp_del_cruce.issubset(cxp_id_set):
+                cruce_auto = info_cruce
+    else:
+        info_hist = inspeccionar_cruce_historico_compra(cursor, id_movimiento, id_empresa, cxp_activas_ids, id_proveedor)
+        if info_hist:
+            cruce_auto = info_hist
+
+    resultado['cruce_automatico'] = cruce_auto
+    cruce_auto_id = cruce_auto.get('id_cruce') if cruce_auto else None
+    cruce_auto_hist = bool(cruce_auto and cruce_auto.get('es_historico'))
+    patron_compra_txt = f"compra #{id_movimiento}"
+
+    # 2. Consultar filas activas en pagos_cuentaspagar y abonos_proveedores_detalle
+    cursor.execute(
+        f"""
+        SELECT
+            pcp.ID_Pago, pcp.ID_Cuenta, pcp.Fecha, pcp.Monto,
+            COALESCE(mp.Nombre, 'No especificado') AS Metodo_Pago,
+            COALESCE(pcp.Detalles_Metodo, '') AS Detalles_Metodo,
+            COALESCE(pcp.Comentarios, '') AS Comentarios,
+            pcp.ID_Cruce
+        FROM pagos_cuentaspagar pcp
+        LEFT JOIN metodos_pago mp ON pcp.ID_MetodoPago = mp.ID_MetodoPago
+        WHERE pcp.ID_Cuenta IN ({placeholders})
+          AND COALESCE(pcp.Estado, 'Activo') = 'Activo'
+        ORDER BY pcp.Fecha ASC, pcp.ID_Pago ASC
+        """,
+        tuple(cxp_activas_ids),
+    )
+    pcp_rows = cursor.fetchall() or []
+
+    cursor.execute(
+        f"""
+        SELECT
+            apd.ID_Detalle, apd.ID_CuentaPagar, apd.Fecha, apd.Monto_Aplicado,
+            COALESCE(mp.Nombre, 'No especificado') AS Metodo_Pago,
+            COALESCE(apd.Detalles_Metodo, '') AS Detalles_Metodo,
+            COALESCE(apd.Comentarios, '') AS Comentarios,
+            apd.ID_Cruce
+        FROM abonos_proveedores_detalle apd
+        LEFT JOIN metodos_pago mp ON apd.ID_MetodoPago = mp.ID_MetodoPago
+        WHERE apd.ID_CuentaPagar IN ({placeholders})
+          AND COALESCE(apd.Estado, 'Activo') = 'Activo'
+        ORDER BY apd.Fecha ASC, apd.ID_Detalle ASC
+        """,
+        tuple(cxp_activas_ids),
+    )
+    apd_rows = cursor.fetchall() or []
+
+    # Conjunto de cruces presentes en apd para no duplicar la misma operación en pagos_bloqueantes
+    apd_cruces_ids = {r['ID_Cruce'] for r in apd_rows if r.get('ID_Cruce')}
+    apd_hist_keys = {
+        (r['ID_CuentaPagar'], (r.get('Comentarios') or '').strip())
+        for r in apd_rows
+        if not r.get('ID_Cruce') and 'cruce de cuentas' in f"{r.get('Detalles_Metodo') or ''} {r.get('Comentarios') or ''}".lower()
+    }
+
+    for r in pcp_rows:
+        coment = (r.get('Comentarios') or '').strip()
+        det = (r.get('Detalles_Metodo') or '').strip()
+        det_low = f"{det} {coment}".lower()
+        es_cruce = bool(r.get('ID_Cruce')) or ('cruce de cuentas' in det_low)
+
+        if cruce_auto_id and r.get('ID_Cruce') == cruce_auto_id:
+            continue
+        if cruce_auto_hist and not r.get('ID_Cruce') and es_cruce and patron_compra_txt in coment.lower():
+            continue
+        if not es_cruce and coment == 'Abono inicial registrado al crear compra':
+            resultado['abonos_iniciales'].append({
+                'id_pago': r['ID_Pago'],
+                'id_cuenta': r['ID_Cuenta'],
+                'fecha': r['Fecha'].strftime('%d/%m/%Y %H:%M') if r.get('Fecha') else 'N/A',
+                'monto': float(r.get('Monto') or 0.0),
+                'metodo': r.get('Metodo_Pago') or 'No especificado',
+                'detalles': det,
+            })
+            continue
+        # Evitar duplicar el espejo de un cruce que ya aparecerá desde abonos_proveedores_detalle
+        if r.get('ID_Cruce') and r['ID_Cruce'] in apd_cruces_ids:
+            continue
+        if es_cruce and not r.get('ID_Cruce') and (r['ID_Cuenta'], coment) in apd_hist_keys:
+            continue
+
+        resultado['pagos_bloqueantes'].append({
+            'tipo': 'directo',
+            'id': r['ID_Pago'],
+            'id_cuenta': r['ID_Cuenta'],
+            'fecha': r['Fecha'].strftime('%d/%m/%Y %H:%M') if r.get('Fecha') else 'N/A',
+            'monto': float(r.get('Monto') or 0.0),
+            'metodo': r.get('Metodo_Pago') or 'No especificado',
+            'comentarios': coment or det or 'Pago directo a CxP',
+            'es_cruce': es_cruce,
+            'id_cruce': r.get('ID_Cruce'),
+        })
+
+    for r in apd_rows:
+        coment = (r.get('Comentarios') or '').strip()
+        det = (r.get('Detalles_Metodo') or '').strip()
+        det_low = f"{det} {coment}".lower()
+        es_cruce = bool(r.get('ID_Cruce')) or ('cruce de cuentas' in det_low)
+
+        if cruce_auto_id and r.get('ID_Cruce') == cruce_auto_id:
+            continue
+        if cruce_auto_hist and not r.get('ID_Cruce') and es_cruce and patron_compra_txt in coment.lower():
+            continue
+
+        resultado['pagos_bloqueantes'].append({
+            'tipo': 'abono_global',
+            'id': r['ID_Detalle'],
+            'id_cuenta': r['ID_CuentaPagar'],
+            'fecha': r['Fecha'].strftime('%d/%m/%Y %H:%M') if r.get('Fecha') else 'N/A',
+            'monto': float(r.get('Monto_Aplicado') or 0.0),
+            'metodo': 'Cruce de Cuentas' if es_cruce else (r.get('Metodo_Pago') or 'Abono Global'),
+            'comentarios': coment or det or 'Abono global a proveedor',
+            'es_cruce': es_cruce,
+            'id_cruce': r.get('ID_Cruce'),
+        })
+
+    resultado['puede_anular_directo'] = len(resultado['pagos_bloqueantes']) == 0
+    return resultado
 
 
 _DESCUENTO_COMPRA_LOCK = threading.Lock()
@@ -240,8 +409,8 @@ def admin_compras_entradas():
                     COALESCE(detalle.Total_Productos, 0) as Total_Productos,
                     COALESCE(detalle.Total_Compra, 0) as Total_Compra,
                     -- Campos formateados para mostrar en la tabla
-                    DATE_FORMAT(mi.Fecha, '%%d/%%m/%%Y') as Fecha_Formateada,
-                    DATE_FORMAT(mi.Fecha_Creacion, '%%H:%%i') as Hora_Formateada,
+                    DATE_FORMAT(mi.Fecha, '%d/%m/%Y') as Fecha_Formateada,
+                    DATE_FORMAT(mi.Fecha_Creacion, '%H:%i') as Hora_Formateada,
                     CASE 
                         WHEN mi.Estado = 'Activa' THEN 'ACTIVA'
                         WHEN mi.Estado = 'Anulada' THEN 'ANULADA'
@@ -803,8 +972,8 @@ def admin_crear_compra():
                     for mp in metodos_pago_list:
                         cursor.execute("""
                             INSERT INTO pagos_cuentaspagar 
-                            (ID_Cuenta, Fecha, Monto, ID_MetodoPago, Detalles_Metodo, Comentarios, ID_Usuario_Creacion)
-                            VALUES (%s, NOW(), %s, %s, %s, %s, %s)
+                            (ID_Cuenta, Fecha, Monto, ID_MetodoPago, Detalles_Metodo, Comentarios, ID_Usuario_Creacion, Estado)
+                            VALUES (%s, NOW(), %s, %s, %s, %s, %s, 'Activo')
                         """, (
                             id_cuenta_pagar,
                             mp['monto'],
@@ -830,7 +999,10 @@ def admin_crear_compra():
                             id_proveedor=id_proveedor,
                             id_empresa=id_empresa,
                             id_usuario=id_usuario,
-                            observacion=f"Compensación automática por Compra #{id_movimiento}"
+                            observacion=f"Compensación automática por Compra #{id_movimiento}",
+                            id_cuenta_pagar=id_cuenta_pagar,
+                            origen='COMPRA',
+                            id_origen=id_movimiento,
                         )
                         cursor.execute("RELEASE SAVEPOINT cruce_compra")
                         if res_cruce.get('success') and res_cruce.get('monto_compensado', 0) > 0:
@@ -1176,6 +1348,12 @@ def admin_anular_compra(id_movimiento):
                 saldo_cxp = sum(float(r['Saldo_Pendiente'] or 0) for r in cxp_rows_get)
                 if not cxp_rows_get and compra['Tipo_Compra'] == 'CREDITO':
                     saldo_cxp = total_compra
+
+                cxp_activas_ids_get = [r['ID_Cuenta'] for r in cxp_rows_get]
+                analisis_pagos = _analizar_pagos_cxp_compra(
+                    cursor, id_movimiento, id_empresa, cxp_activas_ids_get, compra.get('ID_Proveedor')
+                )
+                id_cuenta_principal = cxp_activas_ids_get[0] if cxp_activas_ids_get else None
                 
                 datos_respuesta = {
                     'success': True,
@@ -1195,8 +1373,15 @@ def admin_anular_compra(id_movimiento):
                         'stock_suficiente': stock_suficiente,
                         'productos_sin_stock': productos_sin_stock,
                         'tiene_cuenta_pagar': tiene_cxp,
+                        'id_cuenta_pagar': id_cuenta_principal,
+                        'url_historial_pagos_cxp': url_for('admin.historial_pagos_cuenta', id_cuenta=id_cuenta_principal) if id_cuenta_principal else url_for('admin.admin_cuentas_por_pagar'),
+                        'url_cruce_cuentas': url_for('admin.admin_cruce_cuentas'),
                         'saldo_cuenta_pagar': saldo_cxp,
-                        'saldo_pendiente': saldo_cxp
+                        'saldo_pendiente': saldo_cxp,
+                        'puede_anular_por_pagos': analisis_pagos['puede_anular_directo'],
+                        'abonos_iniciales': analisis_pagos['abonos_iniciales'],
+                        'cruce_automatico': analisis_pagos['cruce_automatico'],
+                        'pagos_bloqueantes': analisis_pagos['pagos_bloqueantes'],
                     }
                 }
                 
@@ -1305,7 +1490,7 @@ def admin_anular_compra(id_movimiento):
                 id_bodega = movimiento['ID_Bodega']
                 id_proveedor = movimiento['ID_Proveedor']
 
-                # 1.1 Bloquear CxP estrictamente por ID_Movimiento y verificar si tiene pagos/abonos registrados
+                # 1.1 Bloquear CxP estrictamente por ID_Movimiento y analizar pagos/abonos/cruces ACTIVOS
                 cursor.execute("""
                     SELECT ID_Cuenta, Saldo_Pendiente, Monto_Movimiento, Estado, ID_Proveedor 
                     FROM cuentas_por_pagar 
@@ -1316,22 +1501,30 @@ def admin_anular_compra(id_movimiento):
                 cuentas_pagar = cursor.fetchall() or []
 
                 cxp_activas_ids = [cp['ID_Cuenta'] for cp in cuentas_pagar if cp['Estado'] != 'Anulada']
-                if cxp_activas_ids:
-                    placeholders = ','.join(['%s'] * len(cxp_activas_ids))
-                    cursor.execute(
-                        f"SELECT COUNT(*) AS cnt FROM pagos_cuentaspagar WHERE ID_Cuenta IN ({placeholders})",
-                        tuple(cxp_activas_ids)
+                analisis_pagos_post = _analizar_pagos_cxp_compra(
+                    cursor, id_movimiento, id_empresa, cxp_activas_ids, id_proveedor
+                )
+
+                if analisis_pagos_post['pagos_bloqueantes']:
+                    n_bloq = len(analisis_pagos_post['pagos_bloqueantes'])
+                    tiene_cruce_bloq = any(p.get('es_cruce') for p in analisis_pagos_post['pagos_bloqueantes'])
+                    modulo_guia = 'Cruce de Cuentas / Cuentas por Pagar' if tiene_cruce_bloq else 'Cuentas por Pagar'
+                    raise _CompraValidationError(
+                        f'No se puede anular la compra porque su cuenta por pagar tiene {n_bloq} pago(s) o cruce(s) activo(s) posteriores. '
+                        f'Anule primero esos registros con trazabilidad desde {modulo_guia} y luego anule la compra.'
                     )
-                    pagos_cnt = int((cursor.fetchone() or {}).get('cnt') or 0)
-                    cursor.execute(
-                        f"SELECT COUNT(*) AS cnt FROM abonos_proveedores_detalle WHERE ID_CuentaPagar IN ({placeholders})",
-                        tuple(cxp_activas_ids)
+
+                revertir_cruce_raw = data_json.get('revertir_cruce_automatico')
+                if revertir_cruce_raw is None:
+                    revertir_cruce_raw = request.form.get('revertir_cruce_automatico')
+                revertir_cruce_ok = str(revertir_cruce_raw or '').strip().lower() in ('1', 'true', 'yes', 'on')
+
+                cruce_auto_info = analisis_pagos_post['cruce_automatico']
+                if cruce_auto_info and not revertir_cruce_ok:
+                    raise _CompraValidationError(
+                        'Esta compra generó un Cruce de Cuentas automático con el cliente vinculado. '
+                        'Debe confirmar la reversión del cruce en el modal o anularlo primero desde el módulo de Cruce de Cuentas.'
                     )
-                    abonos_cnt = int((cursor.fetchone() or {}).get('cnt') or 0)
-                    if pagos_cnt > 0 or abonos_cnt > 0:
-                        raise _CompraValidationError(
-                            'No se puede anular la compra porque su cuenta por pagar ya tiene pagos o abonos registrados.'
-                        )
                 
                 # 2. Obtener los detalles de la compra (productos y cantidades)
                 cursor.execute("""
@@ -1418,18 +1611,82 @@ def admin_anular_compra(id_movimiento):
                         except Exception:
                             logger.warning("No se pudo registrar auditoría de inventario para compra #%s", id_movimiento)
                 
-                # 4. Actualizar observación con el motivo de anulación y detalle de inventario
+                # 4. Revertir cruce automático y/o abonos iniciales de esta compra (anulación lógica, cero DELETE)
+                cruce_revertido_res = None
+                abonos_iniciales_anulados = []
+                notas_trazabilidad = []
+
+                if cruce_auto_info:
+                    motivo_cruce = f"Reversión automática por anulación de Compra #{id_movimiento}: {motivo_anulacion}"
+                    if cruce_auto_info.get('id_cruce'):
+                        cruce_revertido_res = anular_cruce_cuentas(
+                            cursor=cursor,
+                            id_cruce=cruce_auto_info['id_cruce'],
+                            id_empresa=id_empresa,
+                            id_usuario=id_usuario,
+                            motivo=motivo_cruce,
+                        )
+                    else:
+                        cruce_revertido_res = anular_cruce_historico(
+                            cursor=cursor,
+                            id_empresa=id_empresa,
+                            id_usuario=id_usuario,
+                            motivo=motivo_cruce,
+                            id_cliente=cruce_auto_info.get('id_cliente'),
+                            id_proveedor=id_proveedor,
+                            id_movimiento_compra=id_movimiento,
+                            cxp_ids_filtro=cxp_activas_ids,
+                        )
+                    notas_trazabilidad.append(
+                        f"CRUCE DE CUENTAS #{cruce_revertido_res['id_cruce']} REVERTIDO: "
+                        f"C${cruce_revertido_res['monto_revertido']:,.2f} "
+                        f"(Cliente {cruce_revertido_res['cliente_nombre']}: saldo actual C${cruce_revertido_res['nuevo_saldo_cliente']:,.2f})"
+                    )
+
+                if analisis_pagos_post['abonos_iniciales']:
+                    motivo_abono = f"Anulación de Compra #{id_movimiento}: {motivo_anulacion}"[:500]
+                    for ab_ini in analisis_pagos_post['abonos_iniciales']:
+                        cursor.execute(
+                            """
+                            UPDATE pagos_cuentaspagar
+                            SET Estado = 'Anulado',
+                                Fecha_Anulacion = NOW(),
+                                ID_Usuario_Anula = %s,
+                                Motivo_Anulacion = %s
+                            WHERE ID_Pago = %s AND COALESCE(Estado, 'Activo') = 'Activo'
+                            """,
+                            (id_usuario, motivo_abono, ab_ini['id_pago']),
+                        )
+                        abonos_iniciales_anulados.append(ab_ini)
+                    total_ab_ini = sum(a['monto'] for a in abonos_iniciales_anulados)
+                    notas_trazabilidad.append(
+                        f"ABONO INICIAL ANULADO LÓGICAMENTE: {len(abonos_iniciales_anulados)} registro(s) por C${total_ab_ini:,.2f}"
+                    )
+
+                # Re-leer cuentas_por_pagar después de revertir cruce/abonos para reflejar saldo exacto antes de anularla
+                if cruce_revertido_res or abonos_iniciales_anulados:
+                    cursor.execute("""
+                        SELECT ID_Cuenta, Saldo_Pendiente, Monto_Movimiento, Estado, ID_Proveedor 
+                        FROM cuentas_por_pagar 
+                        WHERE ID_Movimiento = %s
+                          AND ID_Empresa = %s
+                        FOR UPDATE
+                    """, (id_movimiento, id_empresa))
+                    cuentas_pagar = cursor.fetchall() or []
+
+                # Actualizar observación con el motivo de anulación, trazabilidad financiera y detalle de inventario
                 resumen_inventario = "\n".join([
                     f"  • {p['producto']}: se retiraron {p['cantidad_retirada']} unidades (existencias: {p['existencias_anteriores']} → {p['existencias_nuevas']})"
                     for p in productos_actualizados
                 ])
+                bloque_traza_str = ("\n" + "\n".join(notas_trazabilidad)) if notas_trazabilidad else ""
                 
                 nueva_observacion = (
                     f"{movimiento['Observacion'] or ''}\n"
                     f"{'='*60}\n"
                     f"[ANULACIÓN] {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n"
                     f"Usuario: {id_usuario}\n"
-                    f"Motivo: {motivo_anulacion}\n"
+                    f"Motivo: {motivo_anulacion}{bloque_traza_str}\n"
                     f"INVENTARIO MODIFICADO (productos retirados):\n"
                     f"{resumen_inventario}\n"
                     f"{'='*60}"
@@ -1549,12 +1806,14 @@ def admin_anular_compra(id_movimiento):
                         'message': f'Compra #{id_movimiento} anulada exitosamente.',
                         'id_movimiento': id_movimiento,
                         'saldo_descontado_proveedor': total_saldo_descontado,
-                        'saldo_proveedor_actualizado': saldo_proveedor_actualizado
+                        'saldo_proveedor_actualizado': saldo_proveedor_actualizado,
+                        'cruce_revertido': cruce_revertido_res,
+                        'abonos_iniciales_anulados': abonos_iniciales_anulados,
                     })
             
             return redirect(url_for('admin.admin_compras_entradas'))
             
-        except _CompraValidationError as ve:
+        except (_CompraValidationError, CruceValidationError) as ve:
             if is_ajax:
                 return jsonify({'success': False, 'error': str(ve)}), 400
             flash(f'❌ {str(ve)}', 'danger')
@@ -1583,7 +1842,7 @@ def admin_detalle_compra_completo(id_movimiento):
             cursor.execute(f"""
                 SELECT 
                     mi.ID_Movimiento,
-                    DATE_FORMAT(mi.Fecha, '%%d/%%m/%%Y') as Fecha_Formateada,
+                    DATE_FORMAT(mi.Fecha, '%d/%m/%Y') as Fecha_Formateada,
                     mi.Fecha as Fecha_Original,
                     mi.N_Factura_Externa,
                     mi.Observacion,
@@ -1700,14 +1959,85 @@ def admin_detalle_compra_completo(id_movimiento):
             total_compra_neto = float(movimiento['Total_Compra'] or 0)
             subtotal_bruto = round(total_compra_neto + descuento_compra, 2)
             
-            # 5. Calcular estadísticas de pago
+            # 5. Calcular estadísticas de pago, historial de pagos CxP y formateo seguro de fechas
             total_pagado = 0.0
+            saldo_pendiente_compra = 0.0
+            cuenta_vencida = False
+            fecha_vencimiento_fmt = None
+            pagos_cxp = []
+            hoy_date = datetime.now().date()
+
+            if movimiento.get('Fecha_Original') and hasattr(movimiento['Fecha_Original'], 'strftime'):
+                movimiento['Fecha_Formateada'] = movimiento['Fecha_Original'].strftime('%d/%m/%Y')
+
             if cuenta_por_pagar:
+                fv = cuenta_por_pagar.get('Fecha_Vencimiento')
+                if fv and hasattr(fv, 'year') and hasattr(fv, 'month') and hasattr(fv, 'day'):
+                    fecha_vencimiento_fmt = f"{fv.day:02d}/{fv.month:02d}/{fv.year:04d}"
+                    fv_cmp = (fv.year, fv.month, fv.day)
+                    hoy_cmp = (hoy_date.year, hoy_date.month, hoy_date.day)
+                    if (
+                        cuenta_por_pagar.get('Estado') not in ('Pagada', 'Anulada')
+                        and float(cuenta_por_pagar.get('Saldo_Pendiente') or 0) > 0.005
+                        and fv_cmp < hoy_cmp
+                    ):
+                        cuenta_vencida = True
+
                 if cuenta_por_pagar.get('Estado') != 'Anulada':
+                    saldo_pendiente_compra = float(cuenta_por_pagar.get('Saldo_Pendiente') or 0)
                     total_pagado = max(
                         0.0,
-                        float(cuenta_por_pagar['Monto_Movimiento'] or 0) - float(cuenta_por_pagar['Saldo_Pendiente'] or 0)
+                        float(cuenta_por_pagar['Monto_Movimiento'] or 0) - saldo_pendiente_compra
                     )
+
+                # Obtener historial de pagos/abonos/cruces de esta CxP (excluyendo duplicados de Cruce)
+                try:
+                    id_cta = cuenta_por_pagar['ID_Cuenta']
+                    cursor.execute("""
+                        SELECT
+                            'directo' AS Origen,
+                            pcp.ID_Pago AS ID_Registro,
+                            pcp.Fecha,
+                            pcp.Monto,
+                            COALESCE(mp.Nombre, 'Efectivo') AS Metodo_Pago,
+                            COALESCE(NULLIF(pcp.Detalles_Metodo, ''), pcp.Comentarios) AS Referencia,
+                            COALESCE(pcp.Estado, 'Activo') AS Estado_Pago,
+                            pcp.ID_Cruce,
+                            pcp.Motivo_Anulacion
+                        FROM pagos_cuentaspagar pcp
+                        LEFT JOIN metodos_pago mp ON pcp.ID_MetodoPago = mp.ID_MetodoPago
+                        WHERE pcp.ID_Cuenta = %s
+                          AND NOT (
+                              (pcp.ID_Cruce IS NOT NULL OR COALESCE(pcp.Detalles_Metodo, '') LIKE %s)
+                              AND EXISTS (
+                                  SELECT 1 FROM abonos_proveedores_detalle apd_dup
+                                  WHERE apd_dup.ID_CuentaPagar = pcp.ID_Cuenta
+                                    AND (
+                                        (pcp.ID_Cruce IS NOT NULL AND apd_dup.ID_Cruce = pcp.ID_Cruce)
+                                        OR (pcp.ID_Cruce IS NULL AND COALESCE(apd_dup.Detalles_Metodo, '') LIKE %s)
+                                    )
+                              )
+                          )
+                        UNION ALL
+                        SELECT
+                            'abono_global' AS Origen,
+                            apd.ID_Detalle AS ID_Registro,
+                            apd.Fecha,
+                            apd.Monto_Aplicado AS Monto,
+                            COALESCE(mp2.Nombre, 'Abono Global') AS Metodo_Pago,
+                            COALESCE(NULLIF(apd.Comentarios, ''), apd.Detalles_Metodo) AS Referencia,
+                            COALESCE(apd.Estado, 'Activo') AS Estado_Pago,
+                            apd.ID_Cruce,
+                            apd.Motivo_Anulacion
+                        FROM abonos_proveedores_detalle apd
+                        LEFT JOIN metodos_pago mp2 ON apd.ID_MetodoPago = mp2.ID_MetodoPago
+                        WHERE apd.ID_CuentaPagar = %s
+                        ORDER BY Fecha DESC
+                    """, (id_cta, '%Cruce de Cuentas%', '%Cruce de Cuentas%', id_cta))
+                    pagos_cxp = cursor.fetchall() or []
+                except Exception:
+                    logger.warning("No se pudo cargar historial de pagos CxP para compra #%s", id_movimiento)
+                    pagos_cxp = []
             elif movimiento.get('Estado_Movimiento') == 'Activa':
                 total_pagado = total_compra_neto
             
@@ -1716,13 +2046,17 @@ def admin_detalle_compra_completo(id_movimiento):
                 movimiento=movimiento,
                 detalles=detalles,
                 cuenta_por_pagar=cuenta_por_pagar,
+                pagos_cxp=pagos_cxp,
+                saldo_pendiente=saldo_pendiente_compra,
+                cuenta_vencida=cuenta_vencida,
+                fecha_vencimiento_fmt=fecha_vencimiento_fmt,
                 total_productos=total_productos,
                 total_cantidad=total_cantidad,
                 subtotal_bruto=subtotal_bruto,
                 descuento_compra=descuento_compra,
                 total_compra=total_compra_neto,
                 total_pagado=total_pagado,
-                now=datetime.now().date()
+                now=hoy_date
             )
             
     except Exception:

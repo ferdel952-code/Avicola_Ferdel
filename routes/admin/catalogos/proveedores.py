@@ -465,6 +465,7 @@ def admin_detalle_proveedor(id):
                 INNER JOIN usuarios u ON pcp.ID_Usuario_Creacion = u.ID_Usuario
                 LEFT JOIN metodos_pago mp ON pcp.ID_MetodoPago = mp.ID_MetodoPago
                 WHERE cpp.ID_Proveedor = %s AND cpp.ID_Empresa = %s
+                  AND COALESCE(pcp.Estado, 'Activo') = 'Activo'
 
                 UNION ALL
 
@@ -486,6 +487,7 @@ def admin_detalle_proveedor(id):
                 LEFT JOIN metodos_pago mp2 ON apd.ID_MetodoPago = mp2.ID_MetodoPago
                 LEFT JOIN cuentas_por_pagar cpp2 ON apd.ID_CuentaPagar = cpp2.ID_Cuenta
                 WHERE apd.ID_Proveedor = %s AND prov2.ID_Empresa = %s
+                  AND COALESCE(apd.Estado, 'Activo') = 'Activo'
 
                 ORDER BY Fecha DESC
             """, (id, id_empresa, id, id_empresa))
