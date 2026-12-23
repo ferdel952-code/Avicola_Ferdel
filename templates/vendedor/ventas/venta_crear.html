@@ -870,7 +870,7 @@
 
                 <div class="p-2.5 rounded-3 bg-light border d-flex justify-content-between align-items-center">
                     <span class="small fw-bold text-secondary">Precio Unitario / Subtotal:</span>
-                    <span class="badge bg-warning text-dark fs-6 px-3 py-1.5">🎁 REGALÍA (C$ 0.00)</span>
+                    <span class="fw-bold text-dark fs-6">C$ 0.00</span>
                 </div>
             </div>
             <div class="modal-footer">
@@ -1206,7 +1206,7 @@
                             ${p.codigo && p.codigo !== 'N/A' ? `<div class="product-code">Cod: ${p.codigo}</div>` : ''}
                         </td>
                         <td class="text-right">${cantTexto}</td>
-                        <td class="text-right">${esRegalia ? 'REGALÍA' : 'C$ ' + precioNum.toFixed(2)}</td>
+                        <td class="text-right">C$ ${precioNum.toFixed(2)}</td>
                         <td class="text-right">C$ ${subtotal.toFixed(2)}</td>
                     </tr>`;
             }).join('');
@@ -2869,7 +2869,7 @@
                             <div class="text-muted" style="font-size: 0.75rem;">
                                 ${prod.codigo && prod.codigo !== 'N/A' ? `<span class="badge bg-secondary font-monospace me-1">${prod.codigo}</span>` : ''}
                                 <span class="fw-semibold text-dark">${cantLabel}</span>
-                                <span class="text-muted">× ${esRegalia ? 'REGALÍA (C$ 0.00)' : formatoCordoba(prec)}</span>
+                                <span class="text-muted">× ${formatoCordoba(prec)}</span>
                             </div>
                         </div>
                     </div>
@@ -4236,9 +4236,7 @@
                     <input type="text" class="form-control form-control-sm text-center fw-bold cantidad-input" value="${cantLabel}" readonly tabindex="-1" style="min-width: 95px; margin: 0 auto; background-color: ${esRegalia ? '#fff8db' : '#f8fafc'}; cursor: default;">
                 </td>
                 <td class="text-end align-middle">
-                    ${esRegalia
-                        ? '<span class="badge bg-warning text-dark">REGALÍA (C$ 0.00)</span>'
-                        : `<input type="text" class="form-control form-control-sm text-end fw-bold precio-input" value="${prec.toFixed(2)}" readonly tabindex="-1" style="width: 95px; margin-left: auto; background-color: #f8fafc; cursor: default;">`}
+                    <input type="text" class="form-control form-control-sm text-end fw-bold precio-input" value="${prec.toFixed(2)}" readonly tabindex="-1" style="width: 95px; margin-left: auto; background-color: ${esRegalia ? '#fff8db' : '#f8fafc'}; cursor: default;">
                 </td>
                 <td class="text-end fw-bold ${esRegalia ? 'text-warning-emphasis' : 'text-success'} align-middle small">${formatoCordoba(subtotal)}</td>
                 <td class="text-center align-middle"><button type="button" class="btn btn-sm btn-outline-danger" onclick="event.preventDefault(); event.stopPropagation(); eliminarProducto(${index})" title="Eliminar producto"><i class="bi bi-trash3"></i></button></td>
@@ -4330,7 +4328,7 @@
                             </label>
                             <input type="text" class="form-control text-end fw-bold" 
                                 style="height: 38px; font-size: 14px; background-color: ${esRegalia ? '#fff8db' : '#f8fafc'}; cursor: default;" 
-                                value="${esRegalia ? 'REGALÍA (0.00)' : prec.toFixed(2)}" 
+                                value="${prec.toFixed(2)}" 
                                 readonly 
                                 tabindex="-1">
                         </div>
@@ -4430,7 +4428,7 @@
                                         ${esRegalia ? '<span class="badge bg-warning text-dark ms-1" style="font-size: 0.65rem;">🎁 REGALÍA</span>' : ''}
                                     </div>
                                     <small class="text-muted" style="font-size: 0.75rem;">
-                                        ${cantLabel} × ${esRegalia ? 'REGALÍA (C$ 0.00)' : formatoCordoba(prec)}
+                                        ${cantLabel} × ${formatoCordoba(prec)}
                                     </small>
                                 </div>
                                 <div class="text-end flex-shrink-0">

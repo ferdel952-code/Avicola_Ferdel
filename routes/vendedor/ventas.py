@@ -1246,7 +1246,7 @@ def vendedor_generar_ticket_ruta(id_venta):
                 detalle['Subtotal_Calculado'] = float(detalle['Cantidad']) * float(detalle['Precio'])
                 unidad_fmt = detalle.get('Unidad') or ('Caja' if detalle.get('ID_Categoria') == ID_CATEGORIA_HUEVOS else 'Unidad')
                 detalle['Cantidad_Formateada'] = format_cantidad(detalle['Cantidad'], unidad_fmt)
-                detalle['Precio_Formateado'] = "REGALÍA" if es_regalia else f"C$ {float(detalle['Precio']):,.2f}"
+                detalle['Precio_Formateado'] = f"C$ {float(detalle.get('Precio') or 0):,.2f}"
                 detalle['Subtotal_Formateado'] = f"C$ {float(detalle['Subtotal']):,.2f}"
             
             # Variables para información de crédito

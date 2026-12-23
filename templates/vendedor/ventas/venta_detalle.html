@@ -212,11 +212,7 @@
                                 </div>
                                 <div class="col-6">
                                     <small class="text-muted d-block">Precio Unit.:</small>
-                                    {% if es_regalia %}
-                                    <span class="badge bg-success">REGALÍA (C$ 0.00)</span>
-                                    {% else %}
-                                    <span>C$ {{ item.Precio|round(2) }}</span>
-                                    {% endif %}
+                                    <span>C$ {{ "%.2f"|format(item.Precio|default(0)|float) }}</span>
                                 </div>
                             </div>
                         </div>
@@ -251,11 +247,7 @@
                                     </td>
                                     <td class="text-center">{{ item.Cantidad | cantidad }}</td>
                                     <td class="text-end">
-                                        {% if es_regalia %}
-                                        <span class="badge bg-success">REGALÍA (C$ 0.00)</span>
-                                        {% else %}
-                                        C$ {{ item.Precio|round(2) }}
-                                        {% endif %}
+                                        C$ {{ "%.2f"|format(item.Precio|default(0)|float) }}
                                     </td>
                                     <td class="text-end fw-bold">C$ {{ item.Total|round(2) }}</td>
                                 </tr>
