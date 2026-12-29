@@ -2443,6 +2443,25 @@
                 await actualizarSelectClientes();
             }
 
+            // 3. Sincronizar últimos precios facturados por (cliente, producto) para respaldo offline
+            try {
+                const preciosResp = await fetch('/vendedor/api/vendedor/sincronizar_ultimos_precios', {
+                    method: 'GET',
+                    headers: { 'X-Requested-With': 'XMLHttpRequest' }
+                });
+                if (preciosResp.ok) {
+                    const preciosData = await preciosResp.json();
+                    if (preciosData.success && preciosData.precios) {
+                        await localforage.setItem('ultimos_precios_clientes', {
+                            data: preciosData.precios,
+                            ultima_sincronizacion: new Date().toISOString()
+                        });
+                    }
+                }
+            } catch (error) {
+                console.warn('Error sincronizando últimos precios:', error);
+            }
+
             await localforage.setItem('sync_metadata', {
                 ultima_sync_inventario: new Date().toISOString(),
                 ultima_sync_clientes: new Date().toISOString(),
@@ -3153,11 +3172,70 @@
         }
     }
 
+    async function guardarUltimosPreciosVentaLocal(idCliente, listaProductos) {
+        if (!idCliente || !Array.isArray(listaProductos) || listaProductos.length === 0) return;
+        try {
+            const cacheObj = (await localforage.getItem('ultimos_precios_clientes')) || { data: {} };
+            if (!cacheObj.data || typeof cacheObj.data !== 'object') cacheObj.data = {};
+            listaProductos.forEach(p => {
+                if (!p || p.es_bonificacion) return;
+                const prodId = p.id || p.id_producto;
+                const precio = parseFloat(p.precio);
+                if (prodId && !isNaN(precio) && precio > 0) {
+                    cacheObj.data[`${idCliente}_${prodId}`] = precio;
+                }
+            });
+            cacheObj.ultima_sincronizacion = new Date().toISOString();
+            await localforage.setItem('ultimos_precios_clientes', cacheObj);
+        } catch (err) {
+            console.warn('No se pudieron actualizar los últimos precios locales:', err);
+        }
+    }
+
+    async function obtenerUltimoPrecioCliente(idCliente, idProducto) {
+        if (!idCliente || !idProducto) return null;
+        const key = `${idCliente}_${idProducto}`;
+
+        if (navigator.onLine) {
+            try {
+                const resp = await fetch(`/vendedor/api/ultimo_precio_cliente?id_cliente=${encodeURIComponent(idCliente)}&id_producto=${encodeURIComponent(idProducto)}`);
+                if (resp.ok) {
+                    const data = await resp.json();
+                    if (data.success && data.ultimo_precio !== null && data.ultimo_precio !== undefined && parseFloat(data.ultimo_precio) > 0) {
+                        const precioNum = parseFloat(data.ultimo_precio);
+                        try {
+                            const cacheObj = (await localforage.getItem('ultimos_precios_clientes')) || { data: {} };
+                            if (!cacheObj.data) cacheObj.data = {};
+                            cacheObj.data[key] = precioNum;
+                            await localforage.setItem('ultimos_precios_clientes', cacheObj);
+                        } catch (_) {}
+                        return precioNum;
+                    }
+                    return null;
+                }
+            } catch (_) {
+                // Caer al respaldo local si falla la red
+            }
+        }
+
+        try {
+            const cacheObj = await localforage.getItem('ultimos_precios_clientes');
+            if (cacheObj && cacheObj.data && cacheObj.data[key] !== undefined && cacheObj.data[key] !== null) {
+                const p = parseFloat(cacheObj.data[key]);
+                return (!isNaN(p) && p > 0) ? p : null;
+            }
+        } catch (_) {}
+        return null;
+    }
+
     async function guardarVentaOffline(venta) {
         try {
             const ventas = await localforage.getItem('ventas_offline') || [];
             ventas.push(venta);
             await localforage.setItem('ventas_offline', ventas);
+            if (venta && venta.datos && venta.datos.cliente && Array.isArray(venta.datos.productos)) {
+                await guardarUltimosPreciosVentaLocal(venta.datos.cliente, venta.datos.productos);
+            }
             verificarVentasPendientes();
             return true;
         } catch (error) {
@@ -3376,7 +3454,15 @@
                 progressBar.textContent = '100%';
             }
 
-            await localforage.setItem('ventas_offline', ventasActualizadas);
+            // Limpiar de localforage las ventas ya sincronizadas (conservar solo las que fallaron como 'pendiente')
+            const ventasRestantes = ventasActualizadas.filter(v => v && v.estado !== 'sincronizada');
+            await localforage.setItem('ventas_offline', ventasRestantes);
+            if (ventasRestantes.length === 0) {
+                await localforage.setItem('consecutivo_offline', 0);
+            }
+            if (window.FerDelOffline && typeof window.FerDelOffline.limpiarDatosLocalesSincronizados === 'function') {
+                await window.FerDelOffline.limpiarDatosLocalesSincronizados();
+            }
 
             try {
                 await sincronizarDatosIniciales();
@@ -4168,17 +4254,15 @@
         };
 
         if (idCliente) {
-            fetch(`/vendedor/api/ultimo_precio_cliente?id_cliente=${idCliente}&id_producto=${idProducto}`)
-                .then(response => response.json())
-                .then(data => {
-                    if (data.success && data.ultimo_precio !== null && data.ultimo_precio !== undefined && data.ultimo_precio > 0) {
-                        solicitarCantidad(parseFloat(data.ultimo_precio), true);
+            obtenerUltimoPrecioCliente(idCliente, idProducto)
+                .then(ultimoPrecio => {
+                    if (ultimoPrecio !== null && ultimoPrecio > 0) {
+                        solicitarCantidad(ultimoPrecio, true);
                     } else {
                         solicitarCantidad(precioBase, false);
                     }
                 })
-                .catch(err => {
-                    console.error(err);
+                .catch(() => {
                     solicitarCantidad(precioBase, false);
                 });
         } else {
@@ -4677,18 +4761,16 @@
             };
 
             if (idCliente) {
-                fetch(`/vendedor/api/ultimo_precio_cliente?id_cliente=${idCliente}&id_producto=${idProducto}`)
-                    .then(response => response.json())
-                    .then(data => {
-                        if (data.success && data.ultimo_precio !== null && data.ultimo_precio !== undefined) {
-                            agregarConPrecio(data.ultimo_precio);
-                            showToast('info', 'Precio Histórico Aplicado', `Se aplicó el último precio de C$ ${data.ultimo_precio.toFixed(2)}`);
+                obtenerUltimoPrecioCliente(idCliente, idProducto)
+                    .then(ultimoPrecio => {
+                        if (ultimoPrecio !== null && ultimoPrecio > 0) {
+                            agregarConPrecio(ultimoPrecio);
+                            showToast('info', 'Precio Histórico Aplicado', `Se aplicó el último precio de C$ ${ultimoPrecio.toFixed(2)}`);
                         } else {
                             agregarConPrecio(precioRuta);
                         }
                     })
-                    .catch(err => {
-                        console.error(err);
+                    .catch(() => {
                         agregarConPrecio(precioRuta);
                     });
             } else {
@@ -4866,19 +4948,17 @@
 
             if (idCliente && idProducto) {
                 mostrarInfoUltimoPrecioCargando();
-                fetch(`/vendedor/api/ultimo_precio_cliente?id_cliente=${idCliente}&id_producto=${idProducto}`)
-                    .then(response => response.json())
-                    .then(data => {
-                        if (data.success && data.ultimo_precio !== null && data.ultimo_precio !== undefined) {
-                            if (precioInput) precioInput.value = data.ultimo_precio;
-                            mostrarInfoUltimoPrecio(data.ultimo_precio);
+                obtenerUltimoPrecioCliente(idCliente, idProducto)
+                    .then(ultimoPrecio => {
+                        if (ultimoPrecio !== null && ultimoPrecio > 0) {
+                            if (precioInput) precioInput.value = ultimoPrecio;
+                            mostrarInfoUltimoPrecio(ultimoPrecio);
                         } else {
                             if (precioInput) precioInput.value = precioRuta;
                             ocultarInfoUltimoPrecio();
                         }
                     })
-                    .catch(err => {
-                        console.error('Error al obtener último precio:', err);
+                    .catch(() => {
                         if (precioInput) precioInput.value = precioRuta;
                         ocultarInfoUltimoPrecio();
                     });

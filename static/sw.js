@@ -1,4 +1,4 @@
-const CACHE_NAME = 'vendedor-cache-v19'; // v19: actualización inmediata de saldos locales en abonos offline
+const CACHE_NAME = 'vendedor-cache-v21'; // v21: limpieza automática de datos locales sincronizados al recuperar conexión
 const OFFLINE_URL = '/offline';
 
 // Recursos estáticos públicos propios que no requieren autenticación y garantizan status 200
@@ -14,7 +14,7 @@ const STATIC_PRECACHE_URLS = [
   '/static/js/html2canvas.min.js',
   '/static/js/main.js',
   '/static/js/vendedor_offline.js',
-  '/static/js/vendedor_offline.js?v=1.2'
+  '/static/js/vendedor_offline.js?v=1.4'
 ];
 
 // Librerías externas críticas para el módulo offline (se precachean en modo best-effort)

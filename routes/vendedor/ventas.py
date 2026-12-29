@@ -338,6 +338,72 @@ def ultimo_precio_cliente():
         return jsonify({'success': False, 'error': str(e)}), 500
 
 
+@vendedor_bp.route('/api/vendedor/sincronizar_ultimos_precios', methods=['GET'])
+@vendedor_required
+def api_sincronizar_ultimos_precios():
+    """Obtener el último precio facturado por (cliente, producto) para respaldo offline en ruta"""
+    try:
+        id_vendedor = int(current_user.id)
+        with get_db_cursor() as cursor:
+            cursor.execute("""
+                SELECT av.ID_Ruta, av.ID_Empresa
+                FROM asignacion_vendedores av
+                WHERE av.ID_Usuario = %s AND av.Estado = 'Activa'
+                LIMIT 1
+            """, (id_vendedor,))
+            asignacion = cursor.fetchone()
+
+            if not asignacion:
+                return jsonify({'success': True, 'precios': {}})
+
+            id_empresa = asignacion['ID_Empresa']
+            id_ruta = asignacion['ID_Ruta']
+
+            cursor.execute("""
+                SELECT t.ID_Cliente, t.ID_Producto, t.Precio
+                FROM (
+                    SELECT f.IDCliente AS ID_Cliente, df.ID_Producto, df.Costo AS Precio, f.Fecha_Creacion
+                    FROM detalle_facturacion df
+                    INNER JOIN facturacion f ON df.ID_Factura = f.ID_Factura
+                    INNER JOIN clientes c ON f.IDCliente = c.ID_Cliente
+                    WHERE f.Estado = 'Activa'
+                      AND c.Estado = 'ACTIVO'
+                      AND c.ID_Empresa = %s
+                      AND (c.ID_Ruta = %s OR c.ID_Ruta IS NULL)
+                      AND df.Costo > 0
+
+                    UNION ALL
+
+                    SELECT fr.ID_Cliente, dfr.ID_Producto, dfr.Precio, fr.Fecha_Creacion
+                    FROM detalle_facturacion_ruta dfr
+                    INNER JOIN facturacion_ruta fr ON dfr.ID_FacturaRuta = fr.ID_FacturaRuta
+                    INNER JOIN clientes c ON fr.ID_Cliente = c.ID_Cliente
+                    WHERE fr.Estado = 'Activa'
+                      AND c.Estado = 'ACTIVO'
+                      AND c.ID_Empresa = %s
+                      AND (c.ID_Ruta = %s OR c.ID_Ruta IS NULL)
+                      AND dfr.Precio > 0
+                ) AS t
+                ORDER BY t.Fecha_Creacion DESC
+            """, (id_empresa, id_ruta, id_empresa, id_ruta))
+
+            rows = cursor.fetchall()
+            precios = {}
+            for row in rows:
+                key = f"{row['ID_Cliente']}_{row['ID_Producto']}"
+                if key not in precios and row['Precio'] is not None:
+                    precios[key] = float(row['Precio'])
+
+            return jsonify({
+                'success': True,
+                'precios': precios,
+                'total': len(precios)
+            })
+    except Exception as e:
+        print(f"Error en api_sincronizar_ultimos_precios: {str(e)}")
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+
 @vendedor_bp.route('/vendedor/ventas')
 @vendedor_required
 def vendedor_ventas():

@@ -31,6 +31,7 @@
         '/vendedor/api/vendedor/metodos_pago',
         '/vendedor/api/vendedor/sincronizar_inventario',
         '/vendedor/api/vendedor/sincronizar_clientes_saldos',
+        '/vendedor/api/vendedor/sincronizar_ultimos_precios',
         '/vendedor/api/asignacion_actual',
         '/vendedor/api/resumen_diario'
     ];
@@ -255,6 +256,31 @@
         return Array.isArray(ventas) ? ventas.filter(v => v && v.estado === 'pendiente') : [];
     }
 
+    async function limpiarDatosLocalesSincronizados() {
+        try {
+            const ventas = await readVentasAppKey('ventas_offline');
+            if (Array.isArray(ventas)) {
+                const soloPendientes = ventas.filter(v => v && v.estado === 'pendiente');
+                if (soloPendientes.length !== ventas.length) {
+                    await writeVentasAppKey('ventas_offline', soloPendientes);
+                }
+                if (soloPendientes.length === 0) {
+                    await writeVentasAppKey('consecutivo_offline', 0);
+                }
+            }
+
+            const abonosPend = await readVentasAppKey('abonos_pendientes');
+            if (Array.isArray(abonosPend)) {
+                const abonosRestantes = abonosPend.filter(a => a && a.estado === 'pendiente');
+                if (abonosRestantes.length !== abonosPend.length) {
+                    await writeVentasAppKey('abonos_pendientes', abonosRestantes);
+                }
+            }
+        } catch (err) {
+            console.warn('[FerDelOffline] Error limpiando datos locales sincronizados:', err);
+        }
+    }
+
     async function aplicarAbonoSaldoLocal(idCliente, montoAbono) {
         const cid = String(idCliente || '');
         const monto = parseFloat(montoAbono) || 0;
@@ -428,7 +454,9 @@
         }
 
         if (changed) {
-            await writeVentasAppKey('ventas_offline', ventas);
+            // Eliminar las ventas ya sincronizadas para limpiar el almacenamiento local
+            const restantes = ventas.filter(v => v && v.estado !== 'sincronizada');
+            await writeVentasAppKey('ventas_offline', restantes);
         }
 
         return { synced, failed };
@@ -558,6 +586,7 @@
             }
 
             window.dispatchEvent(new CustomEvent('ferdel-offline-queue-updated'));
+            await limpiarDatosLocalesSincronizados();
             await renderGlobalSyncBar();
 
             if (opts.interactive && typeof Swal !== 'undefined') {
@@ -647,6 +676,24 @@
             });
 
             sessionStorage.setItem(PRECACHE_TIMESTAMP_KEY, String(Date.now()));
+
+            // Reflejar mapa de últimos precios en IndexedDB (VentasApp) incluso antes de abrir Nueva Venta
+            try {
+                const preciosResp = await fetch('/vendedor/api/vendedor/sincronizar_ultimos_precios', {
+                    method: 'GET',
+                    headers: { 'X-Requested-With': 'XMLHttpRequest' }
+                });
+                if (preciosResp.ok) {
+                    const preciosData = await preciosResp.json();
+                    if (preciosData && preciosData.success && preciosData.precios) {
+                        await writeVentasAppKey('ultimos_precios_clientes', {
+                            data: preciosData.precios,
+                            ultima_sincronizacion: new Date().toISOString()
+                        });
+                    }
+                }
+            } catch (_) {}
+
             if (result && result.precached > 0) {
                 updateOfflineReadyBadge(`Offline listo (${result.precached} vistas)`, true);
             } else {
@@ -1437,13 +1484,14 @@
                         notify(
                             'success',
                             'Conexión restablecida',
-                            `Se sincronizaron automáticamente <strong>${res.synced}</strong> registro(s) pendientes.`
+                            `Se sincronizaron y limpiaron <strong>${res.synced}</strong> registro(s) locales.`
                         );
                     }
                 });
             }, 1500);
         } else {
-            precacheVendedorRoutes(false);
+            await limpiarDatosLocalesSincronizados();
+            precacheVendedorRoutes(true);
         }
     });
 
@@ -1473,6 +1521,7 @@
         openPendingModal,
         abrirReciboAbonoOffline,
         aplicarAbonoSaldoLocal,
+        limpiarDatosLocalesSincronizados,
         formatCurrency
     };
 })();
