@@ -510,6 +510,8 @@ def vendedor_venta_crear():
                 asignacion = cursor.fetchone()
                 
                 if not asignacion:
+                    if request.args.get('precache') == '1':
+                        return '', 204
                     flash('No tienes una ruta activa asignada', 'warning')
                     return redirect(url_for('vendedor.vendedor_dashboard'))
                 
@@ -626,6 +628,8 @@ def vendedor_venta_crear():
                 asignacion = cursor.fetchone()
                 
                 if not asignacion:
+                    if request.args.get('precache') == '1':
+                        return '', 204
                     flash('No tienes una ruta activa asignada', 'warning')
                     return redirect(url_for('vendedor.vendedor_dashboard'))
                 

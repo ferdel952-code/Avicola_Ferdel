@@ -284,6 +284,8 @@ def vendedor_gastos():
     """
     usuario_actual = current_user.id
     nombre_ruta = "Ruta No Definida"
+    is_ajax = request.headers.get('X-Requested-With') == 'XMLHttpRequest'
+    is_precache = request.args.get('precache') == '1'
     
     # Para GET y POST necesitamos la asignación activa primero
     try:
@@ -291,12 +293,20 @@ def vendedor_gastos():
             asignacion = obtener_asignacion_activa(cursor, usuario_actual)
             
             if not asignacion:
+                if is_ajax:
+                    return jsonify({'success': False, 'error': 'No tienes una ruta activa asignada actualmente'}), 400
+                if is_precache:
+                    return '', 204
                 flash('No tienes una ruta activa asignada actualmente', 'warning')
                 return redirect(url_for('vendedor.vendedor_dashboard'))
             
             id_asignacion = asignacion['ID_Asignacion']
             nombre_ruta = asignacion['Nombre_Ruta'] or "Ruta Activa"
     except Exception as e:
+        if is_ajax:
+            return jsonify({'success': False, 'error': f'Error al verificar asignación: {str(e)}'}), 500
+        if is_precache:
+            return '', 204
         flash(f'Error al verificar asignación: {str(e)}', 'error')
         return redirect(url_for('vendedor.vendedor_dashboard'))
     
@@ -307,15 +317,21 @@ def vendedor_gastos():
         tipo_pago = request.form.get('tipo_pago', 'CONTADO')
         
         if not concepto or not monto:
+            if is_ajax:
+                return jsonify({'success': False, 'error': 'El concepto y el monto son obligatorios'}), 400
             flash('El concepto y el monto son obligatorios', 'error')
             return redirect(url_for('vendedor.vendedor_gastos'))
         
         try:
             monto = float(monto)
             if monto <= 0:
+                if is_ajax:
+                    return jsonify({'success': False, 'error': 'El monto debe ser mayor a cero'}), 400
                 flash('El monto debe ser mayor a cero', 'error')
                 return redirect(url_for('vendedor.vendedor_gastos'))
         except ValueError:
+            if is_ajax:
+                return jsonify({'success': False, 'error': 'El monto debe ser un número válido'}), 400
             flash('El monto debe ser un número válido', 'error')
             return redirect(url_for('vendedor.vendedor_gastos'))
         
@@ -324,7 +340,10 @@ def vendedor_gastos():
                 saldo_anterior = calcular_saldo_caja_ruta(cursor, id_asignacion)
                 
                 if monto > saldo_anterior:
-                    flash(f'El monto del gasto (C$ {monto:,.2f}) supera el saldo actual en caja (C$ {saldo_anterior:,.2f})', 'error')
+                    msg = f'El monto del gasto (C$ {monto:,.2f}) supera el saldo actual en caja (C$ {saldo_anterior:,.2f})'
+                    if is_ajax:
+                        return jsonify({'success': False, 'error': msg}), 400
+                    flash(msg, 'error')
                     return redirect(url_for('vendedor.vendedor_gastos'))
                 
                 nuevo_saldo = saldo_anterior - monto
@@ -335,11 +354,15 @@ def vendedor_gastos():
                     VALUES (%s, %s, 'GASTO', %s, %s, %s, %s, 'ACTIVO', NOW())
                 """, (id_asignacion, usuario_actual, concepto[:200], monto, tipo_pago, nuevo_saldo))
                 
+                if is_ajax:
+                    return jsonify({'success': True, 'message': 'Gasto en efectivo registrado exitosamente', 'nuevo_saldo': nuevo_saldo})
                 flash('Gasto en efectivo registrado exitosamente', 'success')
             
         except Exception as e:
-            flash(f'Error al registrar el gasto: {str(e)}', 'error')
             print(f"Error en vendedor_gastos POST: {e}")
+            if is_ajax:
+                return jsonify({'success': False, 'error': f'Error al registrar el gasto: {str(e)}'}), 500
+            flash(f'Error al registrar el gasto: {str(e)}', 'error')
         
         return redirect(url_for('vendedor.vendedor_gastos'))
     
@@ -466,17 +489,22 @@ def vendedor_gastos():
 def vendedor_gastos_combustible():
 
     usuario_actual = current_user.id
+    is_ajax = request.headers.get('X-Requested-With') == 'XMLHttpRequest'
     
     try:
         with get_db_cursor() as cursor:
             asignacion = obtener_asignacion_activa(cursor, usuario_actual)
             
             if not asignacion:
+                if is_ajax:
+                    return jsonify({'success': False, 'error': 'No tienes una ruta activa asignada para registrar combustible'}), 400
                 flash('No tienes una ruta activa asignada para registrar combustible', 'warning')
                 return redirect(request.referrer or url_for('vendedor.vendedor_dashboard'))
                 
             id_empresa = asignacion.get('ID_Empresa') or session.get('id_empresa', 1)
     except Exception as e:
+        if is_ajax:
+            return jsonify({'success': False, 'error': f'Error al verificar asignación: {str(e)}'}), 500
         flash(f'Error al verificar asignación: {str(e)}', 'error')
         return redirect(request.referrer or url_for('vendedor.vendedor_dashboard'))
         
@@ -487,15 +515,21 @@ def vendedor_gastos_combustible():
     tipo_combustible = request.form.get('tipo_combustible', '').strip() or (asignacion.get('Tipo_Combustible') or 'Diesel')
     
     if not monto:
+        if is_ajax:
+            return jsonify({'success': False, 'error': 'El monto de combustible es obligatorio'}), 400
         flash('El monto de combustible es obligatorio', 'error')
         return redirect(request.referrer or url_for('vendedor.vendedor_gastos'))
         
     try:
         monto = float(monto)
         if monto <= 0:
+            if is_ajax:
+                return jsonify({'success': False, 'error': 'El monto debe ser mayor a cero'}), 400
             flash('El monto debe ser mayor a cero', 'error')
             return redirect(request.referrer or url_for('vendedor.vendedor_gastos'))
     except ValueError:
+        if is_ajax:
+            return jsonify({'success': False, 'error': 'El monto debe ser un número válido'}), 400
         flash('El monto debe ser un número válido', 'error')
         return redirect(request.referrer or url_for('vendedor.vendedor_gastos'))
         
@@ -582,6 +616,8 @@ def vendedor_gastos_combustible():
             """, (usuario_actual, monto, id_vehiculo if id_vehiculo else None, id_vehiculo if id_vehiculo else None))
             
             if cursor.fetchone():
+                if is_ajax:
+                    return jsonify({'success': True, 'duplicate': True, 'message': 'Este registro de combustible ya fue procesado hace un momento.'})
                 flash('Este registro de combustible ya fue procesado hace un momento.', 'warning')
                 return redirect(request.referrer or url_for('vendedor.vendedor_dashboard'))
 
@@ -616,10 +652,14 @@ def vendedor_gastos_combustible():
                     ) VALUES (%s, %s, %s, 'COMBUSTIBLE', 'Estación de Servicio San José')
                 """, (id_gasto_general, id_vehiculo, km_num))
                 
+            if is_ajax:
+                return jsonify({'success': True, 'id_gasto': id_gasto_general, 'message': f'Carga de combustible registrada por C$ {monto:,.2f}'})
             flash(f'⛽ Carga de combustible registrada (Convenio Estación de Servicio San José) por C$ {monto:,.2f}', 'success')
     except Exception as e:
-        flash(f'Error al registrar el gasto de combustible: {str(e)}', 'error')
         print(f"Error en vendedor_gastos_combustible POST: {e}")
+        if is_ajax:
+            return jsonify({'success': False, 'error': f'Error al registrar el gasto de combustible: {str(e)}'}), 500
+        flash(f'Error al registrar el gasto de combustible: {str(e)}', 'error')
         
     return redirect(request.referrer or url_for('vendedor.vendedor_gastos'))
 

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'vendedor-cache-v16'; // v16: offline fallback real sin ERR_FAILED, timeout en red inestable y cache CDN
+const CACHE_NAME = 'vendedor-cache-v17'; // v17: precacheo completo del menú vendedor y motor offline unificado
 const OFFLINE_URL = '/offline';
 
 // Recursos estáticos públicos propios que no requieren autenticación y garantizan status 200
@@ -12,7 +12,9 @@ const STATIC_PRECACHE_URLS = [
   '/static/css/styles.css?v=2.2',
   '/static/css/ferdel-ui.css?v=1.0',
   '/static/js/html2canvas.min.js',
-  '/static/js/main.js'
+  '/static/js/main.js',
+  '/static/js/vendedor_offline.js',
+  '/static/js/vendedor_offline.js?v=1.0'
 ];
 
 // Librerías externas críticas para el módulo offline (se precachean en modo best-effort)
@@ -433,6 +435,43 @@ self.addEventListener('message', event => {
           event.ports[0].postMessage({ success: true });
         }
       })
+    );
+  }
+
+  if (event.data && event.data.type === 'PRECACHE_VENDEDOR_ROUTES' && Array.isArray(event.data.urls)) {
+    const urls = event.data.urls.filter(u => typeof u === 'string' && u.startsWith('/vendedor/'));
+    event.waitUntil(
+      (async () => {
+        const cache = await caches.open(CACHE_NAME);
+        let precached = 0;
+
+        // Procesar en lotes de 2 para no saturar el pool de base de datos
+        const BATCH_SIZE = 2;
+        for (let i = 0; i < urls.length; i += BATCH_SIZE) {
+          const batch = urls.slice(i, i + BATCH_SIZE);
+          await Promise.all(
+            batch.map(async rawUrl => {
+              try {
+                const resp = await fetch(rawUrl, { credentials: 'same-origin' });
+                if (resp && resp.status === 200 && !resp.redirected) {
+                  const parsed = new URL(rawUrl, self.location.origin);
+                  // Guardar bajo la URL limpia sin ?precache=1 para coincidencia exacta al navegar offline
+                  parsed.searchParams.delete('precache');
+                  const cleanKey = parsed.pathname + (parsed.search ? parsed.search : '');
+                  await cache.put(cleanKey, resp.clone());
+                  precached++;
+                }
+              } catch (_) {
+                // Ignorar fallos puntuales de red durante precacheo en segundo plano
+              }
+            })
+          );
+        }
+
+        if (event.ports && event.ports[0]) {
+          event.ports[0].postMessage({ precached, total: urls.length });
+        }
+      })()
     );
   }
 

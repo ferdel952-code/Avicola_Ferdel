@@ -287,12 +287,16 @@
             if (!('caches' in window)) return;
 
             const rutasConocidas = [
+                { path: '/vendedor/dashboard', label: 'Inicio / Panel de Vendedor (Offline)' },
+                { path: '/vendedor/vendedor/dashboard', label: 'Inicio / Panel de Vendedor (Offline)' },
                 { path: '/vendedor/venta/crear', label: 'Registrar Nueva Venta (Offline)' },
-                { path: '/vendedor/dashboard', label: 'Panel de Vendedor (Offline)' },
-                { path: '/vendedor/vendedor/dashboard', label: 'Panel de Vendedor (Offline)' },
-                { path: '/vendedor/vendedor/ventas', label: 'Mis Ventas (Offline)' },
-                { path: '/vendedor/vendedor/clientes', label: 'Clientes y Saldos (Offline)' },
-                { path: '/vendedor/vendedor/inventario', label: 'Inventario de Ruta (Offline)' }
+                { path: '/vendedor/vendedor/mis-rutas', label: 'Mi Ruta (Offline)' },
+                { path: '/vendedor/vendedor/inventario', label: 'Inventario en Ruta (Offline)' },
+                { path: '/vendedor/vendedor/clientes', label: 'Mis Clientes y Abonos (Offline)' },
+                { path: '/vendedor/vendedor/ventas', label: 'Ventas del Día (Offline)' },
+                { path: '/vendedor/vendedor/abonos', label: 'Cobros y Abonos (Offline)' },
+                { path: '/vendedor/caja/mis_movimientos', label: 'Caja de Ruta (Offline)' },
+                { path: '/vendedor/vendedor/gastos', label: 'Gastos de Ruta (Offline)' }
             ];
 
             const encontradas = [];

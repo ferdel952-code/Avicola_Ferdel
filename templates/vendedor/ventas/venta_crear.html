@@ -3193,6 +3193,11 @@
         try {
             sincronizando = true;
 
+            // Sincronizar primero clientes rápidos creados offline para reemplazar sus IDs temporales en ventas pendientes
+            if (window.FerDelOffline && typeof window.FerDelOffline.syncClientesRapidos === 'function') {
+                await window.FerDelOffline.syncClientesRapidos();
+            }
+
             const ventas = await localforage.getItem('ventas_offline') || [];
             const pendientes = ventas.filter(v => v.estado === 'pendiente');
 
@@ -5168,6 +5173,54 @@
                 }).then(async (result) => {
                     if (result.isConfirmed) {
                         const nombre = result.value.trim();
+
+                        async function registrarClienteRapidoOffline() {
+                            const tempId = 'OFFLINE_CLI_' + Date.now();
+                            if (window.FerDelOffline) {
+                                await window.FerDelOffline.queueOperation(
+                                    'cliente_rapido',
+                                    { temp_id: tempId, nombre: nombre },
+                                    nombre
+                                );
+                            }
+
+                            try {
+                                const clientesLocal = await localforage.getItem('clientes_saldos') || { clientes: {} };
+                                if (!clientesLocal.clientes) clientesLocal.clientes = {};
+                                clientesLocal.clientes[tempId] = {
+                                    id: tempId,
+                                    nombre: nombre,
+                                    saldo_pendiente: 0,
+                                    facturas_pendientes: [],
+                                    ultima_actualizacion_online: new Date().toISOString()
+                                };
+                                await localforage.setItem('clientes_saldos', clientesLocal);
+                            } catch (_) {}
+
+                            if (clienteSelect) {
+                                const opt = document.createElement('option');
+                                opt.value = tempId;
+                                opt.text = nombre + ' (Pendiente sync)';
+                                opt.dataset.nombre = nombre;
+                                opt.dataset.ruc = '';
+                                opt.dataset.telefono = '';
+                                opt.dataset.direccion = '';
+                                opt.dataset.tipo = 'Comun';
+                                opt.dataset.perfil = 'Mercado';
+                                opt.dataset.saldo = '0';
+                                clienteSelect.add(opt);
+                                clienteSelect.value = tempId;
+                                clienteSelect.dispatchEvent(new Event('change'));
+                            }
+
+                            showAlert('success', 'Cliente guardado sin conexión. Ya puedes facturarle y se sincronizará al volver la señal.');
+                        }
+
+                        if (!navigator.onLine) {
+                            await registrarClienteRapidoOffline();
+                            return;
+                        }
+
                         try {
                             Swal.fire({
                                 title: 'Registrando cliente...',
@@ -5206,13 +5259,15 @@
                                     clienteSelect.value = resData.cliente.id;
                                     clienteSelect.dispatchEvent(new Event('change'));
                                 }
+                            } else if (resData.offline) {
+                                await registrarClienteRapidoOffline();
                             } else {
                                 showAlert('error', resData.error || 'Error al registrar cliente');
                             }
                         } catch (error) {
                             Swal.close();
-                            console.error('Error:', error);
-                            showAlert('error', 'Error de red al registrar cliente');
+                            console.warn('Error de red al registrar cliente, guardando offline:', error);
+                            await registrarClienteRapidoOffline();
                         }
                     }
                 });

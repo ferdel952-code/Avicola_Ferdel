@@ -479,6 +479,49 @@ async function procesarAbono() {
     const originalText = btn.innerHTML;
     btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Procesando...';
     btn.disabled = true;
+
+    const metodoNombre = metodoPagoSelect && metodoPagoSelect.selectedIndex >= 0
+        ? (metodoPagoSelect.options[metodoPagoSelect.selectedIndex].text || 'Pago').trim()
+        : 'Pago';
+
+    async function guardarAbonoEnColaOffline() {
+        if (!window.FerDelOffline) {
+            throw new Error('Módulo offline no disponible');
+        }
+        await window.FerDelOffline.queueOperation(
+            'abono',
+            {
+                id_cliente: clienteSeleccionado.id,
+                cliente_nombre: clienteSeleccionado.nombre,
+                monto_abono: monto,
+                id_metodo_pago: parseInt(idMetodoPagoRaw, 10),
+                metodo_pago_nombre: metodoNombre
+            },
+            `${clienteSeleccionado.nombre} — ${formatCurrency(monto)} (${metodoNombre})`
+        );
+
+        mostrarExito(`📦 <strong>Abono guardado sin conexión</strong><br>Cliente: ${clienteSeleccionado.nombre}<br>Monto: ${formatCurrency(monto)}<br>Método: ${metodoNombre}<br><small>Se enviará automáticamente al servidor cuando vuelva el internet.</small>`);
+
+        btn.innerHTML = originalText;
+        btn.disabled = false;
+
+        setTimeout(() => {
+            const modalElement = document.getElementById('modalAbono');
+            const modal = modalElement ? bootstrap.Modal.getInstance(modalElement) : null;
+            if (modal) modal.hide();
+        }, 1600);
+    }
+
+    if (!navigator.onLine) {
+        try {
+            await guardarAbonoEnColaOffline();
+        } catch (err) {
+            mostrarError('No se pudo guardar el abono offline: ' + err.message);
+            btn.innerHTML = originalText;
+            btn.disabled = false;
+        }
+        return;
+    }
     
     try {
         // Intentar enviar como número primero
@@ -514,12 +557,18 @@ async function procesarAbono() {
         // Verificar respuesta
         if (!response.ok) {
             let errorMsg = `Error ${response.status}`;
+            let isOffline503 = false;
             try {
                 const errorData = await response.json();
-                errorMsg = errorData.error || errorMsg;
+                errorMsg = errorData.error || errorData.message || errorMsg;
+                isOffline503 = Boolean(errorData.offline);
             } catch(e) {
                 const errorText = await response.text();
                 errorMsg = errorText.substring(0, 100);
+            }
+            if (isOffline503 || response.status === 502 || response.status === 503 || response.status === 504) {
+                await guardarAbonoEnColaOffline();
+                return;
             }
             throw new Error(errorMsg);
         }
@@ -565,6 +614,15 @@ async function procesarAbono() {
             btn.disabled = false;
         }
     } catch (error) {
+        const esErrorRed = !navigator.onLine || error instanceof TypeError || /Failed to fetch|NetworkError/i.test(error.message || '');
+        if (esErrorRed && window.FerDelOffline) {
+            try {
+                await guardarAbonoEnColaOffline();
+                return;
+            } catch (offlineErr) {
+                console.error('❌ Error guardando abono offline:', offlineErr);
+            }
+        }
         console.error('❌ Error en proceso de abono:', error);
         mostrarError('Error: ' + error.message);
         btn.innerHTML = originalText;
