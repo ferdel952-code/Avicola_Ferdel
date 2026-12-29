@@ -215,7 +215,7 @@ CREATE TABLE `asignacion_vendedores` (
   `ID_Vehiculo` int DEFAULT NULL,
   `Fecha_Asignacion` date NOT NULL,
   `Fecha_Finalizacion` date DEFAULT NULL,
-  `Estado` enum('Activa','Finalizada','Suspendida') DEFAULT 'Activa',
+  `Estado` enum('Cargada','Activa','Finalizada','Suspendida') DEFAULT 'Activa',
   `ID_Empresa` int NOT NULL,
   `ID_Usuario_Asigna` int DEFAULT NULL,
   `Fecha_Creacion` datetime DEFAULT CURRENT_TIMESTAMP,

@@ -28,7 +28,23 @@ def vendedor_inventario():
             asignacion = obtener_asignacion_activa(cursor, current_user.id)
             
             if not asignacion:
-                flash('No tienes una asignación activa para hoy', 'warning')
+                cursor.execute("""
+                    SELECT av.ID_Asignacion, r.Nombre_Ruta
+                    FROM asignacion_vendedores av
+                    LEFT JOIN rutas r ON av.ID_Ruta = r.ID_Ruta
+                    WHERE av.ID_Usuario = %s AND av.Estado = 'Cargada'
+                    ORDER BY av.ID_Asignacion DESC
+                    LIMIT 1
+                """, (current_user.id,))
+                cargada = cursor.fetchone()
+                if cargada:
+                    flash(
+                        f"Tienes la ruta {cargada.get('Nombre_Ruta') or ''} (#{cargada['ID_Asignacion']}) en estado CARGADA esperando inicio. "
+                        "Presiona 'Iniciar Ruta Cargada' en tu Dashboard o en Mis Rutas para activar tu inventario.",
+                        'info'
+                    )
+                else:
+                    flash('No tienes una asignación activa para hoy', 'warning')
                 return render_template('vendedor/inventario/inventario.html', 
                                      asignacion=None,
                                      inventario=[],

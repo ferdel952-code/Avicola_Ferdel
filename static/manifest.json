@@ -1,7 +1,9 @@
 {
+  "id": "/",
   "name": "Granja Avicola Ferdel",
   "short_name": "Ferdel",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
   "background_color": "#ffffff",
   "theme_color": "#2c5e2e",

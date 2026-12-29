@@ -48,7 +48,7 @@
                                     <i class="bi bi-person-badge"></i> Vendedor/Conductor *
                                 </label>
                                 <select class="form-select" id="id_usuario" name="id_usuario" required 
-                                        {{ 'disabled' if asignacion.Estado != 'Activa' }}>
+                                        {{ 'disabled' if asignacion.Estado not in ['Activa', 'Cargada'] }}>
                                     <option value="" disabled>Seleccionar vendedor/conductor</option>
                                     {% for vendedor in vendedores %}
                                     <option value="{{ vendedor.ID_Usuario }}" 
@@ -72,7 +72,7 @@
                                     <i class="bi bi-signpost-split"></i> Ruta *
                                 </label>
                                 <select class="form-select" id="id_ruta" name="id_ruta" required
-                                        {{ 'disabled' if asignacion.Estado != 'Activa' }}>
+                                        {{ 'disabled' if asignacion.Estado not in ['Activa', 'Cargada'] }}>
                                     <option value="" disabled>Seleccionar ruta</option>
                                     {% for ruta in rutas %}
                                     <option value="{{ ruta.ID_Ruta }}" 
@@ -92,7 +92,7 @@
                                     <i class="bi bi-truck"></i> Vehículo
                                 </label>
                                 <select class="form-select" id="id_vehiculo" name="id_vehiculo"
-                                        {{ 'disabled' if asignacion.Estado != 'Activa' }}>
+                                        {{ 'disabled' if asignacion.Estado not in ['Activa', 'Cargada'] }}>
                                     <option value="">Sin vehículo</option>
                                     {% for vehiculo in vehiculos %}
                                     <option value="{{ vehiculo.ID_Vehiculo }}" 
@@ -117,7 +117,7 @@
                                 </label>
                                 <input type="date" class="form-control" id="fecha_asignacion" 
                                        name="fecha_asignacion" value="{{ asignacion.Fecha_Asignacion }}" required
-                                       {{ 'readonly' if asignacion.Estado != 'Activa' }}>
+                                       {{ 'readonly' if asignacion.Estado not in ['Activa', 'Cargada'] }}>
                                 <div class="form-text">
                                     Fecha original: {{ asignacion.Fecha_Asignacion }}
                                 </div>
@@ -141,19 +141,22 @@
                                     <i class="bi bi-activity"></i> Estado de la Asignación
                                 </label>
                                 <select class="form-select" id="estado" name="estado">
+                                    <option value="Cargada" {{ 'selected' if asignacion.Estado == 'Cargada' }}>
+                                        Cargada (En espera de inicio)
+                                    </option>
                                     <option value="Activa" {{ 'selected' if asignacion.Estado == 'Activa' }}>
-                                        <i class="bi bi-play-circle"></i> Activa
+                                        Activa
                                     </option>
                                     <option value="Finalizada" {{ 'selected' if asignacion.Estado == 'Finalizada' }}>
-                                        <i class="bi bi-flag"></i> Finalizada
+                                        Finalizada
                                     </option>
                                     <option value="Suspendida" {{ 'selected' if asignacion.Estado == 'Suspendida' }}>
-                                        <i class="bi bi-pause-circle"></i> Suspendida
+                                        Suspendida
                                     </option>
                                 </select>
                                 <div class="form-text">
                                     Estado actual: 
-                                    <span class="badge bg-{% if asignacion.Estado == 'Activa' %}success{% elif asignacion.Estado == 'Finalizada' %}secondary{% else %}warning{% endif %}">
+                                    <span class="badge bg-{% if asignacion.Estado == 'Cargada' %}info text-dark{% elif asignacion.Estado == 'Activa' %}success{% elif asignacion.Estado == 'Finalizada' %}secondary{% else %}warning{% endif %}">
                                         {{ asignacion.Estado }}
                                     </span>
                                 </div>

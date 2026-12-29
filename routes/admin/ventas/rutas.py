@@ -13,6 +13,10 @@ from helpers.reclasificaciones import (
     anular_reclasificacion_ruta,
     listar_reclasificaciones_ruta,
 )
+from helpers.cargas_ruta_pendientes import (
+    aplicar_cargas_pendientes_a_asignacion,
+    obtener_resumen_cargas_pendientes_empresa,
+)
 from .. import admin_bp
 from ..utils import get_empresa_id
 
@@ -88,7 +92,7 @@ def admin_monitoreo_vendedores():
                 else:
                     fecha_consulta = date.today()
 
-                # Obtener asignación del vendedor (activa o finalizada en la fecha consultada)
+                # Obtener asignación del vendedor (activa, cargada en espera, o finalizada en la fecha consultada)
                 cursor.execute("""
                     SELECT av.ID_Asignacion, av.ID_Ruta, av.ID_Vehiculo,
                            r.Nombre_Ruta, r.Descripcion,
@@ -102,9 +106,11 @@ def admin_monitoreo_vendedores():
                       AND (
                         (av.Estado = 'Activa' AND DATE(av.Fecha_Asignacion) <= %s)
                         OR
+                        (av.Estado = 'Cargada')
+                        OR
                         (av.Estado = 'Finalizada' AND DATE(av.Fecha_Asignacion) <= %s AND DATE(COALESCE(av.Fecha_Finalizacion, av.Fecha_Asignacion)) >= %s)
                       )
-                    ORDER BY CASE WHEN av.Estado = 'Activa' THEN 0 ELSE 1 END,
+                    ORDER BY CASE WHEN av.Estado = 'Activa' THEN 0 WHEN av.Estado = 'Cargada' THEN 1 ELSE 2 END,
                              av.Fecha_Asignacion DESC, av.ID_Asignacion DESC
                     LIMIT 1
                 """, (vendedor_id, id_empresa, fecha_consulta, fecha_consulta, fecha_consulta))
@@ -681,7 +687,7 @@ def admin_asignacion_rutas():
                     SELECT 1 
                     FROM asignacion_vendedores av
                     WHERE av.ID_Usuario = u.ID_Usuario 
-                    AND av.Estado = 'Activa'
+                    AND av.Estado IN ('Activa', 'Cargada')
                     AND av.ID_Empresa = %s
                 )
                 ORDER BY u.NombreUsuario
@@ -689,14 +695,20 @@ def admin_asignacion_rutas():
             
             vendedores = cursor.fetchall()
             
-            # Obtener rutas activas
+            # Obtener rutas activas y sus cargas pendientes en espera
             cursor.execute("""
                 SELECT ID_Ruta, Nombre_Ruta
                 FROM rutas
                 WHERE ID_Empresa = %s AND Estado = 'Activa'
                 ORDER BY Nombre_Ruta
             """, (empresa_id,))
-            rutas = cursor.fetchall()
+            rutas = cursor.fetchall() or []
+            cargas_pendientes_rutas = obtener_resumen_cargas_pendientes_empresa(cursor, empresa_id)
+            pendientes_ruta_map = {c['ID_Ruta']: c for c in cargas_pendientes_rutas}
+            for r in rutas:
+                pend = pendientes_ruta_map.get(r['ID_Ruta'])
+                r['Cargas_Pendientes'] = int(pend['Cantidad_Cargas']) if pend else 0
+                r['Unidades_Pendientes'] = float(pend['Total_Unidades']) if pend else 0.0
             
             # Obtener vehículos disponibles
             cursor.execute("""
@@ -760,6 +772,7 @@ def admin_asignacion_rutas():
                 vehiculos=vehiculos,
                 asignadores=asignadores,
                 alertas_sin_liquidar=alertas_sin_liquidar,
+                cargas_pendientes_rutas=cargas_pendientes_rutas,
                 hoy=datetime.now().strftime('%Y-%m-%d')
             )
         
@@ -783,6 +796,9 @@ def crear_asignacion_ruta():
         fecha_asignacion = request.form.get('fecha_asignacion')
         hora_inicio = request.form.get('hora_inicio')
         hora_fin = request.form.get('hora_fin')
+        estado_inicial = (request.form.get('estado_inicial') or 'Activa').strip()
+        if estado_inicial not in ('Activa', 'Cargada'):
+            estado_inicial = 'Activa'
         id_asignador = current_user.id
 
         # Validaciones básicas
@@ -837,17 +853,18 @@ def crear_asignacion_ruta():
                 flash('La ruta seleccionada no es válida o está inactiva', 'danger')
                 return redirect(url_for('admin.admin_asignacion_rutas'))
 
-            # Verificar si el vendedor ya tiene CUALQUIER asignación activa (sin importar la fecha)
+            # Verificar si el vendedor ya tiene CUALQUIER asignación Activa o Cargada (sin importar la fecha)
             cursor.execute("""
-                SELECT ID_Asignacion
+                SELECT ID_Asignacion, Estado
                 FROM asignacion_vendedores
                 WHERE ID_Usuario = %s
-                  AND Estado = 'Activa'
+                  AND Estado IN ('Activa', 'Cargada')
                   AND ID_Empresa = %s
                 FOR UPDATE
             """, (id_vendedor, empresa_id))
-            if cursor.fetchone():
-                flash('El vendedor ya tiene una asignación activa pendiente de finalizar', 'danger')
+            asig_dup = cursor.fetchone()
+            if asig_dup:
+                flash(f"El vendedor ya tiene una asignación en estado {asig_dup['Estado']} pendiente de finalizar", 'danger')
                 return redirect(url_for('admin.admin_asignacion_rutas'))
 
             # Si se asignó vehículo, bloquear y verificar disponibilidad
@@ -875,25 +892,48 @@ def crear_asignacion_ruta():
                     flash('El vehículo seleccionado ya se encuentra asignado a una ruta activa', 'danger')
                     return redirect(url_for('admin.admin_asignacion_rutas'))
 
+            # En estado 'Cargada' no se fija hora de inicio/fin ni se marca el vehículo 'En Ruta' aún
+            if estado_inicial == 'Cargada':
+                hora_inicio = None
+                hora_fin = None
+
             # Crear la asignación
             cursor.execute("""
                 INSERT INTO asignacion_vendedores
                 (ID_Usuario, ID_Ruta, ID_Vehiculo, Fecha_Asignacion,
                  Estado, ID_Empresa, ID_Usuario_Asigna, Hora_Inicio, Hora_Fin)
-                VALUES (%s, %s, %s, %s, 'Activa', %s, %s, %s, %s)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
             """, (id_vendedor, id_ruta, id_vehiculo,
-                  fecha_asignacion, empresa_id, id_asignador,
+                  fecha_asignacion, estado_inicial, empresa_id, id_asignador,
                   hora_inicio, hora_fin))
+            nueva_asig_id = cursor.lastrowid
 
-            # Si se asignó vehículo, cambiar su estado
-            if id_vehiculo is not None:
+            # Si es Activa y se asignó vehículo, cambiar su estado a En Ruta
+            if estado_inicial == 'Activa' and id_vehiculo is not None:
                 cursor.execute("""
                     UPDATE vehiculos
                     SET Estado = 'En Ruta'
                     WHERE ID_Vehiculo = %s AND ID_Empresa = %s
                 """, (id_vehiculo, empresa_id))
 
-        flash('Asignación creada exitosamente', 'success')
+            # Si nace Activa, heredar automáticamente cualquier pre-carga pendiente de esa ruta
+            res_precarga = {'cargas_aplicadas': 0, 'total_items': 0, 'total_unidades': 0.0}
+            if estado_inicial == 'Activa':
+                res_precarga = aplicar_cargas_pendientes_a_asignacion(
+                    cursor, nueva_asig_id, id_ruta, id_asignador, empresa_id
+                )
+
+        if estado_inicial == 'Cargada':
+            flash('Asignación creada en estado Cargada (en espera de carga/inicio por el vendedor)', 'success')
+        elif res_precarga['cargas_aplicadas'] > 0:
+            flash(
+                f"Asignación creada exitosamente. Se heredaron automáticamente "
+                f"{res_precarga['cargas_aplicadas']} pre-carga(s) pendiente(s) de la ruta "
+                f"({res_precarga['total_items']} producto(s), {res_precarga['total_unidades']:.2f} uds) al inventario del vendedor.",
+                'success'
+            )
+        else:
+            flash('Asignación creada exitosamente', 'success')
 
     except Exception:
         logger.exception("Error al crear asignación de ruta")
@@ -993,7 +1033,7 @@ def editar_asignacion_ruta(id):
                         SELECT 1 
                         FROM asignacion_vendedores av
                         WHERE av.ID_Usuario = u.ID_Usuario 
-                        AND av.Estado = 'Activa'
+                        AND av.Estado IN ('Activa', 'Cargada')
                         AND av.ID_Empresa = %s
                     )
                     OR u.ID_Usuario = %s
@@ -1037,7 +1077,7 @@ def actualizar_asignacion_ruta(id):
             flash('Los campos ruta, fecha y estado son requeridos', 'danger')
             return redirect(url_for('admin.editar_asignacion_ruta', id=id))
 
-        if estado not in ('Activa', 'Finalizada', 'Suspendida'):
+        if estado not in ('Cargada', 'Activa', 'Finalizada', 'Suspendida'):
             flash('Estado de asignación inválido', 'danger')
             return redirect(url_for('admin.editar_asignacion_ruta', id=id))
 
@@ -1088,19 +1128,19 @@ def actualizar_asignacion_ruta(id):
                 flash('La ruta seleccionada no es válida o está inactiva', 'danger')
                 return redirect(url_for('admin.editar_asignacion_ruta', id=id))
 
-            # Si se reactiva una asignación suspendida, validar que el vendedor no tenga otra activa
-            if estado == 'Activa' and asignacion_actual['Estado'] != 'Activa':
+            # Si se activa o pasa a Cargada una asignación suspendida, validar que el vendedor no tenga otra Activa/Cargada
+            if estado in ('Activa', 'Cargada') and asignacion_actual['Estado'] not in ('Activa', 'Cargada'):
                 cursor.execute("""
                     SELECT ID_Asignacion
                     FROM asignacion_vendedores
                     WHERE ID_Usuario = %s
-                      AND Estado = 'Activa'
+                      AND Estado IN ('Activa', 'Cargada')
                       AND ID_Empresa = %s
                       AND ID_Asignacion != %s
                     LIMIT 1
                 """, (asignacion_actual['ID_Usuario'], empresa_id, id))
                 if cursor.fetchone():
-                    flash('El vendedor ya tiene otra asignación activa en este momento', 'danger')
+                    flash('El vendedor ya tiene otra asignación activa o cargada en este momento', 'danger')
                     return redirect(url_for('admin.editar_asignacion_ruta', id=id))
 
             vehiculo_actual = int(asignacion_actual['ID_Vehiculo']) if asignacion_actual['ID_Vehiculo'] is not None else None
@@ -1150,8 +1190,8 @@ def actualizar_asignacion_ruta(id):
             """, (id_ruta, nuevo_vehiculo, fecha_asignacion,
                   fecha_fin_val, estado, hora_inicio, hora_fin, id, empresa_id))
 
-            if estado == 'Suspendida':
-                # Al suspender, liberar vehículo actual (y nuevo si coincide) si ninguna otra asignación activa lo usa
+            if estado in ('Suspendida', 'Cargada'):
+                # Al suspender o volver a Cargada, liberar vehículo actual si ninguna otra asignación activa lo usa
                 if vehiculo_actual is not None:
                     _liberar_vehiculo_si_libre(cursor, vehiculo_actual, empresa_id, excluir_asignacion_id=id)
             else:
@@ -1164,6 +1204,10 @@ def actualizar_asignacion_ruta(id):
                         SET Estado = 'En Ruta'
                         WHERE ID_Vehiculo = %s AND ID_Empresa = %s
                     """, (nuevo_vehiculo, empresa_id))
+                if asignacion_actual['Estado'] != 'Activa':
+                    aplicar_cargas_pendientes_a_asignacion(
+                        cursor, id, id_ruta, current_user.id, empresa_id
+                    )
 
         flash('Asignación actualizada exitosamente', 'success')
 
@@ -1294,6 +1338,17 @@ def eliminar_asignacion_ruta(id):
                 flash('No se puede eliminar una asignación activa', 'danger')
                 return redirect(url_for('admin.admin_asignacion_rutas'))
 
+            if asignacion['Estado'] == 'Cargada':
+                cursor.execute("""
+                    SELECT COALESCE(SUM(Cantidad), 0) AS stock_cargado
+                    FROM inventario_ruta
+                    WHERE ID_Asignacion = %s AND Cantidad > 0
+                """, (id,))
+                inv_row = cursor.fetchone() or {}
+                if float(inv_row.get('stock_cargado') or 0) > 0:
+                    flash('No se puede eliminar una asignación Cargada mientras tenga inventario asignado en ruta. Anule o devuelva la carga primero.', 'danger')
+                    return redirect(url_for('admin.admin_asignacion_rutas'))
+
             # Eliminar la asignación
             cursor.execute("""
                 DELETE FROM asignacion_vendedores
@@ -1340,7 +1395,7 @@ def api_disponibilidad_asignaciones():
                       SELECT 1
                       FROM asignacion_vendedores av
                       WHERE av.ID_Usuario = u.ID_Usuario
-                        AND av.Estado = 'Activa'
+                        AND av.Estado IN ('Activa', 'Cargada')
                         AND av.ID_Empresa = %s
                   )
                 ORDER BY u.NombreUsuario

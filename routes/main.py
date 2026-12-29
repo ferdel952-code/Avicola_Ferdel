@@ -103,12 +103,21 @@ def serve_sw():
     response.headers['Pragma'] = 'no-cache'
     response.headers['Expires'] = '0'
     response.headers['Content-Type'] = 'application/javascript'
+    response.headers['Service-Worker-Allowed'] = '/'
     return response
 
 
 @main_bp.route('/manifest.json')
 def serve_manifest():
     return send_from_directory(current_app.static_folder, 'manifest.json')
+
+
+@main_bp.route('/offline')
+def offline_page():
+    """Página pública autocontenida de respaldo offline para la PWA"""
+    response = current_app.make_response(render_template('offline.html'))
+    response.headers['Cache-Control'] = 'no-cache'
+    return response
 
 
 @main_bp.route('/test-403')

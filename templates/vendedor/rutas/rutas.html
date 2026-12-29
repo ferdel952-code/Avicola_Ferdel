@@ -25,6 +25,10 @@
                     <button type="button" class="btn btn-outline-primary btn-sm estado-filtro active" data-estado="todos">
                         Todas <span class="badge bg-primary ms-1">{{ asignaciones|length }}</span>
                     </button>
+                    {% set cargadas = asignaciones|selectattr('Estado', 'equalto', 'Cargada')|list %}
+                    <button type="button" class="btn btn-outline-info btn-sm estado-filtro" data-estado="Cargada">
+                        Cargadas <span class="badge bg-info text-dark ms-1">{{ cargadas|length }}</span>
+                    </button>
                     {% set activas = asignaciones|selectattr('Estado', 'equalto', 'Activa')|list %}
                     <button type="button" class="btn btn-outline-success btn-sm estado-filtro" data-estado="Activa">
                         Activas <span class="badge bg-success ms-1">{{ activas|length }}</span>
@@ -46,9 +50,10 @@
     <div class="row" id="lista-rutas">
         {% for asignacion in asignaciones %}
         <div class="col-12 mb-4 ruta-item" data-estado="{{ asignacion.Estado }}">
-            <div class="card h-100 shadow-sm border-{{ 'success' if asignacion.Estado == 'Activa' else 'secondary' if asignacion.Estado == 'Finalizada' else 'warning' }}">
+            <div class="card h-100 shadow-sm border-{{ 'info' if asignacion.Estado == 'Cargada' else 'success' if asignacion.Estado == 'Activa' else 'secondary' if asignacion.Estado == 'Finalizada' else 'warning' }}">
                 <div class="card-header d-flex justify-content-between align-items-center py-3 
-                    {% if asignacion.Estado == 'Activa' %}bg-success text-white
+                    {% if asignacion.Estado == 'Cargada' %}bg-info text-dark
+                    {% elif asignacion.Estado == 'Activa' %}bg-success text-white
                     {% elif asignacion.Estado == 'Finalizada' %}bg-secondary text-white
                     {% else %}bg-warning text-dark{% endif %}">
                     <div class="d-flex align-items-center">
@@ -137,7 +142,11 @@
                                         <div class="list-group-item d-flex justify-content-between px-0 py-2">
                                             <span class="fw-medium">Estado:</span>
                                             <span>
-                                                {% if asignacion.Estado == 'Activa' %}
+                                                {% if asignacion.Estado == 'Cargada' %}
+                                                <span class="badge bg-info text-dark">
+                                                    <i class="bi bi-box-seam"></i> Cargada (En espera)
+                                                </span>
+                                                {% elif asignacion.Estado == 'Activa' %}
                                                 <span class="badge bg-success">
                                                     <i class="bi bi-play-circle"></i> Activa
                                                 </span>
@@ -174,7 +183,12 @@
                                 </div>
                                 
                                 <div>
-                                    {% if asignacion.Estado == 'Activa' %}
+                                    {% if asignacion.Estado == 'Cargada' %}
+                                        <button type="button" class="btn btn-success btn-sm" data-bs-toggle="modal" 
+                                                data-bs-target="#iniciarModal{{ asignacion.ID_Asignacion }}">
+                                            <i class="bi bi-play-circle"></i> Iniciar Ruta Cargada
+                                        </button>
+                                    {% elif asignacion.Estado == 'Activa' %}
                                         <!-- Si no tiene hora inicio: mostrar botón iniciar -->
                                         {% if not asignacion.Hora_Inicio_str %}
                                         <button type="button" class="btn btn-success btn-sm" data-bs-toggle="modal" 
@@ -216,7 +230,7 @@
 
 <!-- Modal para iniciar ruta -->
 {% for asignacion in asignaciones %}
-{% if asignacion.Estado == 'Activa' and not asignacion.Hora_Inicio_str %}
+{% if asignacion.Estado == 'Cargada' or (asignacion.Estado == 'Activa' and not asignacion.Hora_Inicio_str) %}
 <div class="modal fade" id="iniciarModal{{ asignacion.ID_Asignacion }}" tabindex="-1">
     <div class="modal-dialog">
         <div class="modal-content">

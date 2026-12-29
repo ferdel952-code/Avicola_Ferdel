@@ -58,6 +58,37 @@
     </div>
     {% endif %}
 
+    {% if cargas_pendientes_rutas %}
+    <div class="row mb-4">
+        <div class="col-12">
+            <div class="card border-0 shadow-sm" style="border-radius: 16px; border: 1px solid rgba(255, 193, 7, 0.35) !important;">
+                <div class="card-header bg-warning bg-opacity-10 border-0 pt-3 pb-2 px-4 d-flex align-items-center gap-2" style="border-top-left-radius: 16px; border-top-right-radius: 16px;">
+                    <i class="bi bi-box-seam-fill text-warning fs-5"></i>
+                    <strong class="text-dark">Rutas con Pre-carga de Bodega en Espera de Asignación</strong>
+                    <span class="badge bg-warning text-dark ms-auto">{{ cargas_pendientes_rutas|length }}</span>
+                </div>
+                <div class="card-body px-4 py-3">
+                    <div class="row g-2">
+                        {% for cp in cargas_pendientes_rutas %}
+                        <div class="col-md-4">
+                            <div class="alert alert-warning border-0 shadow-sm p-3 mb-0" style="border-radius: 12px; background-color: rgba(255, 193, 7, 0.08);">
+                                <div class="d-flex justify-content-between align-items-center">
+                                    <strong class="text-dark">{{ cp.Nombre_Ruta }}</strong>
+                                    <span class="badge bg-warning text-dark">{{ "%.2f"|format(cp.Total_Unidades|float) }} uds</span>
+                                </div>
+                                <small class="text-muted d-block mt-1">
+                                    {{ cp.Cantidad_Cargas }} pre-carga(s) ({{ cp.Documentos or 'Pendiente' }}). Se heredará automáticamente al iniciar asignación en esta ruta.
+                                </small>
+                            </div>
+                        </div>
+                        {% endfor %}
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    {% endif %}
+
     <!-- Botones y contadores -->
     <div class="card-premium-section mb-4">
         <div class="card-premium-header py-3">
@@ -128,7 +159,10 @@
                                 <select class="form-select form-select-premium" id="id_ruta" name="id_ruta" required>
                                     <option value="" selected disabled>-- Seleccione una ruta --</option>
                                     {% for ruta in rutas %}
-                                    <option value="{{ ruta.ID_Ruta }}">{{ ruta.Nombre_Ruta }}</option>
+                                    <option value="{{ ruta.ID_Ruta }}">
+                                        {{ ruta.Nombre_Ruta }}
+                                        {%- if ruta.Cargas_Pendientes %} — 📦 {{ ruta.Cargas_Pendientes }} pre-carga(s) en espera ({{ "%.2f"|format(ruta.Unidades_Pendientes) }} uds){% endif -%}
+                                    </option>
                                     {% endfor %}
                                 </select>
                                 <div class="form-text small mt-1">
@@ -193,6 +227,20 @@
                                     name="hora_fin">
                                 <div class="form-text small mt-1">
                                     <i class="bi bi-info-circle me-1"></i>Hora prevista para finalizar la ruta
+                                </div>
+                            </div>
+
+                            <!-- Estado Inicial -->
+                            <div class="col-md-12">
+                                <label for="estado_inicial" class="form-label-premium fw-bold mb-1">
+                                    <i class="bi bi-activity text-primary me-1"></i>Estado Inicial
+                                </label>
+                                <select class="form-select form-select-premium" id="estado_inicial" name="estado_inicial">
+                                    <option value="Activa" selected>Activa (Vendedor puede operar de inmediato)</option>
+                                    <option value="Cargada">Cargada (En espera de que el vendedor inicie la ruta)</option>
+                                </select>
+                                <div class="form-text small mt-1">
+                                    <i class="bi bi-info-circle me-1"></i>Use <strong>Cargada</strong> para preparar la carga en bodega sin habilitar ventas hasta que el vendedor inicie la jornada.
                                 </div>
                             </div>
 
@@ -333,7 +381,11 @@
                             <span class="fw-bold">{{ asignacion.Asignado_Por or 'Sistema' }}</span>
                         </td>
                         <td>
-                            {% if asignacion.Estado_Asignacion == 'Activa' %}
+                            {% if asignacion.Estado_Asignacion == 'Cargada' %}
+                            <span class="badge bg-info text-dark">
+                                <i class="bi bi-box-seam"></i> Cargada (En espera)
+                            </span>
+                            {% elif asignacion.Estado_Asignacion == 'Activa' %}
                             <span class="badge bg-success">
                                 <i class="bi bi-play-circle"></i> Activa
                             </span>
@@ -388,8 +440,8 @@
                                     </button>
                                 </form>
 
-                                {% elif asignacion.Estado_Asignacion == 'Suspendida' %}
-                                <!-- Para asignaciones suspendidas, solo mostrar editar -->
+                                {% elif asignacion.Estado_Asignacion in ['Suspendida', 'Cargada'] %}
+                                <!-- Para asignaciones cargadas o suspendidas, mostrar editar -->
                                 <a href="{{ url_for('admin.editar_asignacion_ruta', id=asignacion.ID_Asignacion) }}"
                                     class="btn btn-outline-warning me-1" title="Editar Asignación">
                                     <i class="bi bi-pencil"></i>
@@ -397,7 +449,7 @@
                                 {% endif %}
 
                                 <!-- Botón Eliminar (solo para estados no activos) -->
-                                {% if asignacion.Estado_Asignacion in ['Finalizada', 'Suspendida'] %}
+                                {% if asignacion.Estado_Asignacion in ['Finalizada', 'Suspendida', 'Cargada'] %}
                                 <button type="button" class="btn btn-outline-danger btn-eliminar-asignacion"
                                     data-asignacion-id="{{ asignacion.ID_Asignacion }}"
                                     data-vendedor="{{ asignacion.Vendedor }}" data-ruta="{{ asignacion.Nombre_Ruta }}"
@@ -426,9 +478,13 @@
             </div>
             <div>
                 <small>
+                    {% set cargadas = asignaciones|selectattr('Estado_Asignacion', 'equalto', 'Cargada')|list %}
                     {% set activas = asignaciones|selectattr('Estado_Asignacion', 'equalto', 'Activa')|list %}
                     {% set finalizadas = asignaciones|selectattr('Estado_Asignacion', 'equalto', 'Finalizada')|list %}
                     {% set suspendidas = asignaciones|selectattr('Estado_Asignacion', 'equalto', 'Suspendida')|list %}
+                    {% if cargadas %}
+                    <span class="badge bg-info text-dark me-2">{{ cargadas|length }} Cargadas</span>
+                    {% endif %}
                     <span class="badge bg-success me-2">{{ activas|length }} Activas</span>
                     <span class="badge bg-secondary me-2">{{ finalizadas|length }} Finalizadas</span>
                     <span class="badge bg-warning">{{ suspendidas|length }} Suspendidas</span>
@@ -838,8 +894,10 @@
 
             // Establecer color del badge según el estado
             var badge = $('#detalle_estado_badge');
-            badge.removeClass('bg-success bg-secondary bg-warning');
-            if (estado === 'Activa') {
+            badge.removeClass('bg-info text-dark bg-success bg-secondary bg-warning');
+            if (estado === 'Cargada') {
+                badge.addClass('bg-info text-dark');
+            } else if (estado === 'Activa') {
                 badge.addClass('bg-success');
             } else if (estado === 'Finalizada') {
                 badge.addClass('bg-secondary');

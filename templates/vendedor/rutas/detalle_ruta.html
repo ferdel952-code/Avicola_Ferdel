@@ -35,7 +35,9 @@
                         <tr>
                             <th>Estado:</th>
                             <td>
-                                {% if asignacion.Estado == 'Activa' %}
+                                {% if asignacion.Estado == 'Cargada' %}
+                                <span class="badge bg-info text-dark">Cargada (En espera de inicio)</span>
+                                {% elif asignacion.Estado == 'Activa' %}
                                 <span class="badge bg-success">Activa</span>
                                 {% elif asignacion.Estado == 'Finalizada' %}
                                 <span class="badge bg-secondary">Finalizada</span>
@@ -105,7 +107,13 @@
                 <i class="bi bi-arrow-left"></i> Volver a mis rutas
             </a>
             
-            {% if asignacion.Estado == 'Activa' %}
+            {% if asignacion.Estado == 'Cargada' %}
+            <form method="POST" action="{{ url_for('vendedor.vendedor_iniciar_ruta', id=asignacion.ID_Asignacion) }}" class="d-inline">
+                <button type="submit" class="btn btn-success">
+                    <i class="bi bi-play-circle"></i> Iniciar Ruta Cargada
+                </button>
+            </form>
+            {% elif asignacion.Estado == 'Activa' %}
                 {% if not asignacion.Hora_Inicio_str %}
                 <button type="button" class="btn btn-success" data-bs-toggle="modal" 
                         data-bs-target="#iniciarModal">

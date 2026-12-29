@@ -4,54 +4,302 @@
 
 {% block extra_css %}
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+<style>
+    .carga-compact .form-label-premium {
+        font-size: 0.78rem;
+        margin-bottom: 0.25rem;
+    }
+    .carga-compact .form-control-premium,
+    .carga-compact .form-select-premium {
+        padding: 0.44rem 0.68rem;
+        font-size: 0.88rem;
+    }
+    .carga-qty-input {
+        font-size: 0.95rem !important;
+        font-weight: 700;
+        padding: 0.36rem 0.45rem !important;
+    }
+    .carga-table th {
+        font-size: 0.76rem;
+        text-transform: uppercase;
+        letter-spacing: 0.02em;
+        padding: 0.55rem 0.65rem;
+    }
+    .carga-table td {
+        padding: 0.5rem 0.65rem;
+        vertical-align: middle;
+    }
+
+    /* Layout inteligente:
+       - Escritorio (>= 992px): 2 columnas (Datos + Tabla a la izquierda, Stock + En Espera a la derecha)
+       - Móvil (< 992px): Flujo natural tipo app (1. Datos -> 2. Catálogo POS -> 3. Productos a Cargar -> 4. En Espera) */
+    .carga-grid {
+        display: flex;
+        flex-direction: column;
+        gap: 0.75rem;
+    }
+    .area-datos     { order: 1; }
+    .area-stock     { order: 2; }
+    .area-productos { order: 3; }
+    .area-espera    { order: 4; }
+
+    @media (min-width: 992px) {
+        .carga-grid {
+            display: grid;
+            grid-template-columns: minmax(0, 1.9fr) minmax(320px, 1fr);
+            grid-template-rows: auto auto 1fr;
+            grid-template-areas:
+                "datos stock"
+                "productos stock"
+                "productos espera";
+            gap: 0.75rem;
+            align-items: start;
+        }
+        .area-datos     { grid-area: datos; order: unset; }
+        .area-stock     { grid-area: stock; order: unset; }
+        .area-productos { grid-area: productos; order: unset; }
+        .area-espera    { grid-area: espera; order: unset; }
+    }
+
+    /* Tarjetas táctiles POS (inspiradas en Nueva Venta de Vendedor) */
+    .stock-grid-scroll {
+        max-height: 520px;
+        overflow-y: auto;
+        overflow-x: hidden;
+        padding-right: 2px;
+    }
+    .pos-carga-card {
+        position: relative;
+        background: #ffffff;
+        border: 1px solid #e2e8f0;
+        border-radius: 12px;
+        cursor: pointer;
+        transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease, background-color 0.16s ease;
+        overflow: hidden;
+    }
+    .pos-carga-card::before {
+        content: '';
+        position: absolute;
+        top: 0;
+        left: 0;
+        right: 0;
+        height: 3px;
+        background: #f59e0b;
+        opacity: 0.85;
+    }
+    .pos-carga-card.agregado {
+        border-color: #10b981;
+        background: #f0fdf4;
+    }
+    .pos-carga-card.agregado::before {
+        background: #10b981;
+    }
+    .pos-carga-card:hover {
+        transform: translateY(-1px);
+        box-shadow: 0 6px 14px rgba(15, 23, 42, 0.08);
+        border-color: #cbd5e1;
+    }
+    .pos-carga-card:active {
+        transform: scale(0.97);
+    }
+    .pos-carga-title {
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+        line-height: 1.25;
+        font-weight: 600;
+        color: #1e293b;
+        font-size: 0.84rem;
+    }
+    .pos-carga-stock-pill {
+        font-size: 0.72rem;
+        font-weight: 700;
+        padding: 0.22rem 0.5rem;
+        border-radius: 999px;
+    }
+
+    /* Ajustes específicos de móvil tipo App Nativa (patrón Vendedor) */
+    @media (max-width: 991.98px) {
+        .carga-compact {
+            padding-bottom: 88px !important; /* Espacio para barra flotante fija */
+        }
+        .stock-grid-scroll {
+            max-height: 340px;
+        }
+    }
+
+    .producto-carga-movil {
+        border: 1px solid #dbe4ee;
+        border-radius: 12px;
+        box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+        overflow: hidden;
+        background: #ffffff;
+    }
+    .producto-carga-movil > .card-header {
+        background: #f8fafc;
+        border-bottom: 1px solid #e2e8f0;
+        padding: 0.55rem 0.85rem;
+    }
+    .producto-carga-movil .form-control {
+        min-height: 44px;
+        font-size: 17px !important;
+        font-weight: 700;
+    }
+    .producto-carga-movil .producto-resumen-bar {
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+        border-radius: 8px;
+        padding: 0.5rem 0.75rem;
+    }
+
+    @media (max-width: 767.98px) {
+        .carga-compact {
+            padding-left: 0.45rem !important;
+            padding-right: 0.45rem !important;
+        }
+        .carga-compact .form-control-premium,
+        .carga-compact .form-select-premium {
+            font-size: 16px !important; /* Evita auto-zoom en iOS */
+            min-height: 42px;
+        }
+        .pos-carga-card {
+            box-shadow: 0 2px 6px rgba(15, 23, 42, 0.06);
+        }
+    }
+</style>
 {% endblock %}
 
 {% block content %}
-<div class="container-fluid py-3">
+<div class="container-fluid py-2 px-2 px-md-3 carga-compact">
 
-    <!-- Encabezado -->
-    <div class="movimiento-header d-flex flex-wrap justify-content-between align-items-center gap-3">
-        <div>
-            <h3 class="fw-bold text-slate-800 mb-1">
-                <i class="fas fa-shipping-fast text-warning me-2"></i>Nueva Carga Directa a Ruta
-            </h3>
-            <p class="text-muted small mb-0">Registre salidas de bodega e incremente el inventario de un vendedor/ruta activo</p>
-        </div>
-        <div>
-            <a href="{{ url_for('bodega.bodega_historial_movimientos') }}" class="btn btn-outline-secondary btn-sm px-3 py-2 rounded-3">
-                <i class="fas fa-arrow-left me-1"></i> Volver al Historial
+    <!-- ============================================ -->
+    <!-- HEADER MÓVIL APP NATIVA (estilo Vendedor)    -->
+    <!-- ============================================ -->
+    <div class="d-flex d-md-none align-items-center justify-content-between mb-2 pb-2 border-bottom">
+        <div class="d-flex align-items-center gap-2 min-w-0">
+            <a href="{{ url_for('bodega.bodega_historial_movimientos') }}"
+               class="btn btn-light border btn-sm rounded-circle d-flex align-items-center justify-content-center shadow-sm flex-shrink-0"
+               style="width: 36px; height: 36px;" title="Volver">
+                <i class="fas fa-arrow-left"></i>
             </a>
+            <div class="min-w-0">
+                <h5 class="mb-0 fw-bold lh-1 text-dark text-truncate">Nueva Carga a Ruta</h5>
+                <span class="badge bg-warning-subtle text-dark border border-warning-subtle py-0 px-2 mt-1" id="header-badge-modo" style="font-size: 0.7rem;">
+                    <i class="fas fa-hourglass-half me-1"></i>Pre-carga en espera
+                </span>
+            </div>
+        </div>
+        <a href="{{ url_for('bodega.bodega_historial_movimientos') }}" class="btn btn-outline-secondary btn-sm rounded-pill px-2.5 py-1 flex-shrink-0" style="font-size: 0.75rem;">
+            Cancelar
+        </a>
+    </div>
+
+    <!-- ============================================ -->
+    <!-- HEADER DESKTOP / TABLET                      -->
+    <!-- ============================================ -->
+    <div class="movimiento-header d-none d-md-flex flex-wrap justify-content-between align-items-center gap-2 py-2 px-3 mb-2">
+        <div class="d-flex align-items-center flex-wrap gap-2">
+            <h4 class="fw-bold text-slate-800 mb-0">
+                <i class="fas fa-shipping-fast text-warning me-2"></i>Nueva Carga Directa a Ruta
+            </h4>
+            <span class="text-muted small">· Pre-carga en espera sin vendedor o recarga a asignación activa</span>
+        </div>
+        <a href="{{ url_for('bodega.bodega_historial_movimientos') }}" class="btn btn-outline-secondary btn-sm px-3 py-1 rounded-3">
+            <i class="fas fa-arrow-left me-1"></i> Historial
+        </a>
+    </div>
+
+    <!-- ============================================ -->
+    <!-- BARRA KPI RÁPIDA EN MÓVIL (estilo Vendedor)  -->
+    <!-- ============================================ -->
+    <div class="d-block d-md-none mb-2">
+        <div class="card border-0 shadow-sm bg-white rounded-3 p-2 border-start border-warning border-4">
+            <div class="row g-1 text-center align-items-center" style="font-size: 0.75rem;">
+                <div class="col-3 border-end">
+                    <span class="text-muted d-block" style="font-size: 0.62rem; letter-spacing: 0.3px;">MODO</span>
+                    <span class="badge bg-warning-subtle text-dark border border-warning-subtle px-1 py-0.5 fw-bold" id="kpi_modo_badge">Pre-carga</span>
+                </div>
+                <div class="col-4 border-end">
+                    <span class="text-muted d-block" style="font-size: 0.62rem; letter-spacing: 0.3px;">DESTINO</span>
+                    <strong class="text-dark d-block text-truncate px-1 fw-bold" id="kpi_destino_nombre" style="font-size: 0.76rem;">Sin elegir</strong>
+                </div>
+                <div class="col-2 border-end">
+                    <span class="text-muted d-block" style="font-size: 0.62rem; letter-spacing: 0.3px;">ÍTEMS</span>
+                    <strong class="text-primary d-block fw-bold" id="kpi_items_count" style="font-size: 0.84rem;">0</strong>
+                </div>
+                <div class="col-3">
+                    <span class="text-muted d-block" style="font-size: 0.62rem; letter-spacing: 0.3px;">TOTAL</span>
+                    <strong class="text-success d-block fw-bold text-truncate" id="kpi_total_unidades" style="font-size: 0.8rem;">0.00</strong>
+                </div>
+            </div>
         </div>
     </div>
 
-    <div class="row g-3">
-        <!-- Columna Formulario Principal -->
-        <div class="col-12 col-lg-8">
-            <div class="card-premium-form">
-                <div class="card-premium-header">
-                    <i class="fas fa-info-circle text-primary me-2"></i>Información del Despacho
-                </div>
-                <div class="card-body p-4">
-                    <form id="formCargaRuta" method="POST" action="{{ url_for('bodega.bodega_procesar_carga_ruta') }}" data-no-prevent-double="true">
-                        <div class="row g-3">
-                            <div class="col-12 col-md-6">
-                                <label class="form-label-premium required-star">Fecha de Carga</label>
-                                <input type="date" name="fecha" class="form-control form-control-premium" 
+    <!-- FORMULARIO UNIFICADO CON GRID ADAPTATIVO -->
+    <form id="formCargaRuta" method="POST" action="{{ url_for('bodega.bodega_procesar_carga_ruta') }}" data-no-prevent-double="true">
+        {% set modo_inicial = 'ruta_pendiente' %}
+        <input type="hidden" name="modo_destino" id="modo-destino-input" value="{{ modo_inicial }}">
+        <input type="hidden" name="productos" id="productos-json" value="[]" required>
+
+        <div class="carga-grid">
+
+            <!-- ============================================ -->
+            <!-- BLOQUE 1: DATOS DEL DESPACHO                 -->
+            <!-- ============================================ -->
+            <div class="area-datos">
+                <div class="card-premium-form mb-0 shadow-sm">
+                    <div class="card-premium-header py-2 px-3 d-flex justify-content-between align-items-center">
+                        <span class="fw-bold">
+                            <i class="fas fa-clipboard-list text-primary me-1"></i>1. Datos del Despacho
+                        </span>
+                        <span class="badge bg-light text-muted border d-none d-sm-inline small">{{ fecha_actual }}</span>
+                    </div>
+                    <div class="card-body p-3">
+                        <!-- Selector de Modalidad (botones grandes táctiles estilo Contado/Crédito de Vendedor) -->
+                        <div class="row g-2 mb-2">
+                            <div class="col-6">
+                                <input type="radio" class="btn-check" name="modo_radio" id="modo-ruta-pendiente"
+                                       value="ruta_pendiente" checked autocomplete="off">
+                                <label class="btn btn-outline-warning text-dark w-100 py-2 px-2 d-flex align-items-center justify-content-center gap-1 fw-bold rounded-3 shadow-sm"
+                                       for="modo-ruta-pendiente" style="font-size: 0.84rem;">
+                                    <i class="fas fa-truck-loading"></i>
+                                    <span>Pre-cargar Ruta</span>
+                                    {% if cargas_pendientes_resumen %}
+                                    <span class="badge bg-warning text-dark">{{ cargas_pendientes_resumen|length }}</span>
+                                    {% endif %}
+                                </label>
+                            </div>
+                            <div class="col-6">
+                                <input type="radio" class="btn-check" name="modo_radio" id="modo-asignacion"
+                                       value="asignacion" autocomplete="off">
+                                <label class="btn btn-outline-primary w-100 py-2 px-2 d-flex align-items-center justify-content-center gap-1 fw-bold rounded-3 shadow-sm"
+                                       for="modo-asignacion" style="font-size: 0.84rem;">
+                                    <i class="fas fa-route"></i>
+                                    <span>Ruta Activa</span>
+                                    <span class="badge bg-primary-subtle text-primary">{{ asignaciones|length }}</span>
+                                </label>
+                            </div>
+                        </div>
+
+                        <div id="banner-modo-cargada" class="alert alert-warning border-0 rounded-3 small py-1.5 px-2.5 mb-2">
+                            <i class="fas fa-hourglass-half me-1"></i>
+                            <strong>Sin vendedor aún:</strong> El stock queda en espera en la ruta y se heredará automáticamente cuando el vendedor inicie asignación.
+                        </div>
+
+                        <!-- Campos principales compactos en 1 fila en desktop / apilados táctiles en móvil -->
+                        <div class="row g-2 align-items-end">
+                            <div class="col-6 col-md-3">
+                                <label class="form-label-premium required-star">Fecha</label>
+                                <input type="date" name="fecha" class="form-control form-control-premium"
                                        value="{{ fecha_actual }}" required>
                             </div>
-                            
-                            <div class="col-12 col-md-6">
-                                <label class="form-label-premium">Tipo de Carga</label>
-                                <select class="form-select form-select-premium" disabled>
-                                    <option selected>Carga Directa a Ruta (TS + Entrada Carga)</option>
-                                </select>
-                            </div>
-                            
-                            <div class="col-12 col-md-6">
-                                <label class="form-label-premium required-star">Categoría de Producto</label>
-                                <select name="id_categoria" id="select-categoria" 
+
+                            <div class="col-6 col-md-4">
+                                <label class="form-label-premium required-star">Categoría</label>
+                                <select name="id_categoria" id="select-categoria"
                                         class="form-select form-select-premium" required>
-                                    <option value="">-- Seleccionar Categoría --</option>
+                                    <option value="">-- Categoría --</option>
                                     {% for cat in categorias %}
                                     <option value="{{ cat.ID_Categoria }}">
                                         {{ cat.Descripcion }}
@@ -59,138 +307,231 @@
                                     {% endfor %}
                                 </select>
                             </div>
-                            
-                            <div class="col-12 col-md-6">
-                                <label class="form-label-premium required-star">Asignación de Ruta Activa (Destino)</label>
-                                <select name="id_asignacion" id="select-asignacion-destino" 
+
+                            <!-- Modo 1: Pre-cargar a Ruta sin vendedor -->
+                            <div class="col-12 col-md-5" id="bloque-ruta-pendiente">
+                                <label class="form-label-premium required-star">Ruta Destino</label>
+                                <select name="id_ruta_pendiente" id="select-ruta-pendiente"
                                         class="form-select form-select-premium" required>
-                                    <option value="">-- Seleccionar Asignación --</option>
-                                    {% for asig in asignaciones %}
-                                    <option value="{{ asig.ID_Asignacion }}">
-                                        {{ asig.Vendedor }} - {{ asig.Nombre_Ruta }}
+                                    <option value="">-- Seleccionar Ruta --</option>
+                                    {% for ruta in rutas_activas %}
+                                    <option value="{{ ruta.ID_Ruta }}" data-nombre="{{ ruta.Nombre_Ruta }}">
+                                        {{ ruta.Nombre_Ruta }}
+                                        {%- if ruta.Estado != 'Activa' %} [Inactiva]{% endif -%}
+                                        {%- if ruta.Cargas_Pendientes %} · 📦 {{ ruta.Cargas_Pendientes }} en espera ({{ "%.2f"|format(ruta.Unidades_Pendientes) }}){% endif -%}
+                                        {%- if ruta.Vendedores_Activos %} · En curso: {{ ruta.Vendedores_Activos }}{% endif -%}
                                     </option>
                                     {% endfor %}
                                 </select>
                             </div>
-                            
-                            <div class="col-12">
-                                <label class="form-label-premium">Observaciones</label>
-                                <textarea name="observacion" class="form-control form-control-premium" rows="2" 
-                                          placeholder="Ej: Entrega de inventario matutino, productos adicionales..."></textarea>
+
+                            <!-- Modo 2: Asignación existente (Cargada o Activa) -->
+                            <div class="col-12 col-md-5 d-none" id="bloque-asignacion-existente">
+                                <label class="form-label-premium required-star">Asignación Destino</label>
+                                <select name="id_asignacion" id="select-asignacion-destino"
+                                        class="form-select form-select-premium">
+                                    <option value="">-- Seleccionar Asignación --</option>
+                                    {% for asig in asignaciones %}
+                                    <option value="{{ asig.ID_Asignacion }}"
+                                            data-estado="{{ asig.Estado }}"
+                                            data-nombre="{{ asig.Vendedor }} - {{ asig.Nombre_Ruta }}">
+                                        [{{ 'CARGADA' if asig.Estado == 'Cargada' else 'ACTIVA' }}]
+                                        {{ asig.Vendedor }} - {{ asig.Nombre_Ruta }}
+                                        {% if asig.Fecha_Asignacion %} ({{ asig.Fecha_Asignacion.strftime('%d/%m/%Y') if asig.Fecha_Asignacion.strftime is defined else asig.Fecha_Asignacion }}){% endif %}
+                                    </option>
+                                    {% endfor %}
+                                </select>
                             </div>
-                        </div>
-                        
-                        <!-- Listado de Productos a Transferir -->
-                        <div class="mt-4 pt-3 border-top">
-                            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-                                <h5 class="fw-bold text-slate-800 mb-0">
-                                    <i class="fas fa-boxes text-warning me-2"></i>Productos a Cargar
-                                </h5>
-                                <div class="d-flex gap-2">
-                                    <button type="button" class="btn btn-outline-warning text-dark btn-sm rounded-3 fw-bold shadow-sm" 
-                                            id="btn-cargar-todos" onclick="cargarTodosLosProductos()" disabled>
-                                        <i class="fas fa-layer-group me-1 text-warning"></i> Cargar Todos con Stock
-                                    </button>
-                                    <button type="button" class="btn btn-outline-secondary btn-sm rounded-3" 
-                                            id="btn-limpiar-tabla" onclick="limpiarTablaProductos()" style="display: none;">
-                                        <i class="fas fa-trash-alt me-1"></i> Vaciar
-                                    </button>
+
+                            <!-- Observación compacta en una sola línea -->
+                            <div class="col-12">
+                                <div class="input-group input-group-sm">
+                                    <span class="input-group-text bg-light text-muted fw-semibold">
+                                        <i class="fas fa-comment-alt me-1"></i>Obs.
+                                    </span>
+                                    <input type="text" name="observacion" class="form-control form-control-premium"
+                                           placeholder="Observaciones opcionales (ej: Carga para salida de mañana...)">
                                 </div>
                             </div>
-                            
-                            <div class="table-responsive border rounded-3">
-                                <table class="table table-hover table-modern mb-0">
-                                    <thead>
-                                        <tr class="table-light">
-                                            <th>Producto</th>
-                                            <th class="text-center" style="width: 140px;">Stock Disponible</th>
-                                            <th class="text-center" style="width: 200px;">Cantidad a Cargar</th>
-                                            <th class="text-center" style="width: 60px;"></th>
-                                        </tr>
-                                    </thead>
-                                    <tbody id="productos-tbody">
-                                        <!-- Se llena dinámicamente -->
-                                    </tbody>
-                                </table>
-                            </div>
-                            
-                            <div id="mensaje-vacio" class="text-center text-muted py-4 border rounded-3 mt-2 bg-light">
-                                <i class="fas fa-box-open fa-2x mb-2 text-slate-300"></i>
-                                <p class="small mb-0" id="mensaje-vacio-texto">Seleccione la categoría y haga clic en un producto de la derecha para agregarlo.</p>
-                            </div>
-                            
-                            <input type="hidden" name="productos" id="productos-json" value="[]" required>
                         </div>
-                        
-                        <!-- Acciones -->
-                        <div class="mt-4 pt-3 border-top d-flex justify-content-end gap-2">
-                            <a href="{{ url_for('bodega.bodega_historial_movimientos') }}" class="btn btn-secondary px-4 rounded-3">
-                                Cancelar
-                            </a>
-                            <button type="submit" class="btn btn-warning px-4 rounded-3 fw-bold" id="btn-guardar" disabled>
-                                <i class="fas fa-save me-1"></i> Guardar Carga a Ruta
+                    </div>
+                </div>
+            </div>
+
+            <!-- ============================================ -->
+            <!-- BLOQUE 2: STOCK POS DE CATEGORÍA             -->
+            <!-- (En móvil aparece 2° justo tras elegir cat.) -->
+            <!-- ============================================ -->
+            <div class="area-stock" id="panel-stock-categoria">
+                <div class="card-premium-form mb-0 shadow-sm">
+                    <div class="card-premium-header py-2 px-3 d-flex justify-content-between align-items-center gap-2">
+                        <div class="fw-bold">
+                            <i class="fas fa-th-large text-success me-1"></i>
+                            <span class="d-lg-none">2. Toca para Agregar</span>
+                            <span class="d-none d-lg-inline">Stock de Categoría</span>
+                        </div>
+                        <div class="d-flex align-items-center gap-1">
+                            <button type="button" class="btn btn-outline-warning text-dark btn-sm rounded-pill fw-bold py-0 px-2"
+                                    id="btn-cargar-todos" onclick="cargarTodosLosProductos()" disabled title="Agregar todos los productos con stock">
+                                <i class="fas fa-layer-group me-1"></i>Todos
+                            </button>
+                            <span id="contador-disponibles" class="badge bg-light text-dark border font-monospace stock-badge-premium">0</span>
+                        </div>
+                    </div>
+                    <div class="card-body p-2.5 bg-light">
+                        <div class="alert alert-warning alert-permanent border-0 rounded-3 small py-1 px-2 mb-2" id="alerta-origen" data-permanent="true">
+                            <i class="fas fa-exclamation-triangle me-1"></i>
+                            <span id="texto-estado">Seleccione una categoría arriba</span>
+                        </div>
+
+                        <div class="input-group input-group-sm mb-2">
+                            <span class="input-group-text bg-white border-end-0 text-muted"><i class="fas fa-search"></i></span>
+                            <input type="text" id="buscar-producto-bodega" class="form-control form-control-premium border-start-0"
+                                   placeholder="Buscar producto o código..." disabled>
+                            <button class="btn btn-primary d-none" type="button" id="btn-buscar" disabled>
+                                <i class="fas fa-search"></i>
                             </button>
                         </div>
-                    </form>
-                </div>
-            </div>
-        </div>
-        
-        <div class="col-12 col-lg-4">
-            <div class="card-premium-form">
-                <div class="card-premium-header d-flex justify-content-between align-items-center">
-                    <div>
-                        <i class="fas fa-box text-primary me-2"></i>Stock de Categoría
-                    </div>
-                    <span id="contador-disponibles" class="badge bg-light text-dark border font-monospace stock-badge-premium">0</span>
-                </div>
-                <div class="card-body p-3">
-                    <div class="alert alert-warning alert-permanent border-0 rounded-3 small py-2 mb-3" id="alerta-origen" data-permanent="true">
-                        <i class="fas fa-exclamation-triangle me-1"></i>
-                        <span id="texto-estado">Seleccione una categoría</span>
-                    </div>
-                    
-                    <div class="input-group input-group-sm mb-3">
-                        <input type="text" id="buscar-producto-bodega" class="form-control form-control-premium" 
-                               placeholder="Buscar producto por nombre o código..." disabled>
-                        <button class="btn btn-primary" type="button" id="btn-buscar" disabled>
-                            <i class="fas fa-search"></i>
-                        </button>
-                    </div>
-                    
-                    <div id="lista-productos-bodega" class="list-group rounded-3" style="max-height: 380px; overflow-y: auto;">
-                        <div class="text-center text-muted py-4">
-                            <i class="fas fa-layer-group fa-2x mb-2 text-slate-300"></i>
-                            <p class="small mb-0">Seleccione una categoría para ver productos</p>
+
+                        <!-- Grid POS 2 columnas en móvil / lista compacta en desktop -->
+                        <div id="lista-productos-bodega" class="row g-2 stock-grid-scroll">
+                            <div class="col-12 text-center text-muted py-4">
+                                <i class="fas fa-layer-group fa-2x mb-2 text-slate-300"></i>
+                                <p class="small mb-0">Seleccione una categoría para ver productos</p>
+                            </div>
                         </div>
                     </div>
                 </div>
             </div>
-            
-            <!-- Resumen Informativo -->
-            <div class="card-premium-form">
-                <div class="card-premium-header">
-                    <i class="fas fa-clipboard-check text-info me-2"></i>Resumen General
-                </div>
-                <div class="card-body p-3">
-                    <ul class="list-group list-group-flush small mb-3">
-                        <li class="list-group-item d-flex justify-content-between align-items-center px-0">
-                            <span class="text-muted">Total Ítems:</span>
-                            <strong id="resumen-cantidad">0</strong>
-                        </li>
-                        <li class="list-group-item d-flex justify-content-between align-items-center px-0">
-                            <span class="text-muted">Unidades Totales:</span>
-                            <strong id="resumen-unidades">0.00</strong>
-                        </li>
-                        <li class="list-group-item d-flex justify-content-between align-items-center px-0">
-                            <span class="text-muted">Estado Validación:</span>
-                            <span id="estado-validacion" class="badge bg-secondary font-monospace">Pendiente</span>
-                        </li>
-                    </ul>
+
+            <!-- ============================================ -->
+            <!-- BLOQUE 3: PRODUCTOS A CARGAR                 -->
+            <!-- ============================================ -->
+            <div class="area-productos" id="seccion-productos-cargar">
+                <div class="card-premium-form mb-0 shadow-sm">
+                    <div class="card-premium-header py-2 px-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+                        <div class="fw-bold d-flex align-items-center gap-2">
+                            <span>
+                                <i class="fas fa-boxes text-warning me-1"></i>
+                                <span class="d-lg-none">3. Productos a Cargar</span>
+                                <span class="d-none d-lg-inline">Productos a Cargar</span>
+                            </span>
+                            <span class="badge bg-primary rounded-pill" id="badge-items-header">0</span>
+                        </div>
+                        <div class="d-flex align-items-center gap-1">
+                            <button type="button" class="btn btn-outline-secondary btn-sm rounded-3 py-0.5 px-2"
+                                    id="btn-limpiar-tabla" onclick="limpiarTablaProductos()" style="display: none;">
+                                <i class="fas fa-trash-alt me-1"></i>Vaciar
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="card-body p-2.5 p-md-3">
+                        <!-- VISTA DESKTOP / TABLET: Tabla amplia -->
+                        <div class="table-responsive border rounded-3 d-none d-md-block">
+                            <table class="table table-hover table-modern carga-table mb-0">
+                                <thead>
+                                    <tr class="table-light">
+                                        <th>Producto</th>
+                                        <th class="text-center" style="width: 135px;">Stock Disp.</th>
+                                        <th class="text-center" style="width: 285px;">Cantidad a Cargar</th>
+                                        <th class="text-center" style="width: 48px;"></th>
+                                    </tr>
+                                </thead>
+                                <tbody id="productos-tbody">
+                                    <!-- Se llena dinámicamente -->
+                                </tbody>
+                            </table>
+                        </div>
+
+                        <!-- VISTA MÓVIL: Tarjetas amplias dedicadas (estilo Vendedor) -->
+                        <div class="d-block d-md-none" id="productos-movil">
+                            <!-- Se llena dinámicamente -->
+                        </div>
+
+                        <div id="mensaje-vacio" class="text-center text-muted py-4 border rounded-3 mt-2 bg-light">
+                            <i class="fas fa-box-open fa-lg mb-1 text-slate-300"></i>
+                            <p class="small mb-0" id="mensaje-vacio-texto">Seleccione una categoría y toque los productos para agregarlos a la carga.</p>
+                        </div>
+
+                        <!-- Pie integrado en escritorio (en móvil se usa la barra flotante fija abajo) -->
+                        <div class="mt-3 pt-2 border-top d-none d-lg-flex flex-wrap justify-content-between align-items-center gap-2">
+                            <div class="d-flex flex-wrap align-items-center gap-3 small">
+                                <span><span class="text-muted">Ítems:</span> <strong id="resumen-cantidad">0</strong></span>
+                                <span><span class="text-muted">Total:</span> <strong id="resumen-unidades" class="text-primary">0.00</strong></span>
+                                <span id="estado-validacion" class="badge bg-secondary font-monospace">Pendiente</span>
+                            </div>
+                            <div class="d-flex gap-2">
+                                <a href="{{ url_for('bodega.bodega_historial_movimientos') }}" class="btn btn-secondary btn-sm px-3 py-2 rounded-3">
+                                    Cancelar
+                                </a>
+                                <button type="submit" class="btn btn-warning btn-sm px-4 py-2 rounded-3 fw-bold" id="btn-guardar" disabled>
+                                    <i class="fas fa-truck-loading me-1"></i> Guardar Pre-carga en Espera
+                                </button>
+                            </div>
+                        </div>
+                    </div>
                 </div>
             </div>
+
+            <!-- ============================================ -->
+            <!-- BLOQUE 4: RUTAS CON CARGA EN ESPERA          -->
+            <!-- ============================================ -->
+            {% if cargas_pendientes_resumen %}
+            <div class="area-espera">
+                <div class="card-premium-form mb-0 shadow-sm">
+                    <div class="card-premium-header py-2 px-3 d-flex justify-content-between align-items-center">
+                        <div class="fw-bold small">
+                            <i class="fas fa-hourglass-half text-warning me-1"></i>Cargas en Espera de Vendedor
+                        </div>
+                        <span class="badge bg-warning text-dark">{{ cargas_pendientes_resumen|length }}</span>
+                    </div>
+                    <div class="card-body p-2">
+                        <div class="list-group list-group-flush small">
+                            {% for cr in cargas_pendientes_resumen %}
+                            <div class="list-group-item px-1 py-1.5">
+                                <div class="d-flex justify-content-between align-items-center">
+                                    <strong class="text-slate-800">{{ cr.Nombre_Ruta }}</strong>
+                                    <span class="badge bg-warning-subtle text-dark border">{{ "%.2f"|format(cr.Total_Unidades|float) }} uds</span>
+                                </div>
+                                <div class="text-muted micro-text">
+                                    {{ cr.Cantidad_Cargas }} carga(s) · {{ cr.Documentos or 'Pendiente' }}
+                                </div>
+                            </div>
+                            {% endfor %}
+                        </div>
+                    </div>
+                </div>
+            </div>
+            {% endif %}
+
         </div>
-    </div>
+
+        <!-- ============================================ -->
+        <!-- BARRA FLOTANTE INFERIOR EN MÓVIL             -->
+        <!-- (Idéntica al patrón de Nueva Venta Vendedor) -->
+        <!-- ============================================ -->
+        <div id="barraFlotanteCarga"
+             class="d-flex d-lg-none fixed-bottom bg-white border-top shadow-lg px-3 py-2 justify-content-between align-items-center"
+             style="z-index: 1030; backdrop-filter: blur(8px); background-color: rgba(255, 255, 255, 0.96) !important;">
+            <div class="d-flex flex-column min-w-0 me-2"
+                 style="cursor: pointer;"
+                 onclick="document.getElementById('seccion-productos-cargar').scrollIntoView({behavior: 'smooth', block: 'start'})">
+                <span class="text-muted text-uppercase fw-bold" style="font-size: 0.62rem; letter-spacing: 0.4px;">Total a Cargar</span>
+                <span class="fw-bold text-primary fs-5 lh-1 text-truncate" id="flotante_unidades">0.00</span>
+                <div class="d-flex align-items-center gap-1 mt-1">
+                    <span class="badge bg-primary rounded-pill px-2" style="font-size: 0.65rem;" id="flotante_items">0 ítems</span>
+                    <span class="badge bg-secondary" style="font-size: 0.65rem;" id="flotante_estado">Pendiente</span>
+                </div>
+            </div>
+            <button type="submit"
+                    class="btn btn-warning text-dark btn-lg rounded-pill px-4 shadow d-flex align-items-center gap-2 flex-shrink-0 fw-bold"
+                    id="btn-guardar-movil" style="height: 46px; font-size: 0.92rem;" disabled>
+                <i class="fas fa-truck-loading"></i>
+                <span id="btn-guardar-movil-texto">Guardar</span>
+            </button>
+        </div>
+    </form>
 </div>
 
 <script>
@@ -208,11 +549,23 @@ document.addEventListener('DOMContentLoaded', function() {
     if (!fechaInput.value) {
         fechaInput.value = new Date().toLocaleDateString('sv-SE');
     }
-    
+
     document.getElementById('select-categoria').addEventListener('change', cargarProductosBodega);
-    document.getElementById('select-asignacion-destino').addEventListener('change', habilitarBotonGuardar);
-    document.getElementById('btn-buscar').addEventListener('click', filtrarProductos);
-    
+    document.getElementById('select-asignacion-destino').addEventListener('change', function() {
+        actualizarTextoBannerModo();
+        actualizarKpiDestino();
+        habilitarBotonGuardar();
+    });
+    document.getElementById('select-ruta-pendiente').addEventListener('change', function() {
+        actualizarKpiDestino();
+        habilitarBotonGuardar();
+    });
+    document.querySelectorAll('input[name="modo_radio"]').forEach(radio => {
+        radio.addEventListener('change', function() {
+            cambiarModoDestino(this.value);
+        });
+    });
+
     const buscarInput = document.getElementById('buscar-producto-bodega');
     buscarInput.addEventListener('input', filtrarProductos);
     buscarInput.addEventListener('keypress', function(e) {
@@ -221,28 +574,116 @@ document.addEventListener('DOMContentLoaded', function() {
             filtrarProductos();
         }
     });
-    
+
+    cambiarModoDestino(document.getElementById('modo-destino-input').value);
     actualizarMensajeVacio();
     actualizarEstado();
+    actualizarKpiDestino();
     habilitarBotonGuardar();
 });
+
+function actualizarKpiDestino() {
+    const modo = document.getElementById('modo-destino-input').value;
+    const kpiDestino = document.getElementById('kpi_destino_nombre');
+    const kpiModo = document.getElementById('kpi_modo_badge');
+    const headerBadge = document.getElementById('header-badge-modo');
+    if (!kpiDestino) return;
+
+    if (modo === 'ruta_pendiente') {
+        const sel = document.getElementById('select-ruta-pendiente');
+        const opt = sel.options[sel.selectedIndex];
+        kpiDestino.textContent = (opt && opt.value) ? (opt.getAttribute('data-nombre') || opt.textContent.trim()) : 'Sin elegir';
+        if (kpiModo) {
+            kpiModo.textContent = 'Pre-carga';
+            kpiModo.className = 'badge bg-warning-subtle text-dark border border-warning-subtle px-1 py-0.5 fw-bold';
+        }
+        if (headerBadge) {
+            headerBadge.innerHTML = '<i class="fas fa-hourglass-half me-1"></i>Pre-carga en espera';
+            headerBadge.className = 'badge bg-warning-subtle text-dark border border-warning-subtle py-0 px-2 mt-1';
+        }
+    } else {
+        const sel = document.getElementById('select-asignacion-destino');
+        const opt = sel.options[sel.selectedIndex];
+        kpiDestino.textContent = (opt && opt.value) ? (opt.getAttribute('data-nombre') || opt.textContent.trim()) : 'Sin elegir';
+        if (kpiModo) {
+            kpiModo.textContent = 'Asignada';
+            kpiModo.className = 'badge bg-primary-subtle text-primary border border-primary-subtle px-1 py-0.5 fw-bold';
+        }
+        if (headerBadge) {
+            headerBadge.innerHTML = '<i class="fas fa-route me-1"></i>Asignación activa';
+            headerBadge.className = 'badge bg-primary-subtle text-primary border border-primary-subtle py-0 px-2 mt-1';
+        }
+    }
+}
+
+function cambiarModoDestino(modo) {
+    const modoInput = document.getElementById('modo-destino-input');
+    const bloqueAsig = document.getElementById('bloque-asignacion-existente');
+    const bloqueRuta = document.getElementById('bloque-ruta-pendiente');
+    const selAsig = document.getElementById('select-asignacion-destino');
+    const selRuta = document.getElementById('select-ruta-pendiente');
+
+    modoInput.value = modo;
+    if (modo === 'ruta_pendiente') {
+        bloqueAsig.classList.add('d-none');
+        bloqueRuta.classList.remove('d-none');
+        selAsig.required = false;
+        selRuta.required = true;
+    } else {
+        bloqueAsig.classList.remove('d-none');
+        bloqueRuta.classList.add('d-none');
+        selAsig.required = true;
+        selRuta.required = false;
+    }
+    actualizarTextoBannerModo();
+    actualizarKpiDestino();
+    habilitarBotonGuardar();
+}
+
+function actualizarTextoBannerModo() {
+    const modo = document.getElementById('modo-destino-input').value;
+    const banner = document.getElementById('banner-modo-cargada');
+    const selAsig = document.getElementById('select-asignacion-destino');
+    const btnGuardar = document.getElementById('btn-guardar');
+    const btnMovilTxt = document.getElementById('btn-guardar-movil-texto');
+
+    if (modo === 'ruta_pendiente') {
+        banner.classList.remove('d-none');
+        banner.innerHTML = '<i class="fas fa-hourglass-half me-1"></i><strong>Sin vendedor aún:</strong> El stock queda en espera en la ruta y se heredará automáticamente cuando el vendedor inicie asignación.';
+        if (btnGuardar) btnGuardar.innerHTML = '<i class="fas fa-truck-loading me-1"></i> Guardar Pre-carga en Espera';
+        if (btnMovilTxt) btnMovilTxt.textContent = 'Pre-cargar';
+    } else {
+        const opt = selAsig.options[selAsig.selectedIndex];
+        const estadoOpt = opt ? opt.getAttribute('data-estado') : '';
+        if (estadoOpt === 'Cargada') {
+            banner.classList.remove('d-none');
+            banner.innerHTML = '<i class="fas fa-hourglass-half me-1"></i><strong>Ruta en estado CARGADA:</strong> Los productos se sumarán a esta carga y seguirá en espera hasta que el vendedor la inicie.';
+            if (btnGuardar) btnGuardar.innerHTML = '<i class="fas fa-plus-circle me-1"></i> Agregar a Ruta Cargada';
+            if (btnMovilTxt) btnMovilTxt.textContent = 'Agregar';
+        } else {
+            banner.classList.add('d-none');
+            if (btnGuardar) btnGuardar.innerHTML = '<i class="fas fa-save me-1"></i> Guardar Carga a Ruta';
+            if (btnMovilTxt) btnMovilTxt.textContent = 'Guardar';
+        }
+    }
+}
 
 function actualizarMensajeVacio() {
     const mensaje = document.getElementById('mensaje-vacio');
     const mensajeTexto = document.getElementById('mensaje-vacio-texto');
     const btnLimpiar = document.getElementById('btn-limpiar-tabla');
     const categoria = document.getElementById('select-categoria').value;
-    
+
     if (productosCarga.length === 0) {
         mensaje.style.display = 'block';
         if (btnLimpiar) btnLimpiar.style.display = 'none';
-        
+
         if (!categoria) {
             mensajeTexto.innerHTML = '<i class="fas fa-layer-group text-warning me-1"></i> Seleccione primero la <strong>categoría de producto</strong> arriba.';
         } else if (productosDisponibles.length === 0) {
             mensajeTexto.innerHTML = '<i class="fas fa-exclamation-triangle text-danger me-1"></i> No hay productos con existencias en esta categoría.';
         } else {
-            mensajeTexto.innerHTML = `✨ Se encontraron <strong>${productosDisponibles.length} productos</strong> con stock. Haga clic en los productos de la derecha o pulse <button type="button" class="btn btn-warning btn-sm py-0 px-2 fw-bold text-dark mx-1" onclick="cargarTodosLosProductos()">Cargar Todos con Stock</button> para agregarlos.`;
+            mensajeTexto.innerHTML = `✨ <strong>${productosDisponibles.length} productos</strong> disponibles. Toca las tarjetas para agregarlos o pulsa <button type="button" class="btn btn-warning btn-sm py-0 px-2 fw-bold text-dark mx-1" onclick="cargarTodosLosProductos()">Todos</button>.`;
         }
     } else {
         mensaje.style.display = 'none';
@@ -251,30 +692,29 @@ function actualizarMensajeVacio() {
 }
 
 function actualizarEstado() {
-    const estadoTexto = document.getElementById('texto-estado');
     const alertaOrigen = document.getElementById('alerta-origen');
     const contador = document.getElementById('contador-disponibles');
     const btnCargarTodos = document.getElementById('btn-cargar-todos');
     const categoria = document.getElementById('select-categoria') ? document.getElementById('select-categoria').value : '';
-    
+
     if (!categoria) {
         if (alertaOrigen) {
-            alertaOrigen.className = 'alert alert-warning alert-permanent border-0 rounded-3 small py-2 mb-3';
-            alertaOrigen.innerHTML = '<i class="fas fa-exclamation-triangle me-1"></i> <span>Seleccione una categoría</span>';
+            alertaOrigen.className = 'alert alert-warning alert-permanent border-0 rounded-3 small py-1 px-2 mb-2';
+            alertaOrigen.innerHTML = '<i class="fas fa-exclamation-triangle me-1"></i> <span>Seleccione una categoría arriba</span>';
         }
         if (contador) contador.textContent = '0';
         if (btnCargarTodos) btnCargarTodos.disabled = true;
     } else if (productosDisponibles.length === 0) {
         if (alertaOrigen) {
-            alertaOrigen.className = 'alert alert-secondary alert-permanent border-0 rounded-3 small py-2 mb-3';
+            alertaOrigen.className = 'alert alert-secondary alert-permanent border-0 rounded-3 small py-1 px-2 mb-2';
             alertaOrigen.innerHTML = '<i class="fas fa-info-circle me-1"></i> <span>Sin productos con existencias</span>';
         }
         if (contador) contador.textContent = '0';
         if (btnCargarTodos) btnCargarTodos.disabled = true;
     } else {
         if (alertaOrigen) {
-            alertaOrigen.className = 'alert alert-success alert-permanent border-0 rounded-3 small py-2 mb-3';
-            alertaOrigen.innerHTML = `<i class="fas fa-check-circle me-1"></i> <span>${productosDisponibles.length} productos con stock listos</span>`;
+            alertaOrigen.className = 'alert alert-success alert-permanent border-0 rounded-3 small py-1 px-2 mb-2';
+            alertaOrigen.innerHTML = `<i class="fas fa-check-circle me-1"></i> <span>${productosDisponibles.length} producto(s) listos — toca para agregar</span>`;
         }
         if (contador) contador.textContent = productosDisponibles.length;
         if (btnCargarTodos) btnCargarTodos.disabled = false;
@@ -288,15 +728,14 @@ function cargarProductosBodega() {
     const buscarInput = document.getElementById('buscar-producto-bodega');
     const btnBuscar = document.getElementById('btn-buscar');
     const alertaOrigen = document.getElementById('alerta-origen');
-    
+
     productosDisponibles = [];
-    // NOTA: NO limpiamos productosCarga para permitir seleccionar de múltiples categorías
     dibujarTabla();
-    
+
     if (!categoriaId) {
         if (lista) {
             lista.innerHTML = `
-                <div class="text-center text-muted py-4">
+                <div class="col-12 text-center text-muted py-4">
                     <i class="fas fa-layer-group fa-2x mb-2 text-slate-300"></i>
                     <p class="small mb-0">Seleccione una categoría para ver productos</p>
                 </div>
@@ -311,57 +750,51 @@ function cargarProductosBodega() {
         actualizarMensajeVacio();
         return;
     }
-    
+
     if (alertaOrigen) {
-        alertaOrigen.className = 'alert alert-info alert-permanent border-0 rounded-3 small py-2 mb-3';
-        alertaOrigen.innerHTML = '<div class="spinner-border spinner-border-sm text-primary me-1" role="status"></div> <span>Obteniendo productos con existencias...</span>';
+        alertaOrigen.className = 'alert alert-info alert-permanent border-0 rounded-3 small py-1 px-2 mb-2';
+        alertaOrigen.innerHTML = '<div class="spinner-border spinner-border-sm text-primary me-1" role="status"></div> <span>Consultando stock...</span>';
     }
-    
+
     if (lista) {
         lista.innerHTML = `
-            <div class="text-center py-4">
+            <div class="col-12 text-center py-4">
                 <div class="spinner-border spinner-border-sm text-primary mb-2" role="status"></div>
                 <p class="small text-muted mb-0">Obteniendo productos con existencias...</p>
             </div>
         `;
     }
-    
+
     if (buscarInput) buscarInput.disabled = false;
     if (btnBuscar) btnBuscar.disabled = false;
-    
-    const apiUrl = getProductosBodegaUrl(categoriaId);
-    
-    fetch(apiUrl)
+
+    fetch(getProductosBodegaUrl(categoriaId))
         .then(response => {
-            if (!response.ok) {
-                throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-            }
+            if (!response.ok) throw new Error(`HTTP ${response.status}: ${response.statusText}`);
             return response.json();
         })
         .then(data => {
             productosDisponibles = Array.isArray(data) ? data : (data.productos || []);
-            
             if (productosDisponibles.length === 0) {
                 lista.innerHTML = `
-                    <div class="text-center text-muted py-4 small">
-                        <i class="fas fa-box fa-2x mb-2 text-slate-300"></i><br>No hay productos con existencias en esta bodega
+                    <div class="col-12 text-center text-muted py-4 small">
+                        <i class="fas fa-box fa-2x mb-2 text-slate-300"></i><br>No hay productos con existencias en esta categoría
                     </div>
                 `;
             } else {
                 mostrarProductos(productosDisponibles);
             }
-            
             actualizarEstado();
             actualizarMensajeVacio();
         })
         .catch(error => {
             console.error('Error:', error);
             lista.innerHTML = `
-                <div class="text-center text-danger py-4 small">
-                    <i class="fas fa-exclamation-circle fa-2x mb-2"></i><br>Error al obtener productos: ${error.message}
+                <div class="col-12 text-center text-danger py-4 small">
+                    <i class="fas fa-exclamation-circle fa-2x mb-2"></i><br>Error al obtener productos: ${escapeHtml(error.message)}
                 </div>
             `;
-            alertaOrigen.className = 'alert alert-danger border-0 rounded-3 small py-2 mb-3';
+            alertaOrigen.className = 'alert alert-danger border-0 rounded-3 small py-1 px-2 mb-2';
             alertaOrigen.innerHTML = '<i class="fas fa-exclamation-circle me-1"></i> <span>Error al consultar existencias</span>';
             actualizarMensajeVacio();
         });
@@ -370,51 +803,52 @@ function cargarProductosBodega() {
 function mostrarProductos(productos) {
     const lista = document.getElementById('lista-productos-bodega');
     if (!productos || productos.length === 0) {
-        lista.innerHTML = '<div class="text-center text-muted py-3 small">No se encontraron productos</div>';
+        lista.innerHTML = '<div class="col-12 text-center text-muted py-3 small">No se encontraron productos</div>';
         return;
     }
-    
+
     const agregados = obtenerProductosAgregados();
-    
+
     let html = '';
     productos.forEach(producto => {
         const yaAgregado = agregados.includes(producto.ID_Producto.toString());
         const stock = parseFloat(producto.Existencias || producto.Stock_Bodega || 0);
-        const stockTotal = parseFloat(producto.Existencias_Total || stock);
+        const esCajilla = esCajillaProducto(producto);
         const unidad = escapeHtml(producto.Unidad_Abreviatura || producto.Unidad_Descripcion || '');
-        
+        const stockBadgeTexto = esCajilla ? formatearCajillasTexto(stock) : `${stock.toFixed(2)} ${unidad}`;
+
         html += `
-            <div class="list-group-item list-group-item-action product-search-item p-2.5 ${yaAgregado ? 'bg-light opacity-75' : ''}" 
-                 style="cursor: pointer;"
-                 onclick="seleccionarProducto(${producto.ID_Producto})">
-                <div class="d-flex justify-content-between align-items-center">
-                    <div class="me-2" style="flex: 1;">
-                        <div class="d-flex align-items-center gap-1">
-                            <strong class="small text-slate-800">${escapeHtml(producto.Descripcion)}</strong>
-                            ${yaAgregado ? '<span class="badge bg-success-subtle text-success border border-success-subtle micro-text"><i class="fas fa-check me-0.5"></i>Agregado</span>' : ''}
+            <div class="col-6 col-sm-4 col-lg-12">
+                <div class="pos-carga-card h-100 p-2 ${yaAgregado ? 'agregado' : ''}"
+                     onclick="seleccionarProducto(${producto.ID_Producto})">
+                    <div class="d-flex flex-column flex-lg-row justify-content-between align-items-stretch align-items-lg-center gap-1 h-100">
+                        <div class="min-w-0 flex-grow-1">
+                            <div class="d-flex justify-content-between align-items-start gap-1 mb-1 d-lg-none">
+                                <span class="pos-carga-stock-pill ${stock > 10 ? 'bg-success-subtle text-success' : 'bg-warning-subtle text-dark'} font-monospace">
+                                    ${stockBadgeTexto}
+                                </span>
+                                ${yaAgregado ? '<span class="badge bg-success rounded-circle p-1" style="width:20px;height:20px;display:inline-flex;align-items:center;justify-content:center;"><i class="fas fa-check" style="font-size:0.62rem;"></i></span>' : '<span class="text-primary small fw-bold"><i class="fas fa-plus-circle"></i></span>'}
+                            </div>
+                            <div class="pos-carga-title">${escapeHtml(producto.Descripcion)}</div>
+                            <div class="micro-text text-muted font-monospace mt-0.5 text-truncate">
+                                Cód: ${escapeHtml(producto.COD_Producto || '-')}
+                                ${yaAgregado ? '<span class="badge bg-success-subtle text-success border border-success-subtle ms-1 d-none d-lg-inline"><i class="fas fa-check me-0.5"></i>Agregado</span>' : ''}
+                            </div>
                         </div>
-                        <div class="micro-text text-muted font-monospace mt-0.5">
-                            Cód: ${escapeHtml(producto.COD_Producto || '-')}
-                            ${producto.Categoria_Descripcion ? ' • <span class="badge bg-secondary-subtle text-secondary border border-secondary-subtle fw-normal">' + escapeHtml(producto.Categoria_Descripcion) + '</span>' : ''}
-                        </div>
-                    </div>
-                    <div class="text-end">
-                        <span class="badge bg-white text-dark border stock-badge-premium font-monospace" title="Stock en esta bodega">
-                            <i class="fas fa-box-open text-warning me-1"></i>${stock.toFixed(2)} ${unidad}
-                        </span>
-                        ${stockTotal > stock ? `
-                        <div class="micro-text text-muted font-monospace mt-1" title="Stock total en todas las bodegas">
-                            Total sys: ${stockTotal.toFixed(2)}
-                        </div>` : ''}
-                        <div class="micro-text text-primary mt-1 fw-bold">
-                            <i class="fas fa-plus me-0.5"></i>Agregar
+                        <div class="text-end d-none d-lg-block flex-shrink-0">
+                            <span class="badge bg-light text-dark border font-monospace" style="font-size: 0.76rem;">
+                                <i class="fas fa-box-open text-warning me-1"></i>${stockBadgeTexto}
+                            </span>
+                            <div class="micro-text ${yaAgregado ? 'text-success' : 'text-primary'} mt-1 fw-bold">
+                                <i class="fas ${yaAgregado ? 'fa-check' : 'fa-plus'} me-0.5"></i>${yaAgregado ? 'En carga' : 'Agregar'}
+                            </div>
                         </div>
                     </div>
                 </div>
             </div>
         `;
     });
-    
+
     lista.innerHTML = html;
 }
 
@@ -435,14 +869,14 @@ function filtrarProductos() {
         mostrarProductos(productosDisponibles);
         return;
     }
-    
+
     const filtrados = productosDisponibles.filter(p => {
         const desc = (p.Descripcion || '').toLowerCase();
         const cod = (p.COD_Producto || '').toLowerCase();
         const cat = (p.Categoria_Descripcion || '').toLowerCase();
         return desc.includes(query) || cod.includes(query) || cat.includes(query);
     });
-    
+
     mostrarProductos(filtrados);
 }
 
@@ -475,25 +909,25 @@ function formatearCajillasTexto(valor) {
 function seleccionarProducto(productoId) {
     const producto = productosDisponibles.find(p => p.ID_Producto === productoId);
     if (!producto) return;
-    
-    // Si ya está agregado, podemos saltar o no duplicar
+
     const indexExistente = productosCarga.findIndex(p => p.id_producto === productoId);
     if (indexExistente !== -1) {
-        // Enfocar fila existente
-        const fila = document.getElementById(`fila-prod-${indexExistente}`);
-        if (fila) {
-            fila.classList.add('table-warning');
-            setTimeout(() => fila.classList.remove('table-warning'), 1000);
-            const input = fila.querySelector('input[type="number"]');
+        const esMovil = window.innerWidth < 768;
+        const target = document.getElementById(esMovil ? `movil-prod-${indexExistente}` : `fila-prod-${indexExistente}`);
+        if (target) {
+            target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            target.classList.add('border-warning');
+            setTimeout(() => target.classList.remove('border-warning'), 1000);
+            const input = target.querySelector('input[type="number"]');
             if (input) input.focus();
         }
         return;
     }
-    
+
     const stock = parseFloat(producto.Existencias || producto.Stock_Bodega || 0);
     const esCajilla = esCajillaProducto(producto);
     const cantInicial = stock >= 1 ? 1.00 : stock;
-    
+
     productosCarga.push({
         id_producto: producto.ID_Producto,
         descripcion: producto.Descripcion,
@@ -503,7 +937,7 @@ function seleccionarProducto(productoId) {
         stock: stock,
         cantidad: cantInicial
     });
-    
+
     dibujarTabla();
     filtrarProductos();
     habilitarBotonGuardar();
@@ -511,8 +945,7 @@ function seleccionarProducto(productoId) {
 
 function cargarTodosLosProductos() {
     if (!productosDisponibles || productosDisponibles.length === 0) return;
-    
-    // Solo agregamos los que no estén ya en la lista
+
     productosDisponibles.forEach(producto => {
         const existe = productosCarga.find(p => p.id_producto === producto.ID_Producto);
         if (!existe) {
@@ -529,14 +962,14 @@ function cargarTodosLosProductos() {
             });
         }
     });
-    
+
     dibujarTabla();
     filtrarProductos();
     habilitarBotonGuardar();
 }
 
 function limpiarTablaProductos() {
-    if (productosCarga.length > 0 && confirm('¿Desea vaciar todos los productos seleccionados de la tabla?')) {
+    if (productosCarga.length > 0 && confirm('¿Desea vaciar todos los productos seleccionados de la carga?')) {
         productosCarga = [];
         dibujarTabla();
         filtrarProductos();
@@ -558,11 +991,11 @@ function llenarMaximoStock(index) {
     habilitarBotonGuardar();
 }
 
-function cambiarCantidadCajilla(index) {
-    const fila = document.getElementById(`fila-prod-${index}`);
-    if (!fila || !productosCarga[index]) return;
-    const cjEl = fila.querySelector('.input-carga-cj');
-    const udEl = fila.querySelector('.input-carga-ud');
+function cambiarCantidadCajilla(index, origen = 'desktop') {
+    const contenedor = document.getElementById(origen === 'movil' ? `movil-prod-${index}` : `fila-prod-${index}`);
+    if (!contenedor || !productosCarga[index]) return;
+    const cjEl = contenedor.querySelector('.input-carga-cj');
+    const udEl = contenedor.querySelector('.input-carga-ud');
     if (!cjEl || !udEl) return;
 
     let cj = Math.max(0, parseInt(cjEl.value, 10) || 0);
@@ -580,72 +1013,110 @@ function cambiarCantidadCajilla(index) {
     cjEl.classList.toggle('is-invalid', excede);
     udEl.classList.toggle('is-invalid', excede);
 
-    productosCarga[index].cantidad = Math.min(cantidad, max + 0.005) > max ? cantidad : (Math.abs(cantidad - max) <= 0.005 ? max : cantidad);
+    const cantidadFinal = Math.min(cantidad, max + 0.005) > max ? cantidad : (Math.abs(cantidad - max) <= 0.005 ? max : cantidad);
+    productosCarga[index].cantidad = cantidadFinal;
+
+    // Sincronizar la otra vista (desktop <-> móvil) sin perder foco
+    const otro = document.getElementById(origen === 'movil' ? `fila-prod-${index}` : `movil-prod-${index}`);
+    if (otro) {
+        const otroCj = otro.querySelector('.input-carga-cj');
+        const otroUd = otro.querySelector('.input-carga-ud');
+        if (otroCj) { otroCj.value = cj; otroCj.classList.toggle('is-invalid', excede); }
+        if (otroUd) { otroUd.value = ud; otroUd.classList.toggle('is-invalid', excede); }
+    }
+    const movilTotal = document.getElementById(`movil-total-${index}`);
+    if (movilTotal) {
+        movilTotal.textContent = formatearCajillasTexto(cantidadFinal);
+        movilTotal.className = `fw-bold fs-6 ${excede ? 'text-danger' : 'text-primary'}`;
+    }
+
     calcularResumen();
     habilitarBotonGuardar();
 }
 
-function cambiarCantidad(index, input) {
+function cambiarCantidad(index, input, origen = 'desktop') {
     let cantidad = parseFloat(input.value);
     if (isNaN(cantidad) || cantidad < 0) {
         cantidad = 0;
     }
-    
+
     const max = productosCarga[index].stock;
-    if (cantidad > max + 0.005) {
-        input.classList.add('is-invalid');
-        document.getElementById('estado-validacion').textContent = 'Error: Excede Stock';
-        document.getElementById('estado-validacion').className = 'badge bg-danger font-monospace';
-    } else {
-        input.classList.remove('is-invalid');
-    }
-    
+    const excede = cantidad > max + 0.005;
+    input.classList.toggle('is-invalid', excede);
+
     productosCarga[index].cantidad = cantidad;
+
+    // Sincronizar la otra vista (desktop <-> móvil)
+    const otro = document.getElementById(origen === 'movil' ? `fila-prod-${index}` : `movil-prod-${index}`);
+    if (otro) {
+        const otroInput = otro.querySelector('.input-carga-dec');
+        if (otroInput) {
+            otroInput.value = cantidad;
+            otroInput.classList.toggle('is-invalid', excede);
+        }
+    }
+    const movilTotal = document.getElementById(`movil-total-${index}`);
+    if (movilTotal) {
+        const prod = productosCarga[index];
+        movilTotal.textContent = `${cantidad.toFixed(2)} ${prod.unidad || 'ud'}`;
+        movilTotal.className = `fw-bold fs-6 ${excede ? 'text-danger' : 'text-primary'}`;
+    }
+
     calcularResumen();
     habilitarBotonGuardar();
 }
 
 function dibujarTabla() {
     const tbody = document.getElementById('productos-tbody');
+    const movilContainer = document.getElementById('productos-movil');
     tbody.innerHTML = '';
-    
+    if (movilContainer) movilContainer.innerHTML = '';
+
     productosCarga.forEach((prod, index) => {
-        const tr = document.createElement('tr');
-        tr.id = `fila-prod-${index}`;
         const stockTexto = prod.es_cajilla
             ? formatearCajillasTexto(prod.stock)
             : `${prod.stock.toFixed(2)} ${escapeHtml(prod.unidad || '')}`;
         const excede = prod.cantidad > prod.stock + 0.005;
+        const cantTexto = prod.es_cajilla
+            ? formatearCajillasTexto(prod.cantidad)
+            : `${prod.cantidad.toFixed(2)} ${escapeHtml(prod.unidad || 'ud')}`;
 
+        // 1) FILA DESKTOP / TABLET
+        const tr = document.createElement('tr');
+        tr.id = `fila-prod-${index}`;
         let controlCantidadHtml = '';
         if (prod.es_cajilla) {
             const { cj, ud } = dividirCajillasUnidades(prod.cantidad);
             controlCantidadHtml = `
                 <div class="d-flex align-items-center justify-content-center gap-1">
-                    <input type="number" min="0" step="1"
-                           class="form-control form-control-sm text-center font-monospace input-carga-cj ${excede ? 'is-invalid' : ''}"
-                           value="${cj}" style="width: 60px;"
-                           oninput="cambiarCantidadCajilla(${index})">
-                    <span class="micro-text text-muted">cj</span>
-                    <input type="number" min="0" max="29" step="1"
-                           class="form-control form-control-sm text-center font-monospace input-carga-ud ${excede ? 'is-invalid' : ''}"
-                           value="${ud}" style="width: 52px;"
-                           oninput="cambiarCantidadCajilla(${index})">
-                    <span class="micro-text text-muted">ud</span>
-                    <button type="button" class="btn btn-outline-secondary btn-sm px-2" title="Usar stock máximo disponible"
+                    <div class="input-group input-group-sm" style="width: 118px;">
+                        <input type="number" min="0" step="1" inputmode="numeric"
+                               class="form-control text-center font-monospace carga-qty-input input-carga-cj ${excede ? 'is-invalid' : ''}"
+                               value="${cj}" onfocus="this.select()"
+                               oninput="cambiarCantidadCajilla(${index}, 'desktop')">
+                        <span class="input-group-text bg-light text-muted px-2">cj</span>
+                    </div>
+                    <div class="input-group input-group-sm" style="width: 96px;">
+                        <input type="number" min="0" max="29" step="1" inputmode="numeric"
+                               class="form-control text-center font-monospace carga-qty-input input-carga-ud ${excede ? 'is-invalid' : ''}"
+                               value="${ud}" onfocus="this.select()"
+                               oninput="cambiarCantidadCajilla(${index}, 'desktop')">
+                        <span class="input-group-text bg-light text-muted px-2">ud</span>
+                    </div>
+                    <button type="button" class="btn btn-outline-secondary btn-sm px-2 fw-semibold" title="Usar stock máximo disponible"
                             onclick="llenarMaximoStock(${index})">Max</button>
                 </div>
             `;
         } else {
             controlCantidadHtml = `
-                <div class="input-group input-group-sm justify-content-center mx-auto" style="max-width: 170px;">
-                    <input type="number" step="0.01" class="form-control form-control-sm text-center font-monospace ${excede ? 'is-invalid' : ''}" 
-                           value="${prod.cantidad.toFixed(2)}" min="0.01" max="${prod.stock}" 
-                           onchange="cambiarCantidad(${index}, this)" onkeyup="cambiarCantidad(${index}, this)">
-                    <button type="button" class="btn btn-outline-secondary btn-sm" title="Usar stock máximo disponible" 
-                            onclick="llenarMaximoStock(${index})">
-                        Max
-                    </button>
+                <div class="input-group input-group-sm justify-content-center mx-auto" style="max-width: 240px;">
+                    <input type="number" step="0.01" inputmode="decimal"
+                           class="form-control text-center font-monospace carga-qty-input input-carga-dec ${excede ? 'is-invalid' : ''}"
+                           value="${prod.cantidad.toFixed(2)}" min="0.01" max="${prod.stock}" onfocus="this.select()"
+                           onchange="cambiarCantidad(${index}, this, 'desktop')" onkeyup="cambiarCantidad(${index}, this, 'desktop')">
+                    <span class="input-group-text bg-light text-muted px-2">${escapeHtml(prod.unidad || 'ud')}</span>
+                    <button type="button" class="btn btn-outline-secondary btn-sm px-2 fw-semibold" title="Usar stock máximo disponible"
+                            onclick="llenarMaximoStock(${index})">Max</button>
                 </div>
             `;
         }
@@ -662,15 +1133,97 @@ function dibujarTabla() {
                 ${controlCantidadHtml}
             </td>
             <td class="text-center">
-                <button type="button" class="btn btn-sm btn-outline-danger border-0 rounded-circle" 
+                <button type="button" class="btn btn-sm btn-outline-danger border-0 rounded-circle"
                         title="Eliminar de la lista" onclick="removerProducto(${index})">
                     <i class="fas fa-trash-alt"></i>
                 </button>
             </td>
         `;
         tbody.appendChild(tr);
+
+        // 2) TARJETA AMPLIA MÓVIL (estilo Vendedor: venta_crear + carga_directa_proveedor)
+        if (movilContainer) {
+            const card = document.createElement('div');
+            card.id = `movil-prod-${index}`;
+            card.className = 'card mb-3 producto-carga-movil';
+
+            let controlesMovilHtml = '';
+            if (prod.es_cajilla) {
+                const { cj, ud } = dividirCajillasUnidades(prod.cantidad);
+                controlesMovilHtml = `
+                    <div class="row g-2 pt-2 border-top">
+                        <div class="col-6">
+                            <label class="form-label small fw-bold text-secondary mb-1">Cajillas (cj)</label>
+                            <input type="number" min="0" step="1" inputmode="numeric"
+                                   class="form-control text-center font-monospace input-carga-cj ${excede ? 'is-invalid' : ''}"
+                                   value="${cj}" onfocus="this.select()"
+                                   oninput="cambiarCantidadCajilla(${index}, 'movil')">
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label small fw-bold text-secondary mb-1">Unidades (0–29)</label>
+                            <input type="number" min="0" max="29" step="1" inputmode="numeric"
+                                   class="form-control text-center font-monospace input-carga-ud ${excede ? 'is-invalid' : ''}"
+                                   value="${ud}" onfocus="this.select()"
+                                   oninput="cambiarCantidadCajilla(${index}, 'movil')">
+                        </div>
+                    </div>
+                `;
+            } else {
+                controlesMovilHtml = `
+                    <div class="pt-2 border-top">
+                        <label class="form-label small fw-bold text-secondary mb-1">
+                            Cantidad a Cargar (${escapeHtml(prod.unidad || 'ud')})
+                        </label>
+                        <div class="input-group">
+                            <input type="number" step="0.01" inputmode="decimal"
+                                   class="form-control text-center font-monospace input-carga-dec ${excede ? 'is-invalid' : ''}"
+                                   value="${prod.cantidad.toFixed(2)}" min="0.01" max="${prod.stock}" onfocus="this.select()"
+                                   onchange="cambiarCantidad(${index}, this, 'movil')" onkeyup="cambiarCantidad(${index}, this, 'movil')">
+                            <span class="input-group-text bg-light text-muted fw-semibold px-3">${escapeHtml(prod.unidad || 'ud')}</span>
+                        </div>
+                    </div>
+                `;
+            }
+
+            card.innerHTML = `
+                <div class="card-header d-flex justify-content-between align-items-center gap-2">
+                    <div class="d-flex align-items-center gap-2 flex-wrap">
+                        <span class="badge bg-primary rounded-pill px-2">#${index + 1}</span>
+                        ${prod.codigo ? `<span class="badge bg-secondary font-monospace" style="font-size: 0.7rem;">${escapeHtml(prod.codigo)}</span>` : ''}
+                    </div>
+                    <button type="button" class="btn btn-outline-danger btn-sm rounded-pill px-2.5 py-0.5 d-flex align-items-center gap-1"
+                            onclick="removerProducto(${index})" style="font-size: 0.76rem;">
+                        <i class="fas fa-trash-alt"></i>
+                        <span>Quitar</span>
+                    </button>
+                </div>
+                <div class="card-body p-3">
+                    <div class="fw-bold text-dark mb-2" style="font-size: 0.98rem; line-height: 1.3;">
+                        ${escapeHtml(prod.descripcion)}
+                    </div>
+
+                    <div class="d-flex justify-content-between align-items-center mb-2 gap-2">
+                        <span class="badge bg-light text-dark border px-2.5 py-1.5 font-monospace" style="font-size: 0.78rem;">
+                            <i class="fas fa-box-open text-warning me-1"></i>Stock: ${stockTexto}
+                        </span>
+                        <button type="button" class="btn btn-outline-warning text-dark btn-sm rounded-pill px-3 py-1 fw-bold"
+                                onclick="llenarMaximoStock(${index})" style="font-size: 0.76rem;">
+                            <i class="fas fa-arrow-up me-1"></i>Usar Máx.
+                        </button>
+                    </div>
+
+                    ${controlesMovilHtml}
+
+                    <div class="producto-resumen-bar mt-2 d-flex justify-content-between align-items-center">
+                        <span class="small text-muted fw-semibold">Total línea</span>
+                        <span id="movil-total-${index}" class="fw-bold fs-6 ${excede ? 'text-danger' : 'text-primary'}">${cantTexto}</span>
+                    </div>
+                </div>
+            `;
+            movilContainer.appendChild(card);
+        }
     });
-    
+
     actualizarMensajeVacio();
     calcularResumen();
 }
@@ -679,51 +1232,81 @@ function calcularResumen() {
     const resCantidad = document.getElementById('resumen-cantidad');
     const resUnidades = document.getElementById('resumen-unidades');
     const estValidacion = document.getElementById('estado-validacion');
-    
+    const badgeHeader = document.getElementById('badge-items-header');
+    const kpiItems = document.getElementById('kpi_items_count');
+    const kpiTotal = document.getElementById('kpi_total_unidades');
+    const flotUnidades = document.getElementById('flotante_unidades');
+    const flotItems = document.getElementById('flotante_items');
+    const flotEstado = document.getElementById('flotante_estado');
+
     let totalItems = productosCarga.length;
     let totalUnidades = productosCarga.reduce((sum, p) => sum + (parseFloat(p.cantidad) || 0), 0);
     const todosCajillas = totalItems > 0 && productosCarga.every(p => p.es_cajilla);
-    
-    resCantidad.textContent = totalItems;
-    resUnidades.textContent = todosCajillas ? formatearCajillasTexto(totalUnidades) : totalUnidades.toFixed(2);
-    
+    const textoUnidades = todosCajillas ? formatearCajillasTexto(totalUnidades) : totalUnidades.toFixed(2);
+
+    if (resCantidad) resCantidad.textContent = totalItems;
+    if (resUnidades) resUnidades.textContent = textoUnidades;
+    if (badgeHeader) badgeHeader.textContent = totalItems;
+    if (kpiItems) kpiItems.textContent = totalItems;
+    if (kpiTotal) kpiTotal.textContent = textoUnidades;
+    if (flotUnidades) flotUnidades.textContent = textoUnidades;
+    if (flotItems) flotItems.textContent = `${totalItems} ítem${totalItems === 1 ? '' : 's'}`;
+
     let tieneErrores = false;
     productosCarga.forEach(p => {
         if (p.cantidad > p.stock + 0.005 || p.cantidad <= 0) {
             tieneErrores = true;
         }
     });
-    
-    if (totalItems === 0) {
-        estValidacion.textContent = 'Pendiente';
-        estValidacion.className = 'badge bg-secondary font-monospace';
-    } else if (tieneErrores) {
-        estValidacion.textContent = 'Error: Inválidas';
-        estValidacion.className = 'badge bg-danger font-monospace';
-    } else {
-        estValidacion.textContent = 'Válido';
-        estValidacion.className = 'badge bg-success font-monospace';
+
+    let estadoTxt = 'Pendiente';
+    let estadoCls = 'badge bg-secondary font-monospace';
+    if (totalItems > 0 && tieneErrores) {
+        estadoTxt = 'Excede Stock';
+        estadoCls = 'badge bg-danger font-monospace';
+    } else if (totalItems > 0) {
+        estadoTxt = 'Listo';
+        estadoCls = 'badge bg-success font-monospace';
     }
-    
+
+    if (estValidacion) {
+        estValidacion.textContent = estadoTxt;
+        estValidacion.className = estadoCls;
+    }
+    if (flotEstado) {
+        flotEstado.textContent = estadoTxt;
+        flotEstado.className = estadoCls;
+    }
+
     document.getElementById('productos-json').value = JSON.stringify(productosCarga);
 }
 
 function habilitarBotonGuardar() {
     const btn = document.getElementById('btn-guardar');
+    const btnMovil = document.getElementById('btn-guardar-movil');
+    const modo = document.getElementById('modo-destino-input').value;
     const asignacionDestino = document.getElementById('select-asignacion-destino').value;
-    
+    const rutaPendiente = document.getElementById('select-ruta-pendiente').value;
+
     let valid = true;
-    if (!asignacionDestino || productosCarga.length === 0) {
-        valid = false;
+    if (modo === 'ruta_pendiente') {
+        if (!rutaPendiente || productosCarga.length === 0) {
+            valid = false;
+        }
+    } else {
+        if (!asignacionDestino || productosCarga.length === 0) {
+            valid = false;
+        }
     }
-    
+
     productosCarga.forEach(p => {
         if (p.cantidad > p.stock + 0.005 || p.cantidad <= 0) {
             valid = false;
         }
     });
-    
-    btn.disabled = !valid;
+
+    if (btn) btn.disabled = !valid;
+    if (btnMovil) btnMovil.disabled = !valid;
 }
 </script>
 {% endblock %}

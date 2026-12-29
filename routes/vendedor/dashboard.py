@@ -7,6 +7,10 @@ from config.database import get_db_cursor
 from auth.decorators import vendedor_required
 from . import vendedor_bp
 from .utils import convertir_hora_db, procesar_asignacion, procesar_lista_asignaciones, calcular_saldo_caja_ruta
+from helpers.cargas_ruta_pendientes import (
+    aplicar_cargas_pendientes_a_asignacion,
+    obtener_detalle_cargas_pendientes_ruta,
+)
 
 @vendedor_bp.route('/dashboard')
 @vendedor_bp.route('/vendedor/dashboard')
@@ -37,8 +41,40 @@ def vendedor_dashboard():
         # ID de asignación actual (si existe)
         asignacion_id = asignacion_activa['ID_Asignacion'] if asignacion_activa else None
 
+        # Si no hay asignación activa, verificar si tiene una ruta CARGADA esperando inicio
+        asignacion_cargada = None
+        inventario_cargado = []
+        if not asignacion_activa:
+            cursor.execute("""
+                SELECT av.ID_Asignacion, av.ID_Ruta, r.Nombre_Ruta, av.Fecha_Asignacion,
+                       av.Estado, av.Hora_Inicio, av.Hora_Fin, av.ID_Vehiculo,
+                       v.Placa, v.Marca, v.Modelo, v.Tipo_Combustible
+                FROM asignacion_vendedores av
+                JOIN rutas r ON av.ID_Ruta = r.ID_Ruta
+                LEFT JOIN vehiculos v ON av.ID_Vehiculo = v.ID_Vehiculo
+                WHERE av.ID_Usuario = %s
+                  AND av.Estado = 'Cargada'
+                ORDER BY av.Fecha_Asignacion ASC, av.ID_Asignacion DESC
+                LIMIT 1
+            """, (user_id,))
+            asignacion_cargada = cursor.fetchone()
+
+            if asignacion_cargada:
+                cursor.execute("""
+                    SELECT p.ID_Producto, p.COD_Producto, p.Descripcion,
+                           ir.Cantidad,
+                           COALESCE(um.Abreviatura, um.Descripcion, 'UND') AS Unidad_Abrev
+                    FROM inventario_ruta ir
+                    INNER JOIN productos p ON ir.ID_Producto = p.ID_Producto
+                    LEFT JOIN unidades_medida um ON p.Unidad_Medida = um.ID_Unidad
+                    WHERE ir.ID_Asignacion = %s AND ir.Cantidad > 0
+                    ORDER BY p.Descripcion ASC
+                """, (asignacion_cargada['ID_Asignacion'],))
+                inventario_cargado = cursor.fetchall() or []
+
         # Si no hay asignación activa, obtener la última asignación en las últimas 2 semanas
         ultima_asignacion_pasada = None
+        inventario_pendiente_ruta = []
         if not asignacion_activa:
             cursor.execute("""
                 SELECT av.ID_Asignacion, av.ID_Ruta, r.Nombre_Ruta, av.Fecha_Asignacion,
@@ -54,6 +90,10 @@ def vendedor_dashboard():
                 LIMIT 1
             """, (user_id,))
             ultima_asignacion_pasada = cursor.fetchone()
+            if ultima_asignacion_pasada and not asignacion_cargada:
+                inventario_pendiente_ruta = obtener_detalle_cargas_pendientes_ruta(
+                    cursor, ultima_asignacion_pasada['ID_Ruta'], empresa_id
+                )
 
         # Verificar si el vendedor posee asignaciones anteriores (en un lapso de las últimas 2 semanas)
         cursor.execute("""
@@ -68,8 +108,13 @@ def vendedor_dashboard():
 
         # Obtener vehículos disponibles + el vehículo actual de la asignación (si existe)
         vehiculos_disponibles = []
-        if asignacion_activa or ultima_asignacion_pasada:
-            current_vehiculo_id = asignacion_activa['ID_Vehiculo'] if asignacion_activa else ultima_asignacion_pasada['ID_Vehiculo']
+        if asignacion_activa or asignacion_cargada or ultima_asignacion_pasada:
+            if asignacion_activa:
+                current_vehiculo_id = asignacion_activa['ID_Vehiculo']
+            elif asignacion_cargada:
+                current_vehiculo_id = asignacion_cargada['ID_Vehiculo']
+            else:
+                current_vehiculo_id = ultima_asignacion_pasada['ID_Vehiculo']
             cursor.execute("""
                 SELECT ID_Vehiculo, Placa, Marca, Modelo, Tipo_Combustible,
                        CONCAT(Placa, ' - ', Marca, ' ', Modelo) AS Descripcion
@@ -382,6 +427,9 @@ def vendedor_dashboard():
             
     return render_template('vendedor/dashboard.html',
                          asignacion_activa=asignacion_activa,
+                         asignacion_cargada=asignacion_cargada,
+                         inventario_cargado=inventario_cargado,
+                         inventario_pendiente_ruta=inventario_pendiente_ruta,
                          asignacion_id=asignacion_id,
                          total_ventas_hoy=total_ventas_hoy,
                          total_ventas_contado_hoy=total_ventas_contado_hoy,
@@ -409,7 +457,7 @@ def vendedor_dashboard():
 @vendedor_bp.route('/vendedor/ruta/iniciar_jornada', methods=['POST'])
 @vendedor_required
 def iniciar_jornada_dashboard():
-    """Inicia la jornada del vendedor o actualiza su vehículo asignado"""
+    """Inicia la jornada del vendedor (incluyendo rutas pre-cargadas en estado Cargada) o actualiza su vehículo"""
     try:
         empresa_id = session.get('id_empresa', 1)
         usuario_id = current_user.id
@@ -423,47 +471,55 @@ def iniciar_jornada_dashboard():
             return redirect(url_for('vendedor.vendedor_dashboard'))
             
         with get_db_cursor(commit=True) as cursor:
-            # 1. Verificar si el vendedor posee asignaciones anteriores (en un lapso de las últimas 2 semanas)
-            cursor.execute("""
-                SELECT COUNT(*) AS Conteo
-                FROM asignacion_vendedores
-                WHERE ID_Usuario = %s
-                  AND Fecha_Asignacion >= DATE_SUB(CURDATE(), INTERVAL 14 DAY)
-                  AND Fecha_Asignacion < CURDATE()
-            """, (usuario_id,))
-            res_previas = cursor.fetchone()
-            posee_previas = (res_previas['Conteo'] > 0) if res_previas else False
-            
-            if not posee_previas:
-                flash('No está autorizado para iniciar jornada o cambiar de vehículo (requiere historial de asignaciones previas).', 'error')
-                return redirect(url_for('vendedor.vendedor_dashboard'))
-                
-            # Obtener la última asignación pasada en las últimas 2 semanas
-            cursor.execute("""
-                SELECT ID_Ruta, ID_Vehiculo
-                FROM asignacion_vendedores
-                WHERE ID_Usuario = %s
-                  AND Fecha_Asignacion >= DATE_SUB(CURDATE(), INTERVAL 14 DAY)
-                  AND Fecha_Asignacion < CURDATE()
-                ORDER BY Fecha_Asignacion DESC, ID_Asignacion DESC
-                LIMIT 1
-            """, (usuario_id,))
-            ultima_pasada = cursor.fetchone()
-            
-            if not ultima_pasada:
-                flash('No se encontró ninguna asignación previa en las últimas 2 semanas.', 'error')
-                return redirect(url_for('vendedor.vendedor_dashboard'))
-
             if id_asignacion == 'nuevo':
-                # Prevenir duplicación si ya existe una asignación activa hoy por doble clic
+                # Si ya tiene una ruta CARGADA en espera, no permitir crear una vacía duplicada
                 cursor.execute("""
-                    SELECT ID_Asignacion FROM asignacion_vendedores 
-                    WHERE ID_Usuario = %s AND Fecha_Asignacion = CURDATE() AND Estado = 'Activa'
+                    SELECT ID_Asignacion FROM asignacion_vendedores
+                    WHERE ID_Usuario = %s AND Estado = 'Cargada' AND ID_Empresa = %s
+                    LIMIT 1
+                    FOR UPDATE
+                """, (usuario_id, empresa_id))
+                if cursor.fetchone():
+                    flash('Tienes una ruta cargada lista para iniciar. Inicia tu ruta cargada en lugar de crear una nueva.', 'warning')
+                    return redirect(url_for('vendedor.vendedor_dashboard'))
+
+                # Verificar si el vendedor posee asignaciones anteriores (últimas 2 semanas)
+                cursor.execute("""
+                    SELECT ID_Ruta, ID_Vehiculo
+                    FROM asignacion_vendedores
+                    WHERE ID_Usuario = %s
+                      AND Fecha_Asignacion >= DATE_SUB(CURDATE(), INTERVAL 14 DAY)
+                      AND Fecha_Asignacion < CURDATE()
+                    ORDER BY Fecha_Asignacion DESC, ID_Asignacion DESC
                     LIMIT 1
                 """, (usuario_id,))
-                if cursor.fetchone():
-                    flash('Ya cuentas con una jornada activa iniciada para hoy.', 'info')
+                ultima_pasada = cursor.fetchone()
+                
+                if not ultima_pasada:
+                    flash('No está autorizado para iniciar jornada sin historial de asignaciones previas en las últimas 2 semanas.', 'error')
                     return redirect(url_for('vendedor.vendedor_dashboard'))
+
+                # Prevenir duplicación si ya existe una asignación activa
+                cursor.execute("""
+                    SELECT ID_Asignacion FROM asignacion_vendedores 
+                    WHERE ID_Usuario = %s AND Estado = 'Activa'
+                    LIMIT 1
+                    FOR UPDATE
+                """, (usuario_id,))
+                if cursor.fetchone():
+                    flash('Ya cuentas con una jornada activa iniciada.', 'info')
+                    return redirect(url_for('vendedor.vendedor_dashboard'))
+
+                if nuevo_vehiculo:
+                    cursor.execute("""
+                        SELECT Estado FROM vehiculos
+                        WHERE ID_Vehiculo = %s AND ID_Empresa = %s
+                        FOR UPDATE
+                    """, (nuevo_vehiculo, empresa_id))
+                    veh_row = cursor.fetchone()
+                    if not veh_row or veh_row['Estado'] != 'Disponible':
+                        flash('El vehículo seleccionado ya no está disponible.', 'error')
+                        return redirect(url_for('vendedor.vendedor_dashboard'))
 
                 # Caso B: Crear nueva asignación activa para hoy usando la última ruta realizada
                 hora_inicio = datetime.now().strftime('%H:%M')
@@ -474,43 +530,116 @@ def iniciar_jornada_dashboard():
                     (ID_Usuario, ID_Ruta, ID_Vehiculo, Fecha_Asignacion, Estado, ID_Empresa, ID_Usuario_Asigna, Hora_Inicio)
                     VALUES (%s, %s, %s, CURDATE(), 'Activa', %s, %s, %s)
                 """, (usuario_id, id_ruta, nuevo_vehiculo, empresa_id, usuario_id, hora_inicio))
+                nueva_asignacion_id = cursor.lastrowid
                 
                 if nuevo_vehiculo:
                     cursor.execute("UPDATE vehiculos SET Estado = 'En Ruta' WHERE ID_Vehiculo = %s", (nuevo_vehiculo,))
+
+                # Heredar automáticamente cualquier pre-carga pendiente en esa ruta
+                res_precarga = aplicar_cargas_pendientes_a_asignacion(
+                    cursor, nueva_asignacion_id, id_ruta, usuario_id, empresa_id
+                )
                 
-                flash('Jornada iniciada correctamente', 'success')
+                if res_precarga['cargas_aplicadas'] > 0:
+                    flash(
+                        f"Jornada iniciada correctamente. Se cargaron automáticamente "
+                        f"{res_precarga['cargas_aplicadas']} pre-carga(s) pendiente(s) de tu ruta "
+                        f"({res_precarga['total_items']} producto(s), {res_precarga['total_unidades']:.2f} uds).",
+                        'success'
+                    )
+                else:
+                    flash('Jornada iniciada correctamente', 'success')
             else:
-                # Caso A: Modificar/Iniciar asignación activa existente
+                # Caso A: Iniciar asignación en estado 'Cargada' o modificar/iniciar asignación 'Activa'
                 cursor.execute("""
-                    SELECT ID_Asignacion, Estado, ID_Vehiculo, Hora_Inicio
+                    SELECT ID_Asignacion, ID_Ruta, Estado, ID_Vehiculo, Hora_Inicio
                     FROM asignacion_vendedores
                     WHERE ID_Asignacion = %s AND ID_Usuario = %s AND ID_Empresa = %s
+                    FOR UPDATE
                 """, (id_asignacion, usuario_id, empresa_id))
                 asignacion = cursor.fetchone()
                 
                 if not asignacion:
                     flash('Asignación no encontrada o no le pertenece', 'error')
                     return redirect(url_for('vendedor.vendedor_dashboard'))
-                    
-                hora_inicio = asignacion['Hora_Inicio']
-                if not hora_inicio:
-                    hora_inicio = datetime.now().strftime('%H:%M')
-                    
-                vehiculo_anterior = asignacion['ID_Vehiculo']
-                
-                if vehiculo_anterior != nuevo_vehiculo:
-                    if vehiculo_anterior:
-                        cursor.execute("UPDATE vehiculos SET Estado = 'Disponible' WHERE ID_Vehiculo = %s", (vehiculo_anterior,))
+
+                if asignacion['Estado'] == 'Cargada':
+                    # Verificar que no tenga otra ruta Activa abierta simultáneamente
+                    cursor.execute("""
+                        SELECT ID_Asignacion FROM asignacion_vendedores
+                        WHERE ID_Usuario = %s AND Estado = 'Activa' AND ID_Asignacion != %s
+                        LIMIT 1
+                        FOR UPDATE
+                    """, (usuario_id, asignacion['ID_Asignacion']))
+                    if cursor.fetchone():
+                        flash('Ya tienes otra ruta activa en curso. Finalízala antes de iniciar la ruta cargada.', 'warning')
+                        return redirect(url_for('vendedor.vendedor_dashboard'))
+
                     if nuevo_vehiculo:
+                        cursor.execute("""
+                            SELECT Estado FROM vehiculos
+                            WHERE ID_Vehiculo = %s AND ID_Empresa = %s
+                            FOR UPDATE
+                        """, (nuevo_vehiculo, empresa_id))
+                        veh_row = cursor.fetchone()
+                        if not veh_row or veh_row['Estado'] != 'Disponible':
+                            flash('El vehículo seleccionado ya no está disponible. Seleccione otro vehículo.', 'error')
+                            return redirect(url_for('vendedor.vendedor_dashboard'))
                         cursor.execute("UPDATE vehiculos SET Estado = 'En Ruta' WHERE ID_Vehiculo = %s", (nuevo_vehiculo,))
-                
-                cursor.execute("""
-                    UPDATE asignacion_vendedores
-                    SET Hora_Inicio = %s, ID_Vehiculo = %s
-                    WHERE ID_Asignacion = %s
-                """, (hora_inicio, nuevo_vehiculo, id_asignacion))
-                
-                flash('Jornada actualizada correctamente', 'success')
+
+                    hora_inicio = datetime.now().strftime('%H:%M')
+                    cursor.execute("""
+                        UPDATE asignacion_vendedores
+                        SET Estado = 'Activa',
+                            Fecha_Asignacion = CURDATE(),
+                            Hora_Inicio = %s,
+                            ID_Vehiculo = %s
+                        WHERE ID_Asignacion = %s AND ID_Usuario = %s AND ID_Empresa = %s AND Estado = 'Cargada'
+                    """, (hora_inicio, nuevo_vehiculo, asignacion['ID_Asignacion'], usuario_id, empresa_id))
+
+                    res_precarga = aplicar_cargas_pendientes_a_asignacion(
+                        cursor, asignacion['ID_Asignacion'], asignacion.get('ID_Ruta'), usuario_id, empresa_id
+                    )
+                    if res_precarga['cargas_aplicadas'] > 0:
+                        flash(
+                            f"Ruta cargada iniciada correctamente. Además se heredaron "
+                            f"{res_precarga['cargas_aplicadas']} pre-carga(s) adicional(es) de la ruta.",
+                            'success'
+                        )
+                    else:
+                        flash('Ruta cargada iniciada correctamente. Tu inventario ya está disponible para operar.', 'success')
+                elif asignacion['Estado'] == 'Activa':
+                    hora_inicio = asignacion['Hora_Inicio']
+                    if not hora_inicio:
+                        hora_inicio = datetime.now().strftime('%H:%M')
+                        
+                    vehiculo_anterior = asignacion['ID_Vehiculo']
+                    
+                    if vehiculo_anterior != nuevo_vehiculo:
+                        if nuevo_vehiculo:
+                            cursor.execute("""
+                                SELECT Estado FROM vehiculos
+                                WHERE ID_Vehiculo = %s AND ID_Empresa = %s
+                                FOR UPDATE
+                            """, (nuevo_vehiculo, empresa_id))
+                            veh_row = cursor.fetchone()
+                            if not veh_row or veh_row['Estado'] != 'Disponible':
+                                flash('El vehículo seleccionado ya no está disponible.', 'error')
+                                return redirect(url_for('vendedor.vendedor_dashboard'))
+                        if vehiculo_anterior:
+                            cursor.execute("UPDATE vehiculos SET Estado = 'Disponible' WHERE ID_Vehiculo = %s", (vehiculo_anterior,))
+                        if nuevo_vehiculo:
+                            cursor.execute("UPDATE vehiculos SET Estado = 'En Ruta' WHERE ID_Vehiculo = %s", (nuevo_vehiculo,))
+                    
+                    cursor.execute("""
+                        UPDATE asignacion_vendedores
+                        SET Hora_Inicio = %s, ID_Vehiculo = %s
+                        WHERE ID_Asignacion = %s
+                    """, (hora_inicio, nuevo_vehiculo, id_asignacion))
+                    
+                    flash('Jornada actualizada correctamente', 'success')
+                else:
+                    flash('Esta asignación no puede iniciarse en su estado actual.', 'warning')
         
     except Exception as e:
         flash(f'Error al procesar jornada: {str(e)}', 'error')
@@ -546,13 +675,14 @@ def vendedor_mis_rutas():
                 LEFT JOIN usuarios ua ON a.ID_Usuario_Asigna = ua.ID_Usuario
                 WHERE a.ID_Usuario = %s 
                 AND a.ID_Empresa = %s
-                AND a.Estado IN ('Activa', 'Finalizada', 'Suspendida')
+                AND a.Estado IN ('Cargada', 'Activa', 'Finalizada', 'Suspendida')
                 ORDER BY 
                     CASE 
-                        WHEN a.Estado = 'Activa' THEN 1
-                        WHEN a.Estado = 'Finalizada' THEN 2
-                        WHEN a.Estado = 'Suspendida' THEN 3
-                        ELSE 4
+                        WHEN a.Estado = 'Cargada' THEN 1
+                        WHEN a.Estado = 'Activa' THEN 2
+                        WHEN a.Estado = 'Finalizada' THEN 3
+                        WHEN a.Estado = 'Suspendida' THEN 4
+                        ELSE 5
                     END,
                     a.Fecha_Asignacion DESC
             """, (usuario_id, empresa_id))
@@ -575,19 +705,24 @@ def vendedor_mis_rutas():
 @vendedor_bp.route('/vendedor/ruta/iniciar/<int:id>', methods=['POST'])
 @vendedor_required
 def vendedor_iniciar_ruta(id):
-    """Permite al vendedor iniciar su ruta asignada"""
+    """Permite al vendedor iniciar su ruta asignada (en estado Cargada o Activa sin Hora_Inicio)"""
     try:
         empresa_id = session.get('id_empresa', 1)
         usuario_id = current_user.id
         
-        # Verificar que la asignación pertenezca al usuario actual
-        with get_db_cursor(commit=False) as cursor:
+        # Obtener la hora de inicio del formulario o usar la actual
+        hora_inicio = request.form.get('hora_inicio')
+        if not hora_inicio:
+            hora_inicio = datetime.now().strftime('%H:%M')
+
+        with get_db_cursor(commit=True) as cursor:
             cursor.execute("""
-                SELECT Estado, Hora_Inicio 
+                SELECT ID_Ruta, Estado, Hora_Inicio, ID_Vehiculo
                 FROM asignacion_vendedores 
                 WHERE ID_Asignacion = %s 
                 AND ID_Usuario = %s 
                 AND ID_Empresa = %s
+                FOR UPDATE
             """, (id, usuario_id, empresa_id))
             
             asignacion = cursor.fetchone()
@@ -596,30 +731,84 @@ def vendedor_iniciar_ruta(id):
                 flash('Asignación no encontrada o no pertenece a usted', 'error')
                 return redirect(url_for('vendedor.vendedor_mis_rutas'))
             
-            if asignacion['Estado'] != 'Activa':
-                flash('Solo puede iniciar rutas en estado "Activa"', 'error')
+            if asignacion['Estado'] not in ('Cargada', 'Activa'):
+                flash('Solo puede iniciar rutas en estado "Cargada" o "Activa"', 'error')
                 return redirect(url_for('vendedor.vendedor_mis_rutas'))
             
-            if asignacion['Hora_Inicio']:
+            if asignacion['Estado'] == 'Activa' and asignacion['Hora_Inicio']:
                 flash('La ruta ya ha sido iniciada', 'warning')
                 return redirect(url_for('vendedor.vendedor_mis_rutas'))
-        
-        # Obtener la hora de inicio del formulario o usar la actual
-        hora_inicio = request.form.get('hora_inicio')
-        if not hora_inicio:
-            hora_inicio = datetime.now().strftime('%H:%M')
-        
-        # Actualizar la asignación (solo agregar hora inicio, mantener estado "Activa")
-        with get_db_cursor(commit=True) as cursor:
-            cursor.execute("""
-                UPDATE asignacion_vendedores 
-                SET Hora_Inicio = %s
-                WHERE ID_Asignacion = %s 
-                AND ID_Usuario = %s 
-                AND ID_Empresa = %s
-            """, (hora_inicio, id, usuario_id, empresa_id))
-            
-        flash('Ruta iniciada exitosamente', 'success')
+
+            if asignacion['Estado'] == 'Cargada':
+                # Validar que el vendedor no tenga otra ruta Activa en curso
+                cursor.execute("""
+                    SELECT ID_Asignacion FROM asignacion_vendedores
+                    WHERE ID_Usuario = %s AND Estado = 'Activa' AND ID_Asignacion != %s
+                    LIMIT 1
+                    FOR UPDATE
+                """, (usuario_id, id))
+                if cursor.fetchone():
+                    flash('Ya tienes otra ruta activa en curso. Finalízala antes de iniciar esta ruta cargada.', 'warning')
+                    return redirect(url_for('vendedor.vendedor_mis_rutas'))
+
+                id_vehiculo = asignacion.get('ID_Vehiculo')
+                vehiculo_no_disponible = False
+                if id_vehiculo:
+                    cursor.execute("""
+                        SELECT Estado FROM vehiculos
+                        WHERE ID_Vehiculo = %s AND ID_Empresa = %s
+                        FOR UPDATE
+                    """, (id_vehiculo, empresa_id))
+                    veh_row = cursor.fetchone()
+                    if veh_row and veh_row['Estado'] == 'Disponible':
+                        cursor.execute("UPDATE vehiculos SET Estado = 'En Ruta' WHERE ID_Vehiculo = %s", (id_vehiculo,))
+                    else:
+                        id_vehiculo = None
+                        vehiculo_no_disponible = True
+
+                cursor.execute("""
+                    UPDATE asignacion_vendedores 
+                    SET Estado = 'Activa',
+                        Fecha_Asignacion = CURDATE(),
+                        Hora_Inicio = %s,
+                        ID_Vehiculo = %s
+                    WHERE ID_Asignacion = %s 
+                    AND ID_Usuario = %s 
+                    AND ID_Empresa = %s
+                    AND Estado = 'Cargada'
+                """, (hora_inicio, id_vehiculo, id, usuario_id, empresa_id))
+
+                res_precarga = aplicar_cargas_pendientes_a_asignacion(
+                    cursor, id, asignacion.get('ID_Ruta'), usuario_id, empresa_id
+                )
+
+                if vehiculo_no_disponible:
+                    flash('Ruta cargada iniciada, pero el vehículo preasignado ya no estaba disponible. Puedes seleccionar uno desde el Dashboard.', 'warning')
+                elif res_precarga['cargas_aplicadas'] > 0:
+                    flash(
+                        f"Ruta cargada iniciada exitosamente. Se heredaron {res_precarga['cargas_aplicadas']} pre-carga(s) adicional(es) de la ruta.",
+                        'success'
+                    )
+                else:
+                    flash('Ruta cargada iniciada exitosamente. Tu inventario ya está disponible para operar.', 'success')
+            else:
+                cursor.execute("""
+                    UPDATE asignacion_vendedores 
+                    SET Hora_Inicio = %s
+                    WHERE ID_Asignacion = %s 
+                    AND ID_Usuario = %s 
+                    AND ID_Empresa = %s
+                """, (hora_inicio, id, usuario_id, empresa_id))
+                res_precarga = aplicar_cargas_pendientes_a_asignacion(
+                    cursor, id, asignacion.get('ID_Ruta'), usuario_id, empresa_id
+                )
+                if res_precarga['cargas_aplicadas'] > 0:
+                    flash(
+                        f"Ruta iniciada exitosamente. Se heredaron {res_precarga['cargas_aplicadas']} pre-carga(s) pendiente(s) ({res_precarga['total_unidades']:.2f} uds).",
+                        'success'
+                    )
+                else:
+                    flash('Ruta iniciada exitosamente', 'success')
         
     except Exception as e:
         flash(f'Error al iniciar ruta: {str(e)}', 'error')

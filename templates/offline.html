@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="es">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes, viewport-fit=cover">
+    <meta name="theme-color" content="#2c5e2e">
+    <link rel="manifest" href="/manifest.json">
+    <link rel="icon" type="image/png" href="/static/ferdel.png">
+    <title>Sin conexión — Granja Avícola FerDel</title>
+    <style>
+        :root {
+            --brand-primary: #2c5e2e;
+            --brand-primary-hover: #214923;
+            --brand-accent: #10b981;
+            --bg-canvas: #f2f4f1;
+            --bg-surface: #ffffff;
+            --border-subtle: #e2e7e1;
+            --text-primary: #1e293b;
+            --text-secondary: #526056;
+            --text-muted: #7b887e;
+            --warn-bg: #fff8e6;
+            --warn-border: #f59e0b;
+            --warn-text: #92400e;
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            min-height: 100vh;
+            font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            background: var(--bg-canvas);
+            background-image:
+                radial-gradient(at 15% 15%, rgba(16, 185, 129, 0.12) 0px, transparent 50%),
+                radial-gradient(at 85% 85%, rgba(44, 94, 46, 0.10) 0px, transparent 50%);
+            color: var(--text-primary);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 1.25rem;
+        }
+
+        .offline-card {
+            width: 100%;
+            max-width: 440px;
+            background: var(--bg-surface);
+            border: 1px solid var(--border-subtle);
+            border-radius: 1.25rem;
+            box-shadow: 0 12px 32px -8px rgba(35, 47, 38, 0.10);
+            overflow: hidden;
+        }
+
+        .accent-bar {
+            height: 5px;
+            background: linear-gradient(90deg, var(--brand-primary), var(--brand-accent));
+        }
+
+        .card-body {
+            padding: 1.75rem 1.5rem 1.5rem;
+            text-align: center;
+        }
+
+        .logo-wrap {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 72px;
+            height: 72px;
+            border-radius: 18px;
+            background: #f0f7f1;
+            border: 1px solid #d9eadc;
+            margin-bottom: 1rem;
+            overflow: hidden;
+        }
+
+        .logo-wrap img {
+            width: 56px;
+            height: 56px;
+            object-fit: contain;
+        }
+
+        .status-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.45rem;
+            padding: 0.35rem 0.85rem;
+            border-radius: 999px;
+            font-size: 0.8rem;
+            font-weight: 600;
+            background: var(--warn-bg);
+            color: var(--warn-text);
+            border: 1px solid rgba(245, 158, 11, 0.35);
+            margin-bottom: 0.85rem;
+        }
+
+        .status-pill.online {
+            background: #ecfdf5;
+            color: #065f46;
+            border-color: rgba(16, 185, 129, 0.4);
+        }
+
+        .status-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: var(--warn-border);
+        }
+
+        .status-pill.online .status-dot {
+            background: var(--brand-accent);
+        }
+
+        h1 {
+            margin: 0 0 0.5rem;
+            font-size: 1.35rem;
+            font-weight: 700;
+            color: var(--text-primary);
+        }
+
+        p.desc {
+            margin: 0 0 1.25rem;
+            font-size: 0.92rem;
+            line-height: 1.5;
+            color: var(--text-secondary);
+        }
+
+        .btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 0.5rem;
+            width: 100%;
+            padding: 0.8rem 1rem;
+            border-radius: 0.75rem;
+            font-size: 0.95rem;
+            font-weight: 600;
+            text-decoration: none;
+            cursor: pointer;
+            border: none;
+            transition: background 0.2s, transform 0.1s;
+        }
+
+        .btn:active {
+            transform: scale(0.99);
+        }
+
+        .btn-primary {
+            background: var(--brand-primary);
+            color: #ffffff;
+        }
+
+        .btn-primary:hover {
+            background: var(--brand-primary-hover);
+        }
+
+        .btn-secondary {
+            background: #f1f5f9;
+            color: var(--text-primary);
+            border: 1px solid #cbd5e1;
+            margin-top: 0.6rem;
+        }
+
+        .btn-secondary:hover {
+            background: #e2e8f0;
+        }
+
+        .cached-section {
+            display: none;
+            margin-top: 1.25rem;
+            padding-top: 1.15rem;
+            border-top: 1px solid var(--border-subtle);
+            text-align: left;
+        }
+
+        .cached-title {
+            font-size: 0.8rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+            color: var(--text-muted);
+            margin: 0 0 0.65rem;
+        }
+
+        .cached-links {
+            display: flex;
+            flex-direction: column;
+            gap: 0.5rem;
+        }
+
+        .cached-link {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0.75rem 0.9rem;
+            border-radius: 0.7rem;
+            background: #f5faf6;
+            border: 1px solid #cfe5d4;
+            color: var(--brand-primary);
+            text-decoration: none;
+            font-weight: 600;
+            font-size: 0.92rem;
+        }
+
+        .cached-link:hover {
+            background: #e7f4ea;
+        }
+
+        .card-footer {
+            padding: 0.85rem 1.5rem;
+            background: #f8faf8;
+            border-top: 1px solid var(--border-subtle);
+            text-align: center;
+            font-size: 0.78rem;
+            color: var(--text-muted);
+        }
+    </style>
+</head>
+
+<body>
+    <main class="offline-card">
+        <div class="accent-bar"></div>
+        <div class="card-body">
+            <div class="logo-wrap">
+                <img src="/static/ferdel.png" alt="FerDel" onerror="this.style.display='none'">
+            </div>
+
+            <div>
+                <span id="statusPill" class="status-pill">
+                    <span class="status-dot"></span>
+                    <span id="statusText">Sin conexión al servidor</span>
+                </span>
+            </div>
+
+            <h1>No se pudo conectar con FerDel</h1>
+            <p class="desc">
+                Tu dispositivo no tiene conexión a internet o la señal móvil está inestable en este momento.
+                Cuando vuelva la señal podrás continuar normalmente.
+            </p>
+
+            <button type="button" id="btnRetry" class="btn btn-primary" onclick="reintentarConexion()">
+                Reintentar conexión
+            </button>
+
+            <section id="cachedSection" class="cached-section">
+                <p class="cached-title">Disponible sin conexión</p>
+                <div id="cachedLinks" class="cached-links"></div>
+            </section>
+        </div>
+
+        <footer class="card-footer">
+            Granja Avícola FERDEL &bull; Modo Offline PWA
+        </footer>
+    </main>
+
+    <script>
+        function reintentarConexion() {
+            const btn = document.getElementById('btnRetry');
+            if (btn) {
+                btn.disabled = true;
+                btn.textContent = 'Intentando conectar...';
+            }
+            if (window.location.pathname === '/offline') {
+                window.location.href = '/';
+            } else {
+                window.location.reload();
+            }
+        }
+
+        function actualizarEstadoRed() {
+            const pill = document.getElementById('statusPill');
+            const text = document.getElementById('statusText');
+            if (!pill || !text) return;
+
+            if (navigator.onLine) {
+                pill.classList.add('online');
+                text.textContent = 'Señal detectada — pulsa Reintentar';
+            } else {
+                pill.classList.remove('online');
+                text.textContent = 'Sin conexión a internet';
+            }
+        }
+
+        async function mostrarRutasCacheadas() {
+            if (!('caches' in window)) return;
+
+            const rutasConocidas = [
+                { path: '/vendedor/venta/crear', label: 'Registrar Nueva Venta (Offline)' },
+                { path: '/vendedor/dashboard', label: 'Panel de Vendedor (Offline)' },
+                { path: '/vendedor/vendedor/dashboard', label: 'Panel de Vendedor (Offline)' },
+                { path: '/vendedor/vendedor/ventas', label: 'Mis Ventas (Offline)' },
+                { path: '/vendedor/vendedor/clientes', label: 'Clientes y Saldos (Offline)' },
+                { path: '/vendedor/vendedor/inventario', label: 'Inventario de Ruta (Offline)' }
+            ];
+
+            const encontradas = [];
+            const etiquetasVistas = new Set();
+
+            try {
+                for (const item of rutasConocidas) {
+                    if (etiquetasVistas.has(item.label)) continue;
+                    const match = await caches.match(item.path, { ignoreSearch: true });
+                    if (match) {
+                        encontradas.push(item);
+                        etiquetasVistas.add(item.label);
+                    }
+                }
+            } catch (e) {
+                console.warn('[Offline] Error inspeccionando caché:', e);
+            }
+
+            if (encontradas.length > 0) {
+                const section = document.getElementById('cachedSection');
+                const container = document.getElementById('cachedLinks');
+                if (section && container) {
+                    container.innerHTML = '';
+                    encontradas.forEach(item => {
+                        const a = document.createElement('a');
+                        a.className = 'cached-link';
+                        a.href = item.path;
+                        a.innerHTML = '<span>' + item.label + '</span><span>&rarr;</span>';
+                        container.appendChild(a);
+                    });
+                    section.style.display = 'block';
+                }
+            }
+        }
+
+        window.addEventListener('online', function () {
+            actualizarEstadoRed();
+            setTimeout(reintentarConexion, 1200);
+        });
+        window.addEventListener('offline', actualizarEstadoRed);
+
+        actualizarEstadoRed();
+        mostrarRutasCacheadas();
+    </script>
+</body>
+
+</html>

@@ -125,6 +125,61 @@ def crear_tablas_sistema():
             except Exception as e_col:
                 logger.warning(f"Nota al verificar columna Descuento en {tabla_desc}: {e_col}")
 
+        # Asegurar estado 'Cargada' en asignacion_vendedores.Estado (rutas pre-cargadas en espera del vendedor)
+        try:
+            cursor.execute("SHOW COLUMNS FROM `asignacion_vendedores` LIKE 'Estado'")
+            col_estado_av = cursor.fetchone()
+            if col_estado_av and 'cargada' not in str(col_estado_av.get('Type') or '').lower():
+                cursor.execute("""
+                    ALTER TABLE `asignacion_vendedores`
+                    MODIFY COLUMN `Estado` ENUM('Cargada','Activa','Finalizada','Suspendida') DEFAULT 'Activa'
+                """)
+                logger.info("Columna asignacion_vendedores.Estado actualizada con estado 'Cargada'.")
+        except Exception as e_av_estado:
+            logger.warning(f"Nota al verificar estado Cargada en asignacion_vendedores: {e_av_estado}")
+
+        # Asegurar tablas de pre-carga por ruta sin vendedor asignado (cargas_ruta_pendientes)
+        try:
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS cargas_ruta_pendientes (
+                    ID_Carga_Ruta INT NOT NULL AUTO_INCREMENT,
+                    ID_Ruta INT NOT NULL,
+                    ID_Empresa INT NOT NULL,
+                    Fecha_Carga DATE NOT NULL,
+                    Observacion VARCHAR(500) DEFAULT NULL,
+                    ID_Usuario_Creacion INT NOT NULL,
+                    Documentos_Salida VARCHAR(120) DEFAULT NULL,
+                    Total_Productos DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+                    Total_Items INT NOT NULL DEFAULT 0,
+                    Total_Subtotal DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+                    Estado ENUM('PENDIENTE','APLICADA','ANULADA') NOT NULL DEFAULT 'PENDIENTE',
+                    ID_Asignacion_Aplicada INT DEFAULT NULL,
+                    ID_Usuario_Aplica INT DEFAULT NULL,
+                    Fecha_Aplicacion DATETIME DEFAULT NULL,
+                    Fecha_Creacion DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (ID_Carga_Ruta),
+                    KEY idx_crp_ruta_estado (ID_Ruta, ID_Empresa, Estado),
+                    KEY idx_crp_asig (ID_Asignacion_Aplicada)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+            """)
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS cargas_ruta_pendientes_detalle (
+                    ID_Detalle INT NOT NULL AUTO_INCREMENT,
+                    ID_Carga_Ruta INT NOT NULL,
+                    ID_Producto INT NOT NULL,
+                    Cantidad DECIMAL(12,2) NOT NULL,
+                    Precio_Unitario DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+                    Subtotal DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+                    ID_Movimiento_Origen INT DEFAULT NULL,
+                    PRIMARY KEY (ID_Detalle),
+                    KEY idx_crpd_carga (ID_Carga_Ruta),
+                    KEY idx_crpd_producto (ID_Producto),
+                    KEY idx_crpd_mov_origen (ID_Movimiento_Origen)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+            """)
+        except Exception as e_crp:
+            logger.warning(f"Nota al verificar tablas cargas_ruta_pendientes: {e_crp}")
+
         # Asegurar tabla maestra cruces_cuentas y columnas de trazabilidad/anulación lógica
         try:
             cursor.execute("""

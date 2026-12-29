@@ -2093,9 +2093,9 @@
 
                 notification.querySelector('.pwa-btn-update').addEventListener('click', () => {
                     if (worker) {
-                        worker.postMessage({ action: 'skipWaiting' });
+                        worker.postMessage({ type: 'SKIP_WAITING' });
                     } else if (this.swRegistration && this.swRegistration.waiting) {
-                        this.swRegistration.waiting.postMessage({ action: 'skipWaiting' });
+                        this.swRegistration.waiting.postMessage({ type: 'SKIP_WAITING' });
                     }
                 });
 

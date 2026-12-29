@@ -30,6 +30,10 @@ from helpers.reclasificaciones import (
     buscar_reclasificacion_bodega_por_movimiento,
     listar_reclasificaciones_bodega,
 )
+from helpers.cargas_ruta_pendientes import (
+    obtener_resumen_cargas_pendientes_empresa,
+    anular_carga_pendiente_por_movimiento,
+)
 
 bodega_bp = Blueprint('bodega', __name__, url_prefix='/bodega')
 
@@ -2949,6 +2953,16 @@ def bodega_anular_movimiento(id_movimiento):
             # Revertir el movimiento principal
             _revertir_movimiento_individual(movimiento)
 
+            # Si era una salida TS asociada a una pre-carga de ruta en estado PENDIENTE, cancelarla también
+            precargas_anuladas = 0
+            if movimiento.get('ID_TipoMovimiento') == TIPO_TS:
+                try:
+                    precargas_anuladas = anular_carga_pendiente_por_movimiento(
+                        cursor, id_movimiento, id_empresa, motivo
+                    )
+                except Exception:
+                    precargas_anuladas = 0
+
             # Si es TS (12) o TE (13) de transferencia entre bodegas, anular también su contraparte atómicamente
             mov_par_anulado = None
             if movimiento.get('ID_TipoMovimiento') in (TIPO_TS, TIPO_TE) and movimiento.get('ID_Bodega_Destino'):
@@ -3090,7 +3104,8 @@ def bodega_anular_movimiento(id_movimiento):
                     """, (float(r_real['Saldo_Real'] or 0.0), id_prov_bod))
 
             msg_par = f" (y su contraparte de traslado #{mov_par_anulado})" if mov_par_anulado else ""
-            flash(f"✅ Movimiento #{id_movimiento}{msg_par} anulado exitosamente", 'success')
+            msg_precarga = f" y se anuló {precargas_anuladas} pre-carga(s) pendiente(s) en ruta" if precargas_anuladas else ""
+            flash(f"✅ Movimiento #{id_movimiento}{msg_par}{msg_precarga} anulado exitosamente", 'success')
 
     except Exception as e:
         flash(f"❌ Error al anular movimiento: {str(e)}", 'error')
@@ -3863,9 +3878,9 @@ def inventario_vendedores():
                 LEFT JOIN cte_inventario inv ON av.ID_Asignacion = inv.ID_Asignacion
                 WHERE r.Nombre_Rol = 'Vendedor'
                     AND u.Estado = 'ACTIVO'
-                    AND av.Estado = 'Activa'
+                    AND av.Estado IN ('Activa', 'Cargada')
                     AND u.ID_Empresa = %s
-                ORDER BY u.NombreUsuario
+                ORDER BY CASE WHEN av.Estado = 'Cargada' THEN 0 ELSE 1 END, u.NombreUsuario
             """, (session.get('id_empresa', 1),))
             vendedores_raw = cursor.fetchall()
             
@@ -3900,6 +3915,7 @@ def inventario_vendedor_detalle(id_usuario):
                     u.NombreUsuario,
                     r.Nombre_Rol,
                     av.ID_Asignacion,
+                    av.Estado AS Estado_Asignacion,
                     rut.Nombre_Ruta,
                     av.Fecha_Asignacion,
                     av.Hora_Inicio,
@@ -3908,10 +3924,12 @@ def inventario_vendedor_detalle(id_usuario):
                 FROM usuarios u
                 INNER JOIN roles r ON u.ID_Rol = r.ID_Rol
                 LEFT JOIN asignacion_vendedores av ON u.ID_Usuario = av.ID_Usuario 
-                    AND av.Estado = 'Activa'
+                    AND av.Estado IN ('Activa', 'Cargada')
                 LEFT JOIN rutas rut ON av.ID_Ruta = rut.ID_Ruta
                 LEFT JOIN vehiculos v ON av.ID_Vehiculo = v.ID_Vehiculo
                 WHERE u.ID_Usuario = %s AND u.ID_Empresa = %s
+                ORDER BY CASE WHEN av.Estado = 'Activa' THEN 0 WHEN av.Estado = 'Cargada' THEN 1 ELSE 2 END, av.ID_Asignacion DESC
+                LIMIT 1
             """, (id_usuario, session.get('id_empresa', 1)))
             vendedor_row = cursor.fetchone()
             
@@ -4132,14 +4150,17 @@ def historial_vendedor(id_usuario):
                     u.ID_Usuario,
                     u.NombreUsuario,
                     av.ID_Asignacion,
+                    av.Estado AS Estado_Asignacion,
                     rut.Nombre_Ruta,
                     av.Fecha_Asignacion
                 FROM usuarios u
                 INNER JOIN roles r ON u.ID_Rol = r.ID_Rol
                 LEFT JOIN asignacion_vendedores av ON u.ID_Usuario = av.ID_Usuario 
-                    AND av.Estado = 'Activa'
+                    AND av.Estado IN ('Activa', 'Cargada')
                 LEFT JOIN rutas rut ON av.ID_Ruta = rut.ID_Ruta
                 WHERE u.ID_Usuario = %s AND u.ID_Empresa = %s
+                ORDER BY CASE WHEN av.Estado = 'Activa' THEN 0 WHEN av.Estado = 'Cargada' THEN 1 ELSE 2 END, av.ID_Asignacion DESC
+                LIMIT 1
             """, (id_usuario, session.get('id_empresa', 1)))
             vendedor_row = cursor.fetchone()
             
@@ -4667,7 +4688,7 @@ def carga_detalle(id_carga):
 @bodega_bp.route('/bodega/movimientos/carga-ruta/nueva')
 @admin_or_bodega_required
 def bodega_nueva_carga_ruta_form():
-    """Mostrar formulario para carga directa a ruta sin pedido consolidado"""
+    """Mostrar formulario para carga directa a ruta (asignación existente o nueva en estado Cargada)"""
     try:
         with get_db_cursor(commit=False) as cursor:
             id_empresa = session.get('id_empresa', 1)
@@ -4680,25 +4701,117 @@ def bodega_nueva_carga_ruta_form():
             """)
             categorias = cursor.fetchall()
             
-            # Obtener asignaciones activas (Vendedor - Ruta)
+            # Obtener asignaciones en estado Cargada o Activa (Vendedor - Ruta)
             cursor.execute("""
                 SELECT 
                     av.ID_Asignacion,
+                    av.Estado,
+                    av.Fecha_Asignacion,
                     u.NombreUsuario AS Vendedor,
-                    r.Nombre_Ruta
+                    r.Nombre_Ruta,
+                    v.Placa AS Vehiculo
                 FROM asignacion_vendedores av
                 JOIN usuarios u ON av.ID_Usuario = u.ID_Usuario
                 JOIN rutas r ON av.ID_Ruta = r.ID_Ruta
-                WHERE av.Estado = 'Activa' AND av.ID_Empresa = %s
-                ORDER BY u.NombreUsuario
+                LEFT JOIN vehiculos v ON av.ID_Vehiculo = v.ID_Vehiculo
+                WHERE av.Estado IN ('Cargada', 'Activa') AND av.ID_Empresa = %s
+                ORDER BY CASE WHEN av.Estado = 'Cargada' THEN 0 ELSE 1 END, u.NombreUsuario
             """, (id_empresa,))
             asignaciones = cursor.fetchall()
+
+            # Vendedores activos disponibles para pre-cargar nueva ruta en estado 'Cargada'
+            cursor.execute("""
+                SELECT
+                    u.ID_Usuario,
+                    u.NombreUsuario AS Vendedor,
+                    (
+                        SELECT av2.ID_Ruta
+                        FROM asignacion_vendedores av2
+                        WHERE av2.ID_Usuario = u.ID_Usuario AND av2.ID_Empresa = %s
+                        ORDER BY av2.Fecha_Asignacion DESC, av2.ID_Asignacion DESC
+                        LIMIT 1
+                    ) AS Ultima_Ruta_ID,
+                    (
+                        SELECT av2.ID_Vehiculo
+                        FROM asignacion_vendedores av2
+                        WHERE av2.ID_Usuario = u.ID_Usuario AND av2.ID_Empresa = %s
+                        ORDER BY av2.Fecha_Asignacion DESC, av2.ID_Asignacion DESC
+                        LIMIT 1
+                    ) AS Ultimo_Vehiculo_ID
+                FROM usuarios u
+                INNER JOIN roles rol ON u.ID_Rol = rol.ID_Rol
+                WHERE u.ID_Empresa = %s
+                  AND UPPER(u.Estado) = 'ACTIVO'
+                  AND LOWER(rol.Nombre_Rol) LIKE '%%vendedor%%'
+                  AND NOT EXISTS (
+                      SELECT 1
+                      FROM asignacion_vendedores av
+                      WHERE av.ID_Usuario = u.ID_Usuario
+                        AND av.Estado IN ('Activa', 'Cargada')
+                        AND av.ID_Empresa = %s
+                  )
+                ORDER BY u.NombreUsuario
+            """, (id_empresa, id_empresa, id_empresa, id_empresa))
+            vendedores_disponibles = cursor.fetchall()
+
+            # Todas las rutas de la empresa (con info de vendedor activo si tiene y cargas pendientes)
+            cursor.execute("""
+                SELECT
+                    r.ID_Ruta,
+                    r.Nombre_Ruta,
+                    r.Estado,
+                    (
+                        SELECT GROUP_CONCAT(u.NombreUsuario SEPARATOR ', ')
+                        FROM asignacion_vendedores av
+                        INNER JOIN usuarios u ON av.ID_Usuario = u.ID_Usuario
+                        WHERE av.ID_Ruta = r.ID_Ruta
+                          AND av.ID_Empresa = r.ID_Empresa
+                          AND av.Estado = 'Activa'
+                    ) AS Vendedores_Activos
+                FROM rutas r
+                WHERE r.ID_Empresa = %s
+                ORDER BY CASE WHEN r.Estado = 'Activa' THEN 0 ELSE 1 END, r.Nombre_Ruta
+            """, (id_empresa,))
+            rutas_activas = cursor.fetchall() or []
+
+            cargas_pendientes_resumen = obtener_resumen_cargas_pendientes_empresa(cursor, id_empresa)
+            pendientes_por_ruta = {row['ID_Ruta']: row for row in cargas_pendientes_resumen}
+            for r in rutas_activas:
+                pend = pendientes_por_ruta.get(r['ID_Ruta'])
+                r['Cargas_Pendientes'] = int(pend['Cantidad_Cargas']) if pend else 0
+                r['Unidades_Pendientes'] = float(pend['Total_Unidades']) if pend else 0.0
+
+            # Vehículos disponibles de la empresa
+            cursor.execute("""
+                SELECT
+                    v.ID_Vehiculo,
+                    v.Placa,
+                    v.Marca,
+                    v.Modelo,
+                    CONCAT(v.Placa, ' - ', COALESCE(v.Marca, ''), ' ', COALESCE(v.Modelo, '')) AS Descripcion
+                FROM vehiculos v
+                WHERE v.ID_Empresa = %s
+                  AND v.Estado = 'Disponible'
+                  AND NOT EXISTS (
+                      SELECT 1
+                      FROM asignacion_vendedores av
+                      WHERE av.ID_Vehiculo = v.ID_Vehiculo
+                        AND av.Estado = 'Activa'
+                        AND av.ID_Empresa = %s
+                  )
+                ORDER BY v.Placa
+            """, (id_empresa, id_empresa))
+            vehiculos_disponibles = cursor.fetchall()
             
             fecha_actual = datetime.now().strftime('%Y-%m-%d')
             
             return render_template('bodega/movimientos/nueva_carga_ruta.html',
                                  categorias=categorias,
                                  asignaciones=asignaciones,
+                                 vendedores_disponibles=vendedores_disponibles,
+                                 rutas_activas=rutas_activas,
+                                 vehiculos_disponibles=vehiculos_disponibles,
+                                 cargas_pendientes_resumen=cargas_pendientes_resumen,
                                  fecha_actual=fecha_actual)
     except Exception as e:
         flash(f"Error al cargar formulario de carga a ruta: {str(e)}", 'error')
@@ -4709,21 +4822,57 @@ def bodega_nueva_carga_ruta_form():
 @admin_or_bodega_required
 @bitacora_decorator("PROCESAR-CARGA-RUTA")
 def bodega_procesar_carga_ruta():
-    """Procesa la carga directa a una ruta/vendedor desde bodega"""
+    """Procesa la carga directa a una ruta/vendedor desde bodega (existente o nueva en estado Cargada)"""
     try:
         fecha = request.form.get('fecha')
-        id_asignacion = request.form.get('id_asignacion')
+        modo_destino = (request.form.get('modo_destino') or 'asignacion').strip()
+        id_asignacion_raw = request.form.get('id_asignacion')
+        id_usuario_vendedor_raw = request.form.get('id_usuario_vendedor')
+        id_ruta_raw = request.form.get('id_ruta') or request.form.get('id_ruta_pendiente')
+        id_vehiculo_raw = request.form.get('id_vehiculo')
         observacion = request.form.get('observacion', '').strip()
         
-        if not all([fecha, id_asignacion]):
-            flash("Fecha y asignación de vendedor son requeridas", 'error')
+        if not fecha:
+            flash("La fecha de carga es requerida", 'error')
             return redirect(url_for('bodega.bodega_nueva_carga_ruta_form'))
-            
-        try:
-            id_asignacion = int(id_asignacion)
-        except ValueError:
-            flash("Datos inválidos seleccionados", 'error')
-            return redirect(url_for('bodega.bodega_nueva_carga_ruta_form'))
+
+        if modo_destino not in ('ruta_pendiente', 'asignacion', 'nueva_cargada'):
+            modo_destino = 'asignacion'
+
+        id_asignacion = None
+        id_usuario_vendedor = None
+        id_ruta_nueva = None
+        id_vehiculo_nuevo = None
+
+        if modo_destino == 'ruta_pendiente':
+            if not id_ruta_raw:
+                flash("Debe seleccionar una ruta para guardar la carga en espera", 'error')
+                return redirect(url_for('bodega.bodega_nueva_carga_ruta_form'))
+            try:
+                id_ruta_nueva = int(id_ruta_raw)
+            except ValueError:
+                flash("Ruta seleccionada inválida", 'error')
+                return redirect(url_for('bodega.bodega_nueva_carga_ruta_form'))
+        elif modo_destino == 'nueva_cargada':
+            if not all([id_usuario_vendedor_raw, id_ruta_raw]):
+                flash("Debe seleccionar un vendedor y una ruta para crear la carga en espera", 'error')
+                return redirect(url_for('bodega.bodega_nueva_carga_ruta_form'))
+            try:
+                id_usuario_vendedor = int(id_usuario_vendedor_raw)
+                id_ruta_nueva = int(id_ruta_raw)
+                id_vehiculo_nuevo = int(id_vehiculo_raw) if id_vehiculo_raw and id_vehiculo_raw.strip() != '' else None
+            except ValueError:
+                flash("Datos inválidos de vendedor, ruta o vehículo", 'error')
+                return redirect(url_for('bodega.bodega_nueva_carga_ruta_form'))
+        else:
+            if not id_asignacion_raw:
+                flash("Debe seleccionar una asignación de ruta destino", 'error')
+                return redirect(url_for('bodega.bodega_nueva_carga_ruta_form'))
+            try:
+                id_asignacion = int(id_asignacion_raw)
+            except ValueError:
+                flash("Datos inválidos seleccionados", 'error')
+                return redirect(url_for('bodega.bodega_nueva_carga_ruta_form'))
             
         productos_json = request.form.get('productos')
         if not productos_json or productos_json == '[]':
@@ -4742,18 +4891,93 @@ def bodega_procesar_carga_ruta():
         ID_TIPO_ENTRADA_CARGA = 15  # Entrada por carga
         
         with get_db_cursor(commit=True) as cursor:
-            # Validar asignación del vendedor
-            cursor.execute("""
-                SELECT av.ID_Asignacion, av.ID_Usuario, u.NombreUsuario, r.Nombre_Ruta
-                FROM asignacion_vendedores av
-                JOIN usuarios u ON av.ID_Usuario = u.ID_Usuario
-                JOIN rutas r ON av.ID_Ruta = r.ID_Ruta
-                WHERE av.ID_Asignacion = %s AND av.Estado = 'Activa' AND av.ID_Empresa = %s
-            """, (id_asignacion, id_empresa))
-            asignacion = cursor.fetchone()
-            if not asignacion:
-                flash("La asignación del vendedor no se encuentra activa o no existe", 'error')
-                return redirect(url_for('bodega.bodega_nueva_carga_ruta_form'))
+            asignacion = None
+            vendedor_nuevo_row = None
+            ruta_nueva_row = None
+
+            if modo_destino == 'ruta_pendiente':
+                # Validar que la ruta pertenezca a la empresa (permite pre-cargar incluso sin vendedor ni asignación activa)
+                cursor.execute("""
+                    SELECT ID_Ruta, Nombre_Ruta, Estado
+                    FROM rutas
+                    WHERE ID_Ruta = %s AND ID_Empresa = %s
+                """, (id_ruta_nueva, id_empresa))
+                ruta_nueva_row = cursor.fetchone()
+                if not ruta_nueva_row:
+                    flash("La ruta seleccionada no existe o no pertenece a su empresa", 'error')
+                    return redirect(url_for('bodega.bodega_nueva_carga_ruta_form'))
+            elif modo_destino == 'nueva_cargada':
+                # Validar vendedor activo de la empresa
+                cursor.execute("""
+                    SELECT u.ID_Usuario, u.NombreUsuario
+                    FROM usuarios u
+                    INNER JOIN roles r ON u.ID_Rol = r.ID_Rol
+                    WHERE u.ID_Usuario = %s
+                      AND u.ID_Empresa = %s
+                      AND UPPER(u.Estado) = 'ACTIVO'
+                      AND LOWER(r.Nombre_Rol) LIKE '%%vendedor%%'
+                """, (id_usuario_vendedor, id_empresa))
+                vendedor_nuevo_row = cursor.fetchone()
+                if not vendedor_nuevo_row:
+                    flash("El vendedor seleccionado no es válido o no está activo", 'error')
+                    return redirect(url_for('bodega.bodega_nueva_carga_ruta_form'))
+
+                # Evitar duplicar asignación si el vendedor ya tiene una Activa o Cargada
+                cursor.execute("""
+                    SELECT ID_Asignacion, Estado
+                    FROM asignacion_vendedores
+                    WHERE ID_Usuario = %s
+                      AND Estado IN ('Activa', 'Cargada')
+                      AND ID_Empresa = %s
+                    FOR UPDATE
+                """, (id_usuario_vendedor, id_empresa))
+                asig_existente = cursor.fetchone()
+                if asig_existente:
+                    flash(
+                        f"El vendedor {vendedor_nuevo_row['NombreUsuario']} ya tiene una asignación #{asig_existente['ID_Asignacion']} "
+                        f"en estado {asig_existente['Estado']}. Seleccione esa asignación existente para agregarle más productos.",
+                        'warning'
+                    )
+                    return redirect(url_for('bodega.bodega_nueva_carga_ruta_form'))
+
+                # Validar ruta activa de la empresa
+                cursor.execute("""
+                    SELECT ID_Ruta, Nombre_Ruta
+                    FROM rutas
+                    WHERE ID_Ruta = %s AND ID_Empresa = %s AND Estado = 'Activa'
+                """, (id_ruta_nueva, id_empresa))
+                ruta_nueva_row = cursor.fetchone()
+                if not ruta_nueva_row:
+                    flash("La ruta seleccionada no es válida o está inactiva", 'error')
+                    return redirect(url_for('bodega.bodega_nueva_carga_ruta_form'))
+
+                # Validar vehículo si se proporcionó (no se marca En Ruta todavía hasta que el vendedor inicie)
+                if id_vehiculo_nuevo is not None:
+                    cursor.execute("""
+                        SELECT ID_Vehiculo, Estado
+                        FROM vehiculos
+                        WHERE ID_Vehiculo = %s AND ID_Empresa = %s
+                    """, (id_vehiculo_nuevo, id_empresa))
+                    veh_row = cursor.fetchone()
+                    if not veh_row or veh_row['Estado'] != 'Disponible':
+                        flash("El vehículo seleccionado no está disponible", 'error')
+                        return redirect(url_for('bodega.bodega_nueva_carga_ruta_form'))
+            else:
+                # Validar asignación existente del vendedor (Cargada o Activa)
+                cursor.execute("""
+                    SELECT av.ID_Asignacion, av.ID_Usuario, av.Estado, u.NombreUsuario, r.Nombre_Ruta
+                    FROM asignacion_vendedores av
+                    JOIN usuarios u ON av.ID_Usuario = u.ID_Usuario
+                    JOIN rutas r ON av.ID_Ruta = r.ID_Ruta
+                    WHERE av.ID_Asignacion = %s
+                      AND av.Estado IN ('Activa', 'Cargada')
+                      AND av.ID_Empresa = %s
+                    FOR UPDATE
+                """, (id_asignacion, id_empresa))
+                asignacion = cursor.fetchone()
+                if not asignacion:
+                    flash("La asignación del vendedor no se encuentra disponible (Cargada/Activa) o no existe", 'error')
+                    return redirect(url_for('bodega.bodega_nueva_carga_ruta_form'))
                 
             # Consolidar cantidades por producto antes del AUTO-SPLIT (evita bypass por duplicados)
             totales_por_producto = {}
@@ -4862,6 +5086,26 @@ def bodega_procesar_carga_ruta():
                 flash("No hay productos válidos para transferir", 'error')
                 return redirect(url_for('bodega.bodega_nueva_carga_ruta_form'))
 
+            # Si es modo nueva_cargada, crear ahora la asignación en estado 'Cargada' (ya con stock validado)
+            if modo_destino == 'nueva_cargada':
+                cursor.execute("""
+                    INSERT INTO asignacion_vendedores
+                    (ID_Usuario, ID_Ruta, ID_Vehiculo, Fecha_Asignacion,
+                     Estado, ID_Empresa, ID_Usuario_Asigna, Hora_Inicio, Hora_Fin)
+                    VALUES (%s, %s, %s, %s, 'Cargada', %s, %s, NULL, NULL)
+                """, (
+                    id_usuario_vendedor, id_ruta_nueva, id_vehiculo_nuevo,
+                    fecha, id_empresa, id_usuario
+                ))
+                id_asignacion = cursor.lastrowid
+                asignacion = {
+                    'ID_Asignacion': id_asignacion,
+                    'ID_Usuario': id_usuario_vendedor,
+                    'Estado': 'Cargada',
+                    'NombreUsuario': vendedor_nuevo_row['NombreUsuario'],
+                    'Nombre_Ruta': ruta_nueva_row['Nombre_Ruta'],
+                }
+
             # Precargar costos de última entrada en lote
             costos_map = _obtener_ultimos_costos_batch(cursor, prod_ids_ordenados, id_empresa)
 
@@ -4872,12 +5116,84 @@ def bodega_procesar_carga_ruta():
 
             movimientos_salida_creados = []
 
-            # 1. CREAR MOVIMIENTO DE ENTRADA EN RUTA
             # Total_Productos = cantidad total (DECIMAL), Total_Items = número de líneas/productos distintos (INT)
             total_unidades_carga = sum((p['cantidad'] for p in productos_validos_split), Decimal('0'))
             total_items_count = len(orden_productos)
             total_subtotal_venta = sum((p['cantidad'] * p['precio_ruta'] for p in productos_validos_split), Decimal('0'))
 
+            if modo_destino == 'ruta_pendiente':
+                # MODO PRE-CARGA SOLO A RUTA (sin vendedor asignado aún):
+                # Descuenta bodega (TS) y guarda en cargas_ruta_pendientes en estado PENDIENTE
+                # para que cualquier vendedor que inicie asignación en esta ruta herede automáticamente el stock.
+                cursor.execute("""
+                    INSERT INTO cargas_ruta_pendientes
+                    (ID_Ruta, ID_Empresa, Fecha_Carga, Observacion, ID_Usuario_Creacion,
+                     Documentos_Salida, Total_Productos, Total_Items, Total_Subtotal, Estado)
+                    VALUES (%s, %s, %s, %s, %s, 'CARGA-MULTIPLE', %s, %s, %s, 'PENDIENTE')
+                """, (
+                    id_ruta_nueva, id_empresa, fecha, observacion[:500] if observacion else None,
+                    id_usuario, total_unidades_carga, total_items_count, total_subtotal_venta
+                ))
+                id_carga_pendiente = cursor.lastrowid
+
+                for id_bodega_origen, items in items_por_bodega.items():
+                    obs_salida = f"Traslado salida a ruta {ruta_nueva_row['Nombre_Ruta']} [PRE-CARGA PENDIENTE - En espera de vendedor]"
+                    if observacion:
+                        obs_salida += f" | Obs: {observacion}"
+
+                    cursor.execute("""
+                        INSERT INTO movimientos_inventario
+                        (ID_TipoMovimiento, Fecha, ID_Bodega, ID_Bodega_Destino,
+                         UbicacionEntrega, Observacion, ID_Empresa, ID_Usuario_Creacion, Estado)
+                        VALUES (%s, %s, %s, NULL, NULL, %s, %s, %s, 'Activa')
+                    """, (ID_TS, fecha, id_bodega_origen, obs_salida[:500], id_empresa, id_usuario))
+                    id_mov_salida = cursor.lastrowid
+                    movimientos_salida_creados.append(str(id_mov_salida))
+
+                    for prod in items:
+                        producto_id = prod['id_producto']
+                        cantidad = prod['cantidad']
+                        precio_ruta = prod['precio_ruta']
+                        subtotal_venta = cantidad * precio_ruta
+                        costo_unitario = costos_map.get(producto_id, Decimal('0'))
+                        subtotal_costo = cantidad * costo_unitario
+
+                        cursor.execute("""
+                            INSERT INTO detalle_movimientos_inventario
+                            (ID_Movimiento, ID_Producto, Cantidad, Costo_Unitario, Subtotal, ID_Usuario_Creacion)
+                            VALUES (%s, %s, %s, %s, %s, %s)
+                        """, (id_mov_salida, producto_id, cantidad, costo_unitario, subtotal_costo, id_usuario))
+
+                        cursor.execute("""
+                            UPDATE inventario_bodega
+                            SET Existencias = Existencias - %s
+                            WHERE ID_Bodega = %s AND ID_Producto = %s AND Existencias >= %s
+                        """, (cantidad, id_bodega_origen, producto_id, cantidad))
+                        if cursor.rowcount == 0:
+                            raise ValueError(f"Stock insuficiente en bodega #{id_bodega_origen} para {prod['descripcion']}")
+
+                        cursor.execute("""
+                            INSERT INTO cargas_ruta_pendientes_detalle
+                            (ID_Carga_Ruta, ID_Producto, Cantidad, Precio_Unitario, Subtotal, ID_Movimiento_Origen)
+                            VALUES (%s, %s, %s, %s, %s, %s)
+                        """, (id_carga_pendiente, producto_id, cantidad, precio_ruta, subtotal_venta, id_mov_salida))
+
+                doc_ref = f"TS-{','.join(movimientos_salida_creados)}"
+                cursor.execute("""
+                    UPDATE cargas_ruta_pendientes
+                    SET Documentos_Salida = %s
+                    WHERE ID_Carga_Ruta = %s
+                """, (doc_ref[:120], id_carga_pendiente))
+
+                flash(
+                    f"✅ Pre-carga #{id_carga_pendiente} guardada en espera para {ruta_nueva_row['Nombre_Ruta']} "
+                    f"(sin vendedor asignado aún). Cuando un vendedor inicie asignación en esta ruta, "
+                    f"heredará automáticamente el inventario. Salidas: {doc_ref}",
+                    'success'
+                )
+                return redirect(url_for('bodega.bodega_historial_movimientos'))
+
+            # 1. CREAR MOVIMIENTO DE ENTRADA EN RUTA
             cursor.execute("""
                 INSERT INTO movimientos_ruta_cabecera
                 (ID_Asignacion, ID_TipoMovimiento, ID_Usuario_Registra,
@@ -4891,6 +5207,8 @@ def bodega_procesar_carga_ruta():
             # 2. PROCESAR SALIDAS DE BODEGA E INSERCION DE DETALLES
             for id_bodega_origen, items in items_por_bodega.items():
                 obs_salida = f"Traslado salida a ruta {asignacion['Nombre_Ruta']} (Vendedor: {asignacion['NombreUsuario']})"
+                if asignacion.get('Estado') == 'Cargada':
+                    obs_salida += " [CARGADA - En espera de inicio]"
                 if observacion:
                     obs_salida += f" | Obs: {observacion}"
 
@@ -4944,7 +5262,19 @@ def bodega_procesar_carga_ruta():
                 WHERE ID_Movimiento = %s
             """, (doc_ref[:50], id_movimiento_ruta))
             
-            flash(f"✅ Carga a Ruta registrada exitosamente. Salidas: TS-{','.join(movimientos_salida_creados)}. Carga Ruta: #{id_movimiento_ruta}", 'success')
+            if asignacion.get('Estado') == 'Cargada':
+                flash(
+                    f"✅ Ruta {asignacion['Nombre_Ruta']} ({asignacion['NombreUsuario']}) guardada en estado CARGADA "
+                    f"(en espera de que el vendedor inicie la ruta). Asignación #{id_asignacion} | "
+                    f"Salidas: TS-{','.join(movimientos_salida_creados)} | Carga Ruta: #{id_movimiento_ruta}",
+                    'success'
+                )
+            else:
+                flash(
+                    f"✅ Carga a Ruta registrada exitosamente. Salidas: TS-{','.join(movimientos_salida_creados)}. "
+                    f"Carga Ruta: #{id_movimiento_ruta}",
+                    'success'
+                )
             return redirect(url_for('bodega.bodega_historial_movimientos'))
             
     except Exception as e:
