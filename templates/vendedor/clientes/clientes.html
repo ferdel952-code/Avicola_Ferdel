@@ -83,7 +83,7 @@
             <!-- VERSIÓN MÓVIL: CARDS -->
             <div class="d-block d-md-none">
                 {% for cliente in clientes %}
-                <div class="card border-0 border-bottom rounded-0">
+                <div class="card border-0 border-bottom rounded-0" data-cliente-card="{{ cliente.ID_Cliente }}" data-base-saldo="{{ cliente.Saldo_Pendiente_Total or 0 }}">
                     <div class="card-body p-3">
                         <div class="d-flex justify-content-between align-items-start mb-2">
                             <div class="flex-grow-1">
@@ -94,13 +94,13 @@
                                 </small>
                                 {% endif %}
                             </div>
-                            <div>
+                            <div class="ferdel-cliente-saldo-wrap">
                                 {% if cliente.Saldo_Pendiente_Total and cliente.Saldo_Pendiente_Total > 0 %}
-                                <span class="fw-bold text-danger fs-5">
+                                <span class="fw-bold text-danger fs-5 ferdel-cliente-saldo">
                                     C${{ "{:,.2f}".format(cliente.Saldo_Pendiente_Total) }}
                                 </span>
                                 {% else %}
-                                <span class="text-muted fs-6">C$0.00</span>
+                                <span class="text-muted fs-6 ferdel-cliente-saldo">C$0.00</span>
                                 {% endif %}
                             </div>
                         </div>
@@ -128,8 +128,12 @@
                                 <i class="bi bi-eye me-1"></i> Detalle
                             </a>
                             {% if en_ruta_activa and cliente.Saldo_Pendiente_Total and cliente.Saldo_Pendiente_Total > 0 %}
-                            <button class="btn btn-success flex-grow-1" 
-                                    onclick="abrirModalAbono({{ cliente.ID_Cliente }}, '{{ cliente.Nombre|replace("'", "\\'") }}', {{ cliente.Saldo_Pendiente_Total }})">
+                            <button class="btn btn-success flex-grow-1 ferdel-btn-abono"
+                                    data-cliente-id="{{ cliente.ID_Cliente }}"
+                                    data-cliente-nombre="{{ cliente.Nombre }}"
+                                    data-saldo="{{ cliente.Saldo_Pendiente_Total }}"
+                                    data-cliente-ruc="{{ cliente.RUC_CEDULA or 'N/A' }}"
+                                    onclick="abrirModalAbono(this.dataset.clienteId, this.dataset.clienteNombre, this.dataset.saldo, this.dataset.clienteRuc)">
                                 <i class="bi bi-cash-stack me-1"></i> Abono
                             </button>
                             {% endif %}
@@ -160,7 +164,7 @@
                         </thead>
                         <tbody>
                             {% for cliente in clientes %}
-                            <tr>
+                            <tr data-cliente-row="{{ cliente.ID_Cliente }}" data-base-saldo="{{ cliente.Saldo_Pendiente_Total or 0 }}">
                                 <td class="ps-4 fw-bold">{{ loop.index + (page-1)*per_page }}</td>
                                 <td>
                                     <strong>{{ cliente.Nombre }}</strong>
@@ -182,13 +186,13 @@
                                     <span class="badge bg-info">{{ cliente.Nombre_Ruta }}</span>
                                     {% endif %}
                                 </td>
-                                <td class="text-end pe-4">
+                                <td class="text-end pe-4 ferdel-cliente-saldo-wrap">
                                     {% if cliente.Saldo_Pendiente_Total and cliente.Saldo_Pendiente_Total > 0 %}
-                                    <span class="fw-bold text-danger">
+                                    <span class="fw-bold text-danger ferdel-cliente-saldo">
                                         C${{ "{:,.2f}".format(cliente.Saldo_Pendiente_Total) }}
                                     </span>
                                     {% else %}
-                                    <span class="text-muted">C$0.00</span>
+                                    <span class="text-muted ferdel-cliente-saldo">C$0.00</span>
                                     {% endif %}
                                 </td>
                                 <td class="text-center">
@@ -197,8 +201,12 @@
                                             <i class="bi bi-eye"></i> Detalle
                                         </a>
                                         {% if en_ruta_activa and cliente.Saldo_Pendiente_Total and cliente.Saldo_Pendiente_Total > 0 %}
-                                        <button class="btn btn-sm btn-success" 
-                                                onclick="abrirModalAbono({{ cliente.ID_Cliente }}, '{{ cliente.Nombre|replace("'", "\\'") }}', {{ cliente.Saldo_Pendiente_Total }})">
+                                        <button class="btn btn-sm btn-success ferdel-btn-abono"
+                                                data-cliente-id="{{ cliente.ID_Cliente }}"
+                                                data-cliente-nombre="{{ cliente.Nombre }}"
+                                                data-saldo="{{ cliente.Saldo_Pendiente_Total }}"
+                                                data-cliente-ruc="{{ cliente.RUC_CEDULA or 'N/A' }}"
+                                                onclick="abrirModalAbono(this.dataset.clienteId, this.dataset.clienteNombre, this.dataset.saldo, this.dataset.clienteRuc)">
                                             <i class="bi bi-cash-stack me-1"></i> Abono
                                         </button>
                                         {% endif %}
@@ -327,11 +335,18 @@
     </div>
 </div>
 
+<script src="{{ url_for('static', filename='js/html2canvas.min.js') }}"></script>
 <script>
 // ============================================
 // SISTEMA DE ABONOS PUROS - VERSIÓN CORREGIDA
 // CON DEPURACIÓN Y MANEJO DE ERRORES MEJORADO
 // ============================================
+
+const RECIBO_ABONO_CTX = {
+    empresa: {{ (empresa_info if empresa_info is defined else {'nombre': 'Granja Avícola FerDel', 'ruc': '', 'direccion': '', 'telefono': ''})|tojson }},
+    vendedor: {{ (current_user.username if current_user.is_authenticated else 'Vendedor')|tojson }},
+    ruta: {{ (ruta_actual if ruta_actual is defined else 'Ruta Activa')|tojson }}
+};
 
 let clienteSeleccionado = null;
 
@@ -344,8 +359,8 @@ function formatCurrency(value) {
     });
 }
 
-window.abrirModalAbono = function(id, nombre, saldo) {
-    console.log('🔓 Abriendo modal para cliente:', {id, nombre, saldo});
+window.abrirModalAbono = function(id, nombre, saldo, ruc) {
+    console.log('🔓 Abriendo modal para cliente:', {id, nombre, saldo, ruc});
     
     const modalClienteNombre = document.getElementById('modalClienteNombre');
     const modalSaldoPendiente = document.getElementById('modalSaldoPendiente');
@@ -364,7 +379,8 @@ window.abrirModalAbono = function(id, nombre, saldo) {
     clienteSeleccionado = {
         id: parseInt(id),
         nombre: nombre,
-        saldo: parseFloat(saldo)
+        saldo: parseFloat(saldo),
+        ruc: ruc || 'N/A'
     };
     
     modalClienteNombre.textContent = nombre;
@@ -488,28 +504,57 @@ async function procesarAbono() {
         if (!window.FerDelOffline) {
             throw new Error('Módulo offline no disponible');
         }
+        const saldoAnterior = parseFloat(clienteSeleccionado.saldo) || 0;
+        const nuevoSaldo = Math.max(0, saldoAnterior - monto);
+        const now = new Date();
+        const pad2 = n => String(n).padStart(2, '0');
+        const numeroRecibo = `OFF-${now.getFullYear()}${pad2(now.getMonth() + 1)}${pad2(now.getDate())}-${String(now.getTime()).slice(-4)}`;
+
+        const abonoPayload = {
+            id_cliente: clienteSeleccionado.id,
+            cliente_nombre: clienteSeleccionado.nombre,
+            cliente_ruc: clienteSeleccionado.ruc || 'N/A',
+            monto_abono: monto,
+            saldo_anterior: saldoAnterior,
+            nuevo_saldo: nuevoSaldo,
+            id_metodo_pago: parseInt(idMetodoPagoRaw, 10),
+            metodo_pago_nombre: metodoNombre,
+            vendedor: RECIBO_ABONO_CTX.vendedor,
+            ruta: RECIBO_ABONO_CTX.ruta,
+            empresa: RECIBO_ABONO_CTX.empresa,
+            numero_recibo: numeroRecibo,
+            fecha: now.toISOString()
+        };
+
         await window.FerDelOffline.queueOperation(
             'abono',
-            {
-                id_cliente: clienteSeleccionado.id,
-                cliente_nombre: clienteSeleccionado.nombre,
-                monto_abono: monto,
-                id_metodo_pago: parseInt(idMetodoPagoRaw, 10),
-                metodo_pago_nombre: metodoNombre
-            },
+            abonoPayload,
             `${clienteSeleccionado.nombre} — ${formatCurrency(monto)} (${metodoNombre})`
         );
 
-        mostrarExito(`📦 <strong>Abono guardado sin conexión</strong><br>Cliente: ${clienteSeleccionado.nombre}<br>Monto: ${formatCurrency(monto)}<br>Método: ${metodoNombre}<br><small>Se enviará automáticamente al servidor cuando vuelva el internet.</small>`);
+        // Descontar también en clientes_saldos local (para Nueva Venta) y actualizar la vista de Mis Clientes
+        if (typeof window.FerDelOffline.aplicarAbonoSaldoLocal === 'function') {
+            await window.FerDelOffline.aplicarAbonoSaldoLocal(clienteSeleccionado.id, monto);
+        }
+        if (typeof window.FerDelOffline.renderPageOfflineItems === 'function') {
+            await window.FerDelOffline.renderPageOfflineItems();
+        }
+
+        mostrarExito(`📦 <strong>Abono guardado sin conexión</strong><br>Cliente: ${clienteSeleccionado.nombre}<br>Monto: ${formatCurrency(monto)}<br>Método: ${metodoNombre}<br><small>Abriendo comprobante para imprimir...</small>`);
 
         btn.innerHTML = originalText;
         btn.disabled = false;
 
+        const modalElement = document.getElementById('modalAbono');
+        const modal = modalElement ? bootstrap.Modal.getInstance(modalElement) : null;
+        if (modal) modal.hide();
+
+        // Abrir el recibo imprimible de inmediato (igual que en modo online, con soporte Bluetooth RawBT)
         setTimeout(() => {
-            const modalElement = document.getElementById('modalAbono');
-            const modal = modalElement ? bootstrap.Modal.getInstance(modalElement) : null;
-            if (modal) modal.hide();
-        }, 1600);
+            if (window.FerDelOffline && typeof window.FerDelOffline.abrirReciboAbonoOffline === 'function') {
+                window.FerDelOffline.abrirReciboAbonoOffline(abonoPayload);
+            }
+        }, 350);
     }
 
     if (!navigator.onLine) {
@@ -603,10 +648,25 @@ async function procesarAbono() {
             const modal = bootstrap.Modal.getInstance(modalElement);
             if (modal) modal.hide();
             
-            // Redirigir al recibo después de 2 segundos
+            // Redirigir al recibo para imprimir (con respaldo local si no vino idAbono)
             setTimeout(() => {
-                window.location.href = `/vendedor/abono/${idAbono}/recibo`;
-            }, 2000);
+                if (idAbono) {
+                    window.location.href = `/vendedor/abono/${idAbono}/recibo`;
+                } else if (window.FerDelOffline && typeof window.FerDelOffline.abrirReciboAbonoOffline === 'function') {
+                    window.FerDelOffline.abrirReciboAbonoOffline({
+                        id_cliente: clienteSeleccionado.id,
+                        cliente_nombre: clienteSeleccionado.nombre,
+                        cliente_ruc: clienteSeleccionado.ruc || 'N/A',
+                        monto_abono: monto,
+                        saldo_anterior: parseFloat(clienteSeleccionado.saldo) || monto,
+                        nuevo_saldo: Math.max(0, (parseFloat(clienteSeleccionado.saldo) || monto) - monto),
+                        metodo_pago_nombre: data.metodo_pago || metodoNombre,
+                        vendedor: RECIBO_ABONO_CTX.vendedor,
+                        ruta: RECIBO_ABONO_CTX.ruta,
+                        empresa: RECIBO_ABONO_CTX.empresa
+                    });
+                }
+            }, 900);
             
         } else {
             mostrarError(data.error || 'Error al procesar el abono');

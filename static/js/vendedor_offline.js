@@ -255,6 +255,48 @@
         return Array.isArray(ventas) ? ventas.filter(v => v && v.estado === 'pendiente') : [];
     }
 
+    async function aplicarAbonoSaldoLocal(idCliente, montoAbono) {
+        const cid = String(idCliente || '');
+        const monto = parseFloat(montoAbono) || 0;
+        if (!cid || monto <= 0) return false;
+
+        try {
+            const clientesLocal = await readVentasAppKey('clientes_saldos');
+            if (!clientesLocal || typeof clientesLocal !== 'object') return false;
+
+            let changed = false;
+            const applyToObj = obj => {
+                if (!obj || typeof obj !== 'object') return;
+                const actual = parseFloat(obj.saldo_pendiente) || 0;
+                obj.saldo_pendiente = Math.max(0, actual - monto);
+                obj.ultima_actualizacion_offline = new Date().toISOString();
+                changed = true;
+            };
+
+            if (clientesLocal.data && clientesLocal.data[cid]) {
+                applyToObj(clientesLocal.data[cid]);
+            }
+            if (clientesLocal.clientes && clientesLocal.clientes[cid]) {
+                applyToObj(clientesLocal.clientes[cid]);
+            }
+            if (Array.isArray(clientesLocal.lista)) {
+                clientesLocal.lista.forEach(item => {
+                    if (item && String(item.id) === cid) {
+                        applyToObj(item);
+                    }
+                });
+            }
+
+            if (changed) {
+                await writeVentasAppKey('clientes_saldos', clientesLocal);
+            }
+            return changed;
+        } catch (err) {
+            console.warn('[FerDelOffline] Error actualizando saldo local en clientes_saldos:', err);
+            return false;
+        }
+    }
+
     // ===== Sincronización de Clientes Rápidos (siempre corre PRIMERO para remapear IDs) =====
     async function syncClientesRapidos() {
         if (!navigator.onLine) return { synced: 0, failed: 0, idMap: {} };
@@ -718,6 +760,9 @@
             html += `<h6 class="fw-bold text-success mt-2 mb-2">Otras operaciones pendientes (${ops.length})</h6>`;
             ops.forEach(op => {
                 const fecha = op.createdAt ? new Date(op.createdAt).toLocaleString('es-NI') : '';
+                const printBtn = op.type === 'abono'
+                    ? `<button type="button" class="btn btn-sm btn-outline-success ferdel-print-abono" data-id="${escapeHtml(op.id)}" title="Imprimir recibo"><i class="bi bi-printer"></i></button>`
+                    : '';
                 html += `<div class="border rounded p-2 mb-2 bg-light small d-flex justify-content-between align-items-start gap-2">
                     <div>
                         <span class="badge bg-secondary mb-1">${escapeHtml(labels[op.type] || op.type)}</span>
@@ -725,9 +770,12 @@
                         <div class="text-muted">${escapeHtml(fecha)}</div>
                         ${op.error ? `<div class="text-danger mt-1">Último error: ${escapeHtml(op.error)}</div>` : ''}
                     </div>
-                    <button type="button" class="btn btn-sm btn-outline-danger ferdel-del-op" data-id="${escapeHtml(op.id)}" title="Eliminar">
-                        <i class="bi bi-trash"></i>
-                    </button>
+                    <div class="d-flex gap-1">
+                        ${printBtn}
+                        <button type="button" class="btn btn-sm btn-outline-danger ferdel-del-op" data-id="${escapeHtml(op.id)}" title="Eliminar">
+                            <i class="bi bi-trash"></i>
+                        </button>
+                    </div>
                 </div>`;
             });
         }
@@ -747,6 +795,15 @@
                 cancelButtonText: 'Sincronizar ahora',
                 cancelButtonColor: '#2c5e2e',
                 didOpen: () => {
+                    document.querySelectorAll('.ferdel-print-abono').forEach(btn => {
+                        btn.addEventListener('click', function () {
+                            const id = this.getAttribute('data-id');
+                            const target = ops.find(o => o.id === id);
+                            if (target && target.payload) {
+                                abrirReciboAbonoOffline(Object.assign({}, target.payload, { fecha: target.createdAt }));
+                            }
+                        });
+                    });
                     document.querySelectorAll('.ferdel-del-op').forEach(btn => {
                         btn.addEventListener('click', async function () {
                             const id = this.getAttribute('data-id');
@@ -856,19 +913,355 @@
                         </div>
                         <div class="list-group list-group-flush">
                             ${ops.map(o => `
-                                <div class="list-group-item d-flex justify-content-between align-items-center">
+                                <div class="list-group-item d-flex justify-content-between align-items-center gap-2">
                                     <div>
                                         <strong>${escapeHtml(o.payload.cliente_nombre || 'Cliente #' + o.payload.id_cliente)}</strong>
                                         <div class="small text-muted">${escapeHtml(o.payload.metodo_pago_nombre || 'Pago')} &bull; ${new Date(o.createdAt).toLocaleString('es-NI')}</div>
                                     </div>
-                                    <span class="fw-bold text-success">${formatCurrency(o.payload.monto_abono)}</span>
+                                    <div class="d-flex align-items-center gap-2">
+                                        <span class="fw-bold text-success">${formatCurrency(o.payload.monto_abono)}</span>
+                                        <button type="button" class="btn btn-sm btn-outline-dark ferdel-reprint-abono" data-op-id="${escapeHtml(o.id)}">
+                                            <i class="bi bi-printer me-1"></i>Recibo
+                                        </button>
+                                    </div>
                                 </div>
                             `).join('')}
                         </div>
                     </div>
                 `;
+                box.querySelectorAll('.ferdel-reprint-abono').forEach(btn => {
+                    btn.addEventListener('click', function () {
+                        const id = this.getAttribute('data-op-id');
+                        const target = ops.find(o => o.id === id);
+                        if (target && target.payload) {
+                            abrirReciboAbonoOffline(Object.assign({}, target.payload, { fecha: target.createdAt }));
+                        }
+                    });
+                });
             }
         }
+        // 3. En página de Mis Clientes: reflejar abonos offline pendientes en los saldos visibles y botones
+        const clienteNodes = document.querySelectorAll('[data-cliente-card], [data-cliente-row]');
+        if (clienteNodes.length > 0) {
+            const abonoOps = (await getPendingOperations()).filter(o => o.type === 'abono');
+            const abonadoPorCliente = {};
+            abonoOps.forEach(op => {
+                const cid = String((op.payload && op.payload.id_cliente) || '');
+                const m = parseFloat((op.payload && op.payload.monto_abono) || 0) || 0;
+                if (cid && m > 0) {
+                    abonadoPorCliente[cid] = (abonadoPorCliente[cid] || 0) + m;
+                }
+            });
+
+            clienteNodes.forEach(node => {
+                const cid = node.getAttribute('data-cliente-card') || node.getAttribute('data-cliente-row');
+                const baseSaldo = parseFloat(node.getAttribute('data-base-saldo') || '0') || 0;
+                const abonadoOffline = abonadoPorCliente[String(cid)] || 0;
+                const saldoActual = Math.max(0, baseSaldo - abonadoOffline);
+
+                const saldoEl = node.querySelector('.ferdel-cliente-saldo');
+                if (saldoEl) {
+                    saldoEl.textContent = formatCurrency(saldoActual);
+                    if (saldoActual > 0.005) {
+                        saldoEl.classList.remove('text-muted');
+                        saldoEl.classList.add('text-danger', 'fw-bold');
+                    } else {
+                        saldoEl.classList.remove('text-danger', 'fw-bold');
+                        saldoEl.classList.add('text-muted');
+                    }
+                }
+
+                const wrap = node.querySelector('.ferdel-cliente-saldo-wrap');
+                if (wrap) {
+                    let badge = wrap.querySelector('.ferdel-offline-abono-badge');
+                    if (abonadoOffline > 0) {
+                        if (!badge) {
+                            badge = document.createElement('small');
+                            badge.className = 'd-block text-success fw-semibold ferdel-offline-abono-badge';
+                            wrap.appendChild(badge);
+                        }
+                        badge.textContent = `Abono offline: -${formatCurrency(abonadoOffline)}`;
+                    } else if (badge) {
+                        badge.remove();
+                    }
+                }
+
+                const btnAbono = node.querySelector('.ferdel-btn-abono');
+                if (btnAbono) {
+                    btnAbono.dataset.saldo = saldoActual.toFixed(2);
+                    if (saldoActual <= 0.005) {
+                        btnAbono.disabled = true;
+                        btnAbono.classList.remove('btn-success');
+                        btnAbono.classList.add('btn-secondary');
+                        btnAbono.innerHTML = '<i class="bi bi-check-circle me-1"></i> Saldado';
+                    } else {
+                        btnAbono.disabled = false;
+                        btnAbono.classList.remove('btn-secondary');
+                        btnAbono.classList.add('btn-success');
+                        btnAbono.innerHTML = '<i class="bi bi-cash-stack me-1"></i> Abono';
+                    }
+                }
+            });
+        }
+    }
+
+    // ===== Recibo imprimible de Abono Offline (mismo formato 58mm + Bluetooth RawBT que recibo_abono.html) =====
+    async function resolverLogoDataUrl() {
+        const svgFallback = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 120">' +
+            '<rect width="400" height="120" fill="#2c5e2e" rx="10"/>' +
+            '<text x="200" y="65" font-family="Arial" font-size="36" fill="white" text-anchor="middle" font-weight="bold">FERDEL</text>' +
+            '<text x="200" y="96" font-family="Arial" font-size="16" fill="#ffd966" text-anchor="middle">Granja Avícola</text>' +
+            '</svg>'
+        );
+
+        try {
+            let resp = null;
+            if ('caches' in window) {
+                resp = await caches.match('/static/ferdel.png', { ignoreSearch: true });
+            }
+            if (!resp) {
+                resp = await fetch('/static/ferdel.png', { cache: 'force-cache' });
+            }
+            if (resp && resp.ok) {
+                const blob = await resp.blob();
+                return await new Promise(resolve => {
+                    const reader = new FileReader();
+                    reader.onloadend = () => resolve(reader.result || svgFallback);
+                    reader.onerror = () => resolve(svgFallback);
+                    reader.readAsDataURL(blob);
+                });
+            }
+        } catch (_) {}
+        return svgFallback;
+    }
+
+    async function abrirReciboAbonoOffline(datos) {
+        const d = datos || {};
+        const empresa = d.empresa || {};
+        const empresaNombre = empresa.nombre || 'Granja Avícola FerDel';
+        const empresaRuc = empresa.ruc || '';
+        const empresaDir = empresa.direccion || '';
+        const empresaTel = empresa.telefono || '';
+
+        const monto = parseFloat(d.monto_abono) || 0;
+        const saldoAnterior = parseFloat(d.saldo_anterior !== undefined ? d.saldo_anterior : monto) || 0;
+        const nuevoSaldo = Math.max(0, parseFloat(d.nuevo_saldo !== undefined ? d.nuevo_saldo : (saldoAnterior - monto)) || 0);
+
+        const fechaObj = d.fecha ? new Date(d.fecha) : new Date();
+        const pad2 = n => String(n).padStart(2, '0');
+        const fechaTexto = `${pad2(fechaObj.getDate())}/${pad2(fechaObj.getMonth() + 1)}/${fechaObj.getFullYear()} ${pad2(fechaObj.getHours())}:${pad2(fechaObj.getMinutes())}:${pad2(fechaObj.getSeconds())}`;
+        const numeroRecibo = d.numero_recibo || (`OFF-${fechaObj.getFullYear()}${pad2(fechaObj.getMonth() + 1)}${pad2(fechaObj.getDate())}-${String(fechaObj.getTime()).slice(-4)}`);
+
+        const clienteNombre = d.cliente_nombre || ('Cliente #' + (d.id_cliente || ''));
+        const clienteRuc = d.cliente_ruc || 'N/A';
+        const vendedorNombre = d.vendedor || 'Vendedor';
+        const rutaNombre = d.ruta || 'Ruta Activa';
+        const metodoPago = d.metodo_pago_nombre || 'Efectivo';
+        const esCancelada = nuevoSaldo <= 0.005;
+
+        const logoSrc = await resolverLogoDataUrl();
+        const originBase = window.location.origin;
+
+        const reciboHtml = `<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <base href="${escapeHtml(originBase)}/">
+    <title>Recibo de Abono ${escapeHtml(numeroRecibo)}</title>
+    <style>
+        @media print {
+            @page { margin: 0; size: auto; }
+            body {
+                margin: 0; padding: 0;
+                font-family: Arial, Helvetica, sans-serif;
+                font-size: 14px !important; line-height: 1.2;
+                background: #fff;
+                -webkit-print-color-adjust: exact !important;
+                print-color-adjust: exact !important;
+            }
+            .no-print { display: none !important; }
+            .ticket {
+                width: 100% !important; max-width: 100% !important;
+                margin: 0 auto !important; padding: 4px 4px 45px 4px !important;
+                border: none !important; box-shadow: none !important;
+                page-break-inside: avoid;
+            }
+            .size-9 { font-size: 12px !important; }
+            .size-10 { font-size: 13.5px !important; }
+            .size-11 { font-size: 14.5px !important; }
+            .size-12 { font-size: 15.5px !important; }
+            .size-14 { font-size: 17.5px !important; }
+            .size-16 { font-size: 20px !important; }
+            .saldo-row { font-size: 13.5px !important; }
+            .info-row { font-size: 13px !important; }
+            .total-row { font-size: 16px !important; }
+            .logo-ajustada { max-width: 35% !important; width: 35% !important; }
+        }
+        body { font-family: Arial, Helvetica, sans-serif; font-size: 11px; margin: 0; padding: 10px; background: #f0f0f0; }
+        .ticket { width: 58mm; margin: 0 auto; background: white; padding: 6px; border: 1px solid #ccc; }
+        .text-center { text-align: center; }
+        .bold { font-weight: bold; }
+        .divider { border-top: 1px dashed #000; margin: 8px 0; }
+        .double-divider { border-top: 2px solid #000; margin: 10px 0; }
+        .saldo-row { display: flex; justify-content: space-between; padding: 5px 0; }
+        .total-row { display: flex; justify-content: space-between; padding: 8px 0; border-top: 2px solid #000; margin-top: 5px; font-weight: bold; font-size: 13px; }
+        .abono-row { color: #2e7d32; font-weight: bold; }
+        .info-row { display: flex; justify-content: space-between; padding: 3px 0; font-size: 10px; gap: 6px; }
+        .footer { margin-top: 15px; text-align: center; font-size: 10px; }
+        .btn { background: #2e7d32; color: white; border: none; padding: 10px 18px; margin: 5px; cursor: pointer; border-radius: 6px; font-size: 13px; font-weight: bold; }
+        .btn-bt { background: #ff9800; color: white; }
+        .btn-secondary { background: #666; }
+        .metodo-pago { background: #f0f0f0; padding: 2px 6px; border-radius: 3px; display: inline-block; font-size: 9px; }
+        .offline-tag { display: inline-block; background: #fff3cd; color: #856404; border: 1px solid #ffeeba; padding: 2px 8px; border-radius: 10px; font-size: 9px; font-weight: bold; margin-top: 4px; }
+        .sello-cancelada { position: relative; margin: 10px auto; text-align: center; }
+        .sello-texto {
+            display: inline-block; border: 3px solid #d32f2f; padding: 6px 15px;
+            font-size: 14px; font-weight: bold; color: #d32f2f;
+            background: rgba(211, 47, 47, 0.05); transform: rotate(-20deg);
+            text-transform: uppercase; letter-spacing: 3px; font-family: 'Courier New', monospace;
+        }
+        .logo-ajustada { max-width: 24%; width: 24%; height: auto; display: block; margin: 0 auto 8px auto; object-fit: contain; }
+        .size-9 { font-size: 9px; }
+        .size-10 { font-size: 10px; }
+        .size-11 { font-size: 11px; }
+        .size-12 { font-size: 12px; }
+        .size-14 { font-size: 14px; }
+        .size-16 { font-size: 16px; }
+    </style>
+</head>
+<body>
+    <div class="ticket">
+        <div class="text-center">
+            <img src="${logoSrc}" alt="Logo ${escapeHtml(empresaNombre)}" class="logo-ajustada" />
+            <div class="bold size-10">${escapeHtml(empresaNombre)}</div>
+            ${empresaRuc ? `<div class="size-9">RUC: ${escapeHtml(empresaRuc)}</div>` : ''}
+            ${empresaDir ? `<div class="size-9">${escapeHtml(empresaDir)}</div>` : ''}
+            ${empresaTel ? `<div class="size-9">Tel: ${escapeHtml(empresaTel)}</div>` : ''}
+        </div>
+
+        <div class="double-divider"></div>
+
+        <div class="text-center bold size-16">RECIBO DE ABONO</div>
+        <div class="text-center size-10">N° ${escapeHtml(numeroRecibo)}</div>
+        <div class="text-center size-9">${escapeHtml(fechaTexto)}</div>
+        <div class="text-center"><span class="offline-tag">COMPROBANTE OFFLINE</span></div>
+
+        <div class="divider"></div>
+
+        <div class="info-row"><span class="bold">Cliente:</span><span>${escapeHtml(clienteNombre)}</span></div>
+        <div class="info-row"><span class="bold">RUC/Cédula:</span><span>${escapeHtml(clienteRuc)}</span></div>
+        <div class="info-row"><span class="bold">Recibido por:</span><span>${escapeHtml(vendedorNombre)}</span></div>
+        <div class="info-row"><span class="bold">Ruta:</span><span>${escapeHtml(rutaNombre)}</span></div>
+        <div class="info-row"><span class="bold">Forma de Pago:</span><span><span class="metodo-pago">${escapeHtml(metodoPago)}</span></span></div>
+
+        <div class="divider"></div>
+
+        <div class="saldo-row"><span>Saldo Pendiente</span><span>${escapeHtml(formatCurrency(saldoAnterior))}</span></div>
+        <div class="saldo-row abono-row"><span>Abono del Cliente</span><span>${escapeHtml(formatCurrency(monto))}</span></div>
+
+        <div class="divider"></div>
+
+        <div class="total-row"><span>Nuevo Saldo</span><span>${escapeHtml(formatCurrency(nuevoSaldo))}</span></div>
+
+        ${esCancelada ? '<div class="sello-cancelada"><div class="sello-texto">CANCELADA</div></div>' : ''}
+
+        <div class="footer">
+            <div class="bold">¡Gracias por su pago!</div>
+            <div>Este documento es un comprobante de abono</div>
+            <div class="divider"></div>
+            <div>--- Original: Cliente (Offline) ---</div>
+        </div>
+    </div>
+
+    <div class="no-print text-center" style="margin-top: 15px;">
+        <button onclick="window.print()" class="btn">🖨️ Imprimir</button>
+        <button onclick="imprimirRapidoRawBT(event)" class="btn btn-bt">⚡ Imprimir Rápido (Bluetooth)</button>
+        <button onclick="volverAtras()" class="btn btn-secondary">📋 Volver</button>
+    </div>
+
+    <script src="/static/js/html2canvas.min.js"><\/script>
+    <script>
+        function volverAtras() {
+            if (window.opener && !window.opener.closed) {
+                window.close();
+            } else {
+                window.location.href = '/vendedor/vendedor/clientes';
+            }
+        }
+        function imprimirRapidoRawBT(event) {
+            const btn = event ? event.currentTarget : null;
+            let originalText = '';
+            if (btn) {
+                originalText = btn.innerHTML;
+                btn.disabled = true;
+                btn.innerHTML = '⌛ Generando...';
+            }
+            const h2c = window.html2canvas || (window.opener && window.opener.html2canvas);
+            const element = document.querySelector('.ticket');
+            if (!element || typeof h2c !== 'function') {
+                alert('No se encontró html2canvas para Bluetooth. Usa el botón Imprimir.');
+                if (btn) { btn.disabled = false; btn.innerHTML = originalText; }
+                return;
+            }
+            h2c(element, {
+                scale: 2.5,
+                useCORS: true,
+                allowTaint: true,
+                backgroundColor: '#ffffff',
+                onclone: function(clonedDoc) {
+                    const clonedContainer = clonedDoc.querySelector('.ticket');
+                    if (clonedContainer) {
+                        clonedContainer.style.setProperty('font-size', '14px', 'important');
+                        const sizes = { 'size-9': '12px', 'size-10': '13.5px', 'size-11': '14.5px', 'size-12': '15.5px', 'size-14': '17.5px', 'size-16': '20px' };
+                        Object.keys(sizes).forEach(cls => {
+                            clonedContainer.querySelectorAll('.' + cls).forEach(el => el.style.setProperty('font-size', sizes[cls], 'important'));
+                        });
+                        clonedContainer.querySelectorAll('.saldo-row').forEach(el => el.style.setProperty('font-size', '13.5px', 'important'));
+                        clonedContainer.querySelectorAll('.info-row').forEach(el => el.style.setProperty('font-size', '13px', 'important'));
+                        clonedContainer.querySelectorAll('.total-row').forEach(el => el.style.setProperty('font-size', '16px', 'important'));
+                        const logo = clonedContainer.querySelector('.logo-ajustada');
+                        if (logo) { logo.style.setProperty('max-width', '35%', 'important'); logo.style.setProperty('width', '35%', 'important'); }
+                        clonedContainer.style.setProperty('padding', '12px', 'important');
+                    }
+                }
+            }).then(canvas => {
+                const imgData = canvas.toDataURL('image/png');
+                const base64Data = imgData.split(',')[1];
+                if (btn) { btn.disabled = false; btn.innerHTML = originalText; }
+                window.location.href = 'rawbt:data:image/png;base64,' + base64Data;
+            }).catch(err => {
+                alert('Error al generar imagen para Bluetooth: ' + (err && err.message ? err.message : err));
+                if (btn) { btn.disabled = false; btn.innerHTML = originalText; }
+            });
+        }
+        document.addEventListener('keydown', function (e) {
+            if ((e.ctrlKey || e.metaKey) && e.key === 'p') {
+                e.preventDefault();
+                window.print();
+            }
+        });
+    <\/script>
+</body>
+</html>`;
+
+        try {
+            const printWin = window.open('', '_blank');
+            if (printWin) {
+                printWin.document.open();
+                printWin.document.write(reciboHtml);
+                printWin.document.close();
+                return true;
+            }
+        } catch (_) {}
+
+        // Fallback si el navegador/PWA bloquea popups: renderizar en la vista actual
+        const inlineHtml = reciboHtml.replace("window.location.href = '/vendedor/vendedor/clientes';", "window.location.reload();");
+        document.open();
+        document.write(inlineHtml);
+        document.close();
+        return true;
     }
 
     // ===== Intercepción offline automática para formularios de Gastos y Combustible =====
@@ -1078,6 +1471,8 @@
         renderGlobalSyncBar,
         renderPageOfflineItems,
         openPendingModal,
+        abrirReciboAbonoOffline,
+        aplicarAbonoSaldoLocal,
         formatCurrency
     };
 })();

@@ -809,6 +809,22 @@ def vendedor_clientes():
                 """)
                 metodos_pago = cursor.fetchall()
             
+            # Obtener datos de la empresa para recibos offline
+            id_empresa = asignacion.get('ID_Empresa') or session.get('id_empresa', 1)
+            cursor.execute("""
+                SELECT Nombre_Empresa, RUC, Direccion, Telefono
+                FROM empresa
+                WHERE ID_Empresa = %s
+                LIMIT 1
+            """, (id_empresa,))
+            emp_row = cursor.fetchone() or {}
+            empresa_info = {
+                'nombre': emp_row.get('Nombre_Empresa') or 'Granja Avícola FerDel',
+                'ruc': emp_row.get('RUC') or '',
+                'direccion': emp_row.get('Direccion') or '',
+                'telefono': emp_row.get('Telefono') or ''
+            }
+            
             total_pages = (total + per_page - 1) // per_page
             
             return render_template('vendedor/clientes/clientes.html',
@@ -823,6 +839,7 @@ def vendedor_clientes():
                                  metodos_pago=metodos_pago,
                                  en_ruta_activa=en_ruta_activa,
                                  ruta_actual=asignacion['Nombre_Ruta'],
+                                 empresa_info=empresa_info,
                                  fecha_actual=datetime.now().strftime('%d/%m/%Y'))
                              
     except Exception as e:
