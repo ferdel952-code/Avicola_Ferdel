@@ -84,6 +84,342 @@ def exportar_excel(datos, nombre_archivo):
     response.headers['Content-type'] = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
     return response
 
+
+
+def exportar_pdf_general_consolidado(context, nombre_archivo="Reporte_General_Consolidado"):
+    """Genera un único PDF multi-sección con el resumen general del sistema."""
+    from reportlab.lib.pagesizes import letter
+    from reportlab.lib import colors
+    from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+
+    buffer = io.BytesIO()
+    doc = SimpleDocTemplate(
+        buffer,
+        pagesize=letter,
+        rightMargin=28,
+        leftMargin=28,
+        topMargin=28,
+        bottomMargin=28,
+    )
+
+    story = []
+    styles = getSampleStyleSheet()
+
+    titulo_style = ParagraphStyle(
+        'GenTitulo', parent=styles['Heading1'],
+        fontName='Helvetica-Bold', fontSize=15,
+        textColor=colors.HexColor('#1e293b'), spaceAfter=3
+    )
+    subtitulo_style = ParagraphStyle(
+        'GenSub', parent=styles['Heading2'],
+        fontName='Helvetica-Bold', fontSize=10.5,
+        textColor=colors.HexColor('#0f766e'), spaceBefore=12, spaceAfter=5
+    )
+    meta_style = ParagraphStyle(
+        'GenMeta', parent=styles['Normal'],
+        fontName='Helvetica', fontSize=8.5,
+        textColor=colors.HexColor('#475569'), spaceAfter=10
+    )
+    body_style = ParagraphStyle(
+        'GenBody', parent=styles['Normal'],
+        fontName='Helvetica', fontSize=7.5, leading=9.5
+    )
+    body_bold = ParagraphStyle(
+        'GenBodyBold', parent=styles['Normal'],
+        fontName='Helvetica-Bold', fontSize=7.5, leading=9.5
+    )
+    body_right = ParagraphStyle(
+        'GenBodyRight', parent=styles['Normal'],
+        fontName='Helvetica', fontSize=7.5, leading=9.5, alignment=2
+    )
+    body_right_bold = ParagraphStyle(
+        'GenBodyRightBold', parent=styles['Normal'],
+        fontName='Helvetica-Bold', fontSize=7.5, leading=9.5, alignment=2
+    )
+
+    def fmt_money(val):
+        try:
+            return f"C${float(val or 0):,.2f}"
+        except (ValueError, TypeError):
+            return "C$0.00"
+
+    def crear_tabla(headers, data_rows, col_widths=None, header_bg='#1e293b', right_cols=None):
+        if not data_rows:
+            return Paragraph("No hay registros para mostrar en esta sección.", body_style)
+        right_cols = set(right_cols or [])
+        table_data = []
+        header_cells = [
+            Paragraph(
+                f"<b>{h}</b>",
+                ParagraphStyle(
+                    f'GH_{idx}', parent=styles['Normal'],
+                    fontName='Helvetica-Bold', fontSize=7.5,
+                    textColor=colors.whitesmoke,
+                    alignment=2 if idx in right_cols else 0
+                )
+            )
+            for idx, h in enumerate(headers)
+        ]
+        table_data.append(header_cells)
+
+        for r_idx, row in enumerate(data_rows):
+            is_total = str(row[0] if row else '').upper().startswith('TOTAL')
+            row_cells = []
+            for c_idx, val in enumerate(row):
+                if isinstance(val, Paragraph):
+                    row_cells.append(val)
+                else:
+                    txt = str(val if val is not None else '')
+                    if c_idx in right_cols:
+                        row_cells.append(Paragraph(txt, body_right_bold if is_total else body_right))
+                    else:
+                        row_cells.append(Paragraph(txt, body_bold if is_total else body_style))
+            table_data.append(row_cells)
+
+        t = Table(table_data, colWidths=col_widths, repeatRows=1)
+        style_cmds = [
+            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor(header_bg)),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('TOPPADDING', (0, 0), (-1, -1), 4),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+            ('LEFTPADDING', (0, 0), (-1, -1), 5),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 5),
+            ('GRID', (0, 0), (-1, -1), 0.35, colors.HexColor('#cbd5e1')),
+        ]
+        for idx in range(1, len(table_data)):
+            if idx % 2 == 0:
+                style_cmds.append(('BACKGROUND', (0, idx), (-1, idx), colors.HexColor('#f8fafc')))
+        if str(data_rows[-1][0] if data_rows[-1] else '').upper().startswith('TOTAL'):
+            style_cmds.append(('BACKGROUND', (0, -1), (-1, -1), colors.HexColor('#e2e8f0')))
+        t.setStyle(TableStyle(style_cmds))
+        return t
+
+    empresa_nombre = context.get('empresa_nombre') or 'FerDel'
+    periodo_txt = context.get('periodo_texto') or 'Histórico completo'
+    secciones = context.get('secciones') or {}
+
+    story.append(Paragraph(f"{empresa_nombre} - REPORTE GENERAL CONSOLIDADO", titulo_style))
+    story.append(Paragraph(
+        f"Período: {periodo_txt}  |  Generado: {datetime.now().strftime('%d/%m/%Y %I:%M %p')}",
+        meta_style
+    ))
+
+    # 1. Resumen Ejecutivo
+    if secciones.get('resumen', True):
+        res = context.get('resumen') or {}
+        story.append(Paragraph("1. Resumen Ejecutivo", subtitulo_style))
+        res_rows = [
+            ["Total Ventas del Período (Oficina + Ruta)", fmt_money(res.get('total_ventas', 0))],
+            ["  - Ventas de Contado", fmt_money(res.get('ventas_contado', 0))],
+            ["  - Ventas al Crédito", fmt_money(res.get('ventas_credito', 0))],
+            ["Total Cobros y Abonos Recibidos (CxC)", fmt_money(res.get('total_cobros', 0))],
+            ["Total Gastos Operativos (Oficina + Ruta)", fmt_money(res.get('total_gastos', 0))],
+            ["Cartera Pendiente por Cobrar (Clientes)", fmt_money(res.get('saldo_cxc_total', 0))],
+            ["Deuda Pendiente por Pagar (Proveedores)", fmt_money(res.get('saldo_cxp_total', 0))],
+            ["Cruces de Cuentas Activos en el Período", fmt_money(res.get('total_cruces', 0))],
+        ]
+        story.append(crear_tabla(
+            ["Indicador Clave", "Monto"],
+            res_rows,
+            col_widths=[390, 165],
+            header_bg='#0f172a',
+            right_cols={1}
+        ))
+        story.append(Spacer(1, 6))
+
+    # 2. Clientes con sus Saldos Actualizados
+    if secciones.get('clientes', True):
+        story.append(Paragraph("2. Clientes con Saldos Actualizados", subtitulo_style))
+        clientes = context.get('clientes') or []
+        cli_rows = []
+        tot_saldo = 0.0
+        tot_vencido = 0.0
+        for c in clientes:
+            s = float(c.get('Saldo_Actual') or 0)
+            v = float(c.get('Monto_Vencido') or 0)
+            tot_saldo += s
+            tot_vencido += v
+            cli_rows.append([
+                c.get('Nombre') or 'N/A',
+                c.get('Telefono') or 'N/A',
+                c.get('Perfil') or 'General',
+                str(c.get('Docs_Pendientes') or 0),
+                fmt_money(v),
+                fmt_money(s),
+            ])
+        if cli_rows:
+            cli_rows.append([f"TOTAL ({len(clientes)} clientes)", "", "", "", fmt_money(tot_vencido), fmt_money(tot_saldo)])
+        story.append(crear_tabla(
+            ["Cliente", "Teléfono", "Perfil", "Docs.", "Vencido", "Saldo Actual"],
+            cli_rows,
+            col_widths=[165, 75, 75, 40, 100, 100],
+            header_bg='#1e3a8a',
+            right_cols={3, 4, 5}
+        ))
+        story.append(Spacer(1, 6))
+
+    # 3. Resumen de Ventas
+    if secciones.get('ventas', True):
+        story.append(Paragraph("3. Detalle de Ventas del Período", subtitulo_style))
+        ventas = context.get('ventas') or []
+        v_rows = []
+        tot_v = 0.0
+        for v in ventas:
+            m = float(v.get('Total_Venta') or 0)
+            tot_v += m
+            f_val = v.get('Fecha')
+            f_str = f_val.strftime('%d/%m/%Y') if hasattr(f_val, 'strftime') else str(f_val or '')
+            v_rows.append([
+                f_str,
+                v.get('Origen') or 'OFICINA',
+                v.get('Factura_Numero') or '',
+                v.get('Cliente') or '',
+                v.get('Vendedor') or '',
+                v.get('Tipo_Venta') or '',
+                fmt_money(m),
+            ])
+        if v_rows:
+            v_rows.append([f"TOTAL ({len(ventas)} facturas)", "", "", "", "", "", fmt_money(tot_v)])
+        story.append(crear_tabla(
+            ["Fecha", "Origen", "Factura", "Cliente", "Vendedor", "Tipo", "Total"],
+            v_rows,
+            col_widths=[60, 52, 62, 138, 88, 60, 95],
+            header_bg='#065f46',
+            right_cols={6}
+        ))
+        story.append(Spacer(1, 6))
+
+    # 4. Desempeño de Vendedores
+    if secciones.get('vendedores', True):
+        story.append(Paragraph("4. Desempeño por Vendedor", subtitulo_style))
+        vendedores = context.get('vendedores') or []
+        vend_rows = []
+        t_fac = 0
+        t_vend = 0.0
+        t_cont = 0.0
+        t_cred = 0.0
+        t_cobr = 0.0
+        for vd in vendedores:
+            facs = int(vd.get('Facturas') or 0)
+            tv = float(vd.get('Total_Vendido') or 0)
+            tc = float(vd.get('Contado') or 0)
+            tcr = float(vd.get('Credito') or 0)
+            tcb = float(vd.get('Total_Cobrado') or 0)
+            t_fac += facs
+            t_vend += tv
+            t_cont += tc
+            t_cred += tcr
+            t_cobr += tcb
+            vend_rows.append([
+                vd.get('Vendedor') or 'N/A',
+                str(facs),
+                fmt_money(tc),
+                fmt_money(tcr),
+                fmt_money(tv),
+                fmt_money(tcb),
+            ])
+        if vend_rows:
+            vend_rows.append([
+                f"TOTAL ({len(vendedores)} vendedores)",
+                str(t_fac),
+                fmt_money(t_cont),
+                fmt_money(t_cred),
+                fmt_money(t_vend),
+                fmt_money(t_cobr),
+            ])
+        story.append(crear_tabla(
+            ["Vendedor", "Fact.", "Contado", "Crédito", "Total Vendido", "Cobros/Abonos"],
+            vend_rows,
+            col_widths=[145, 40, 90, 90, 95, 95],
+            header_bg='#4338ca',
+            right_cols={1, 2, 3, 4, 5}
+        ))
+        story.append(Spacer(1, 6))
+
+    # 5. Proveedores (CxP) y Flujo de Caja
+    if secciones.get('proveedores_caja', True):
+        story.append(Paragraph("5. Proveedores (CxP) y Flujo de Caja", subtitulo_style))
+        proveedores = context.get('proveedores') or []
+        prov_rows = []
+        tot_cxp = 0.0
+        tot_cxp_v = 0.0
+        for p in proveedores:
+            s = float(p.get('Saldo_Pendiente') or 0)
+            v = float(p.get('Monto_Vencido') or 0)
+            tot_cxp += s
+            tot_cxp_v += v
+            prov_rows.append([
+                p.get('Nombre') or 'N/A',
+                str(p.get('Docs_Pendientes') or 0),
+                fmt_money(v),
+                fmt_money(s),
+            ])
+        if prov_rows:
+            prov_rows.append([f"TOTAL ({len(proveedores)} proveedores)", "", fmt_money(tot_cxp_v), fmt_money(tot_cxp)])
+        story.append(crear_tabla(
+            ["Proveedor", "Docs. Pend.", "Vencido", "Saldo por Pagar"],
+            prov_rows,
+            col_widths=[255, 70, 115, 115],
+            header_bg='#9a3412',
+            right_cols={1, 2, 3}
+        ))
+        story.append(Spacer(1, 6))
+
+        caja = context.get('caja') or {}
+        caja_rows = [
+            ["Total Entradas en Caja (Oficina)", fmt_money(caja.get('entradas', 0))],
+            ["Total Salidas en Caja (Oficina)", fmt_money(caja.get('salidas', 0))],
+            ["TOTAL FLUJO NETO DE CAJA", fmt_money(caja.get('neto', 0))],
+        ]
+        story.append(crear_tabla(
+            ["Flujo de Caja Oficina (Período)", "Monto"],
+            caja_rows,
+            col_widths=[390, 165],
+            header_bg='#334155',
+            right_cols={1}
+        ))
+        story.append(Spacer(1, 6))
+
+    # 6. Cruces de Cuentas
+    if secciones.get('cruces', True):
+        story.append(Paragraph("6. Cruces de Cuentas del Período", subtitulo_style))
+        cruces = context.get('cruces') or []
+        cr_rows = []
+        tot_cr = 0.0
+        for cr in cruces:
+            m = float(cr.get('Monto_Total') or 0)
+            if (cr.get('Estado') or 'Activo') == 'Activo':
+                tot_cr += m
+            f_val = cr.get('Fecha')
+            f_str = f_val.strftime('%d/%m/%Y') if hasattr(f_val, 'strftime') else str(f_val or '')
+            cr_rows.append([
+                f"#{cr.get('ID_Cruce')}",
+                f_str,
+                cr.get('Cliente') or 'N/A',
+                cr.get('Proveedor') or 'N/A',
+                cr.get('Origen') or 'MANUAL',
+                cr.get('Estado') or 'Activo',
+                fmt_money(m),
+            ])
+        if cr_rows:
+            cr_rows.append([f"TOTAL ACTIVOS ({len(cruces)} cruces)", "", "", "", "", "", fmt_money(tot_cr)])
+        story.append(crear_tabla(
+            ["ID", "Fecha", "Cliente", "Proveedor", "Origen", "Estado", "Monto"],
+            cr_rows,
+            col_widths=[38, 60, 130, 130, 62, 50, 85],
+            header_bg='#0f766e',
+            right_cols={6}
+        ))
+
+    doc.build(story)
+    buffer.seek(0)
+    response = make_response(buffer.getvalue())
+    response.headers['Content-Disposition'] = f'attachment; filename={nombre_archivo}_{datetime.now().strftime("%Y%m%d_%H%M%S")}.pdf'
+    response.headers['Content-type'] = 'application/pdf'
+    return response
+
+
 def exportar_pdf(datos, nombre_archivo):
     """Exportar datos a PDF de manera estructurada y limpia"""
     if not datos:
@@ -1599,6 +1935,342 @@ def exportar_excel_estado_cuenta_cliente(context, nombre_archivo):
     response.headers['Content-Disposition'] = f'attachment; filename={nombre_archivo}_{datetime.now().strftime("%Y%m%d_%H%M%S")}.xlsx'
     response.headers['Content-type'] = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
     return response
+
+
+
+def exportar_pdf_general_consolidado(context, nombre_archivo="Reporte_General_Consolidado"):
+    """Genera un único PDF multi-sección con el resumen general del sistema."""
+    from reportlab.lib.pagesizes import letter
+    from reportlab.lib import colors
+    from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+
+    buffer = io.BytesIO()
+    doc = SimpleDocTemplate(
+        buffer,
+        pagesize=letter,
+        rightMargin=28,
+        leftMargin=28,
+        topMargin=28,
+        bottomMargin=28,
+    )
+
+    story = []
+    styles = getSampleStyleSheet()
+
+    titulo_style = ParagraphStyle(
+        'GenTitulo', parent=styles['Heading1'],
+        fontName='Helvetica-Bold', fontSize=15,
+        textColor=colors.HexColor('#1e293b'), spaceAfter=3
+    )
+    subtitulo_style = ParagraphStyle(
+        'GenSub', parent=styles['Heading2'],
+        fontName='Helvetica-Bold', fontSize=10.5,
+        textColor=colors.HexColor('#0f766e'), spaceBefore=12, spaceAfter=5
+    )
+    meta_style = ParagraphStyle(
+        'GenMeta', parent=styles['Normal'],
+        fontName='Helvetica', fontSize=8.5,
+        textColor=colors.HexColor('#475569'), spaceAfter=10
+    )
+    body_style = ParagraphStyle(
+        'GenBody', parent=styles['Normal'],
+        fontName='Helvetica', fontSize=7.5, leading=9.5
+    )
+    body_bold = ParagraphStyle(
+        'GenBodyBold', parent=styles['Normal'],
+        fontName='Helvetica-Bold', fontSize=7.5, leading=9.5
+    )
+    body_right = ParagraphStyle(
+        'GenBodyRight', parent=styles['Normal'],
+        fontName='Helvetica', fontSize=7.5, leading=9.5, alignment=2
+    )
+    body_right_bold = ParagraphStyle(
+        'GenBodyRightBold', parent=styles['Normal'],
+        fontName='Helvetica-Bold', fontSize=7.5, leading=9.5, alignment=2
+    )
+
+    def fmt_money(val):
+        try:
+            return f"C${float(val or 0):,.2f}"
+        except (ValueError, TypeError):
+            return "C$0.00"
+
+    def crear_tabla(headers, data_rows, col_widths=None, header_bg='#1e293b', right_cols=None):
+        if not data_rows:
+            return Paragraph("No hay registros para mostrar en esta sección.", body_style)
+        right_cols = set(right_cols or [])
+        table_data = []
+        header_cells = [
+            Paragraph(
+                f"<b>{h}</b>",
+                ParagraphStyle(
+                    f'GH_{idx}', parent=styles['Normal'],
+                    fontName='Helvetica-Bold', fontSize=7.5,
+                    textColor=colors.whitesmoke,
+                    alignment=2 if idx in right_cols else 0
+                )
+            )
+            for idx, h in enumerate(headers)
+        ]
+        table_data.append(header_cells)
+
+        for r_idx, row in enumerate(data_rows):
+            is_total = str(row[0] if row else '').upper().startswith('TOTAL')
+            row_cells = []
+            for c_idx, val in enumerate(row):
+                if isinstance(val, Paragraph):
+                    row_cells.append(val)
+                else:
+                    txt = str(val if val is not None else '')
+                    if c_idx in right_cols:
+                        row_cells.append(Paragraph(txt, body_right_bold if is_total else body_right))
+                    else:
+                        row_cells.append(Paragraph(txt, body_bold if is_total else body_style))
+            table_data.append(row_cells)
+
+        t = Table(table_data, colWidths=col_widths, repeatRows=1)
+        style_cmds = [
+            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor(header_bg)),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('TOPPADDING', (0, 0), (-1, -1), 4),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+            ('LEFTPADDING', (0, 0), (-1, -1), 5),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 5),
+            ('GRID', (0, 0), (-1, -1), 0.35, colors.HexColor('#cbd5e1')),
+        ]
+        for idx in range(1, len(table_data)):
+            if idx % 2 == 0:
+                style_cmds.append(('BACKGROUND', (0, idx), (-1, idx), colors.HexColor('#f8fafc')))
+        if str(data_rows[-1][0] if data_rows[-1] else '').upper().startswith('TOTAL'):
+            style_cmds.append(('BACKGROUND', (0, -1), (-1, -1), colors.HexColor('#e2e8f0')))
+        t.setStyle(TableStyle(style_cmds))
+        return t
+
+    empresa_nombre = context.get('empresa_nombre') or 'FerDel'
+    periodo_txt = context.get('periodo_texto') or 'Histórico completo'
+    secciones = context.get('secciones') or {}
+
+    story.append(Paragraph(f"{empresa_nombre} - REPORTE GENERAL CONSOLIDADO", titulo_style))
+    story.append(Paragraph(
+        f"Período: {periodo_txt}  |  Generado: {datetime.now().strftime('%d/%m/%Y %I:%M %p')}",
+        meta_style
+    ))
+
+    # 1. Resumen Ejecutivo
+    if secciones.get('resumen', True):
+        res = context.get('resumen') or {}
+        story.append(Paragraph("1. Resumen Ejecutivo", subtitulo_style))
+        res_rows = [
+            ["Total Ventas del Período (Oficina + Ruta)", fmt_money(res.get('total_ventas', 0))],
+            ["  - Ventas de Contado", fmt_money(res.get('ventas_contado', 0))],
+            ["  - Ventas al Crédito", fmt_money(res.get('ventas_credito', 0))],
+            ["Total Cobros y Abonos Recibidos (CxC)", fmt_money(res.get('total_cobros', 0))],
+            ["Total Gastos Operativos (Oficina + Ruta)", fmt_money(res.get('total_gastos', 0))],
+            ["Cartera Pendiente por Cobrar (Clientes)", fmt_money(res.get('saldo_cxc_total', 0))],
+            ["Deuda Pendiente por Pagar (Proveedores)", fmt_money(res.get('saldo_cxp_total', 0))],
+            ["Cruces de Cuentas Activos en el Período", fmt_money(res.get('total_cruces', 0))],
+        ]
+        story.append(crear_tabla(
+            ["Indicador Clave", "Monto"],
+            res_rows,
+            col_widths=[390, 165],
+            header_bg='#0f172a',
+            right_cols={1}
+        ))
+        story.append(Spacer(1, 6))
+
+    # 2. Clientes con sus Saldos Actualizados
+    if secciones.get('clientes', True):
+        story.append(Paragraph("2. Clientes con Saldos Actualizados", subtitulo_style))
+        clientes = context.get('clientes') or []
+        cli_rows = []
+        tot_saldo = 0.0
+        tot_vencido = 0.0
+        for c in clientes:
+            s = float(c.get('Saldo_Actual') or 0)
+            v = float(c.get('Monto_Vencido') or 0)
+            tot_saldo += s
+            tot_vencido += v
+            cli_rows.append([
+                c.get('Nombre') or 'N/A',
+                c.get('Telefono') or 'N/A',
+                c.get('Perfil') or 'General',
+                str(c.get('Docs_Pendientes') or 0),
+                fmt_money(v),
+                fmt_money(s),
+            ])
+        if cli_rows:
+            cli_rows.append([f"TOTAL ({len(clientes)} clientes)", "", "", "", fmt_money(tot_vencido), fmt_money(tot_saldo)])
+        story.append(crear_tabla(
+            ["Cliente", "Teléfono", "Perfil", "Docs.", "Vencido", "Saldo Actual"],
+            cli_rows,
+            col_widths=[165, 75, 75, 40, 100, 100],
+            header_bg='#1e3a8a',
+            right_cols={3, 4, 5}
+        ))
+        story.append(Spacer(1, 6))
+
+    # 3. Resumen de Ventas
+    if secciones.get('ventas', True):
+        story.append(Paragraph("3. Detalle de Ventas del Período", subtitulo_style))
+        ventas = context.get('ventas') or []
+        v_rows = []
+        tot_v = 0.0
+        for v in ventas:
+            m = float(v.get('Total_Venta') or 0)
+            tot_v += m
+            f_val = v.get('Fecha')
+            f_str = f_val.strftime('%d/%m/%Y') if hasattr(f_val, 'strftime') else str(f_val or '')
+            v_rows.append([
+                f_str,
+                v.get('Origen') or 'OFICINA',
+                v.get('Factura_Numero') or '',
+                v.get('Cliente') or '',
+                v.get('Vendedor') or '',
+                v.get('Tipo_Venta') or '',
+                fmt_money(m),
+            ])
+        if v_rows:
+            v_rows.append([f"TOTAL ({len(ventas)} facturas)", "", "", "", "", "", fmt_money(tot_v)])
+        story.append(crear_tabla(
+            ["Fecha", "Origen", "Factura", "Cliente", "Vendedor", "Tipo", "Total"],
+            v_rows,
+            col_widths=[60, 52, 62, 138, 88, 60, 95],
+            header_bg='#065f46',
+            right_cols={6}
+        ))
+        story.append(Spacer(1, 6))
+
+    # 4. Desempeño de Vendedores
+    if secciones.get('vendedores', True):
+        story.append(Paragraph("4. Desempeño por Vendedor", subtitulo_style))
+        vendedores = context.get('vendedores') or []
+        vend_rows = []
+        t_fac = 0
+        t_vend = 0.0
+        t_cont = 0.0
+        t_cred = 0.0
+        t_cobr = 0.0
+        for vd in vendedores:
+            facs = int(vd.get('Facturas') or 0)
+            tv = float(vd.get('Total_Vendido') or 0)
+            tc = float(vd.get('Contado') or 0)
+            tcr = float(vd.get('Credito') or 0)
+            tcb = float(vd.get('Total_Cobrado') or 0)
+            t_fac += facs
+            t_vend += tv
+            t_cont += tc
+            t_cred += tcr
+            t_cobr += tcb
+            vend_rows.append([
+                vd.get('Vendedor') or 'N/A',
+                str(facs),
+                fmt_money(tc),
+                fmt_money(tcr),
+                fmt_money(tv),
+                fmt_money(tcb),
+            ])
+        if vend_rows:
+            vend_rows.append([
+                f"TOTAL ({len(vendedores)} vendedores)",
+                str(t_fac),
+                fmt_money(t_cont),
+                fmt_money(t_cred),
+                fmt_money(t_vend),
+                fmt_money(t_cobr),
+            ])
+        story.append(crear_tabla(
+            ["Vendedor", "Fact.", "Contado", "Crédito", "Total Vendido", "Cobros/Abonos"],
+            vend_rows,
+            col_widths=[145, 40, 90, 90, 95, 95],
+            header_bg='#4338ca',
+            right_cols={1, 2, 3, 4, 5}
+        ))
+        story.append(Spacer(1, 6))
+
+    # 5. Proveedores (CxP) y Flujo de Caja
+    if secciones.get('proveedores_caja', True):
+        story.append(Paragraph("5. Proveedores (CxP) y Flujo de Caja", subtitulo_style))
+        proveedores = context.get('proveedores') or []
+        prov_rows = []
+        tot_cxp = 0.0
+        tot_cxp_v = 0.0
+        for p in proveedores:
+            s = float(p.get('Saldo_Pendiente') or 0)
+            v = float(p.get('Monto_Vencido') or 0)
+            tot_cxp += s
+            tot_cxp_v += v
+            prov_rows.append([
+                p.get('Nombre') or 'N/A',
+                str(p.get('Docs_Pendientes') or 0),
+                fmt_money(v),
+                fmt_money(s),
+            ])
+        if prov_rows:
+            prov_rows.append([f"TOTAL ({len(proveedores)} proveedores)", "", fmt_money(tot_cxp_v), fmt_money(tot_cxp)])
+        story.append(crear_tabla(
+            ["Proveedor", "Docs. Pend.", "Vencido", "Saldo por Pagar"],
+            prov_rows,
+            col_widths=[255, 70, 115, 115],
+            header_bg='#9a3412',
+            right_cols={1, 2, 3}
+        ))
+        story.append(Spacer(1, 6))
+
+        caja = context.get('caja') or {}
+        caja_rows = [
+            ["Total Entradas en Caja (Oficina)", fmt_money(caja.get('entradas', 0))],
+            ["Total Salidas en Caja (Oficina)", fmt_money(caja.get('salidas', 0))],
+            ["TOTAL FLUJO NETO DE CAJA", fmt_money(caja.get('neto', 0))],
+        ]
+        story.append(crear_tabla(
+            ["Flujo de Caja Oficina (Período)", "Monto"],
+            caja_rows,
+            col_widths=[390, 165],
+            header_bg='#334155',
+            right_cols={1}
+        ))
+        story.append(Spacer(1, 6))
+
+    # 6. Cruces de Cuentas
+    if secciones.get('cruces', True):
+        story.append(Paragraph("6. Cruces de Cuentas del Período", subtitulo_style))
+        cruces = context.get('cruces') or []
+        cr_rows = []
+        tot_cr = 0.0
+        for cr in cruces:
+            m = float(cr.get('Monto_Total') or 0)
+            if (cr.get('Estado') or 'Activo') == 'Activo':
+                tot_cr += m
+            f_val = cr.get('Fecha')
+            f_str = f_val.strftime('%d/%m/%Y') if hasattr(f_val, 'strftime') else str(f_val or '')
+            cr_rows.append([
+                f"#{cr.get('ID_Cruce')}",
+                f_str,
+                cr.get('Cliente') or 'N/A',
+                cr.get('Proveedor') or 'N/A',
+                cr.get('Origen') or 'MANUAL',
+                cr.get('Estado') or 'Activo',
+                fmt_money(m),
+            ])
+        if cr_rows:
+            cr_rows.append([f"TOTAL ACTIVOS ({len(cruces)} cruces)", "", "", "", "", "", fmt_money(tot_cr)])
+        story.append(crear_tabla(
+            ["ID", "Fecha", "Cliente", "Proveedor", "Origen", "Estado", "Monto"],
+            cr_rows,
+            col_widths=[38, 60, 130, 130, 62, 50, 85],
+            header_bg='#0f766e',
+            right_cols={6}
+        ))
+
+    doc.build(story)
+    buffer.seek(0)
+    response = make_response(buffer.getvalue())
+    response.headers['Content-Disposition'] = f'attachment; filename={nombre_archivo}_{datetime.now().strftime("%Y%m%d_%H%M%S")}.pdf'
+    response.headers['Content-type'] = 'application/pdf'
+    return response
+
 
 
 def exportar_pdf_diario(context, nombre_archivo):
@@ -3220,6 +3892,342 @@ def exportar_excel_estado_cuenta_cliente(context, nombre_archivo):
     response.headers['Content-Disposition'] = f'attachment; filename={nombre_archivo}_{datetime.now().strftime("%Y%m%d_%H%M%S")}.xlsx'
     response.headers['Content-type'] = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
     return response
+
+
+def exportar_pdf_general_consolidado(context, nombre_archivo="Reporte_General_Consolidado"):
+    """Genera un único PDF multi-sección con el resumen general del sistema."""
+    from reportlab.lib.pagesizes import letter
+    from reportlab.lib import colors
+    from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+
+
+    buffer = io.BytesIO()
+    doc = SimpleDocTemplate(
+        buffer,
+        pagesize=letter,
+        rightMargin=28,
+        leftMargin=28,
+        topMargin=28,
+        bottomMargin=28,
+    )
+
+    story = []
+    styles = getSampleStyleSheet()
+
+    titulo_style = ParagraphStyle(
+        'GenTitulo', parent=styles['Heading1'],
+        fontName='Helvetica-Bold', fontSize=15,
+        textColor=colors.HexColor('#1e293b'), spaceAfter=3
+    )
+    subtitulo_style = ParagraphStyle(
+        'GenSub', parent=styles['Heading2'],
+        fontName='Helvetica-Bold', fontSize=10.5,
+        textColor=colors.HexColor('#0f766e'), spaceBefore=12, spaceAfter=5
+    )
+    meta_style = ParagraphStyle(
+        'GenMeta', parent=styles['Normal'],
+        fontName='Helvetica', fontSize=8.5,
+        textColor=colors.HexColor('#475569'), spaceAfter=10
+    )
+    body_style = ParagraphStyle(
+        'GenBody', parent=styles['Normal'],
+        fontName='Helvetica', fontSize=7.5, leading=9.5
+    )
+    body_bold = ParagraphStyle(
+        'GenBodyBold', parent=styles['Normal'],
+        fontName='Helvetica-Bold', fontSize=7.5, leading=9.5
+    )
+    body_right = ParagraphStyle(
+        'GenBodyRight', parent=styles['Normal'],
+        fontName='Helvetica', fontSize=7.5, leading=9.5, alignment=2
+    )
+    body_right_bold = ParagraphStyle(
+        'GenBodyRightBold', parent=styles['Normal'],
+        fontName='Helvetica-Bold', fontSize=7.5, leading=9.5, alignment=2
+    )
+
+    def fmt_money(val):
+        try:
+            return f"C${float(val or 0):,.2f}"
+        except (ValueError, TypeError):
+            return "C$0.00"
+
+    def crear_tabla(headers, data_rows, col_widths=None, header_bg='#1e293b', right_cols=None):
+        if not data_rows:
+            return Paragraph("No hay registros para mostrar en esta sección.", body_style)
+        right_cols = set(right_cols or [])
+        table_data = []
+        header_cells = [
+            Paragraph(
+                f"<b>{h}</b>",
+                ParagraphStyle(
+                    f'GH_{idx}', parent=styles['Normal'],
+                    fontName='Helvetica-Bold', fontSize=7.5,
+                    textColor=colors.whitesmoke,
+                    alignment=2 if idx in right_cols else 0
+                )
+            )
+            for idx, h in enumerate(headers)
+        ]
+        table_data.append(header_cells)
+
+        for r_idx, row in enumerate(data_rows):
+            is_total = str(row[0] if row else '').upper().startswith('TOTAL')
+            row_cells = []
+            for c_idx, val in enumerate(row):
+                if isinstance(val, Paragraph):
+                    row_cells.append(val)
+                else:
+                    txt = str(val if val is not None else '')
+                    if c_idx in right_cols:
+                        row_cells.append(Paragraph(txt, body_right_bold if is_total else body_right))
+                    else:
+                        row_cells.append(Paragraph(txt, body_bold if is_total else body_style))
+            table_data.append(row_cells)
+
+        t = Table(table_data, colWidths=col_widths, repeatRows=1)
+        style_cmds = [
+            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor(header_bg)),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('TOPPADDING', (0, 0), (-1, -1), 4),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+            ('LEFTPADDING', (0, 0), (-1, -1), 5),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 5),
+            ('GRID', (0, 0), (-1, -1), 0.35, colors.HexColor('#cbd5e1')),
+        ]
+        for idx in range(1, len(table_data)):
+            if idx % 2 == 0:
+                style_cmds.append(('BACKGROUND', (0, idx), (-1, idx), colors.HexColor('#f8fafc')))
+        if str(data_rows[-1][0] if data_rows[-1] else '').upper().startswith('TOTAL'):
+            style_cmds.append(('BACKGROUND', (0, -1), (-1, -1), colors.HexColor('#e2e8f0')))
+        t.setStyle(TableStyle(style_cmds))
+        return t
+
+    empresa_nombre = context.get('empresa_nombre') or 'FerDel'
+    periodo_txt = context.get('periodo_texto') or 'Histórico completo'
+    secciones = context.get('secciones') or {}
+
+    story.append(Paragraph(f"{empresa_nombre} - REPORTE GENERAL CONSOLIDADO", titulo_style))
+    story.append(Paragraph(
+        f"Período: {periodo_txt}  |  Generado: {datetime.now().strftime('%d/%m/%Y %I:%M %p')}",
+        meta_style
+    ))
+
+    # 1. Resumen Ejecutivo
+    if secciones.get('resumen', True):
+        res = context.get('resumen') or {}
+        story.append(Paragraph("1. Resumen Ejecutivo", subtitulo_style))
+        res_rows = [
+            ["Total Ventas del Período (Oficina + Ruta)", fmt_money(res.get('total_ventas', 0))],
+            ["  - Ventas de Contado", fmt_money(res.get('ventas_contado', 0))],
+            ["  - Ventas al Crédito", fmt_money(res.get('ventas_credito', 0))],
+            ["Total Cobros y Abonos Recibidos (CxC)", fmt_money(res.get('total_cobros', 0))],
+            ["Total Gastos Operativos (Oficina + Ruta)", fmt_money(res.get('total_gastos', 0))],
+            ["Cartera Pendiente por Cobrar (Clientes)", fmt_money(res.get('saldo_cxc_total', 0))],
+            ["Deuda Pendiente por Pagar (Proveedores)", fmt_money(res.get('saldo_cxp_total', 0))],
+            ["Cruces de Cuentas Activos en el Período", fmt_money(res.get('total_cruces', 0))],
+        ]
+        story.append(crear_tabla(
+            ["Indicador Clave", "Monto"],
+            res_rows,
+            col_widths=[390, 165],
+            header_bg='#0f172a',
+            right_cols={1}
+        ))
+        story.append(Spacer(1, 6))
+
+    # 2. Clientes con sus Saldos Actualizados
+    if secciones.get('clientes', True):
+        story.append(Paragraph("2. Clientes con Saldos Actualizados", subtitulo_style))
+        clientes = context.get('clientes') or []
+        cli_rows = []
+        tot_saldo = 0.0
+        tot_vencido = 0.0
+        for c in clientes:
+            s = float(c.get('Saldo_Actual') or 0)
+            v = float(c.get('Monto_Vencido') or 0)
+            tot_saldo += s
+            tot_vencido += v
+            cli_rows.append([
+                c.get('Nombre') or 'N/A',
+                c.get('Telefono') or 'N/A',
+                c.get('Perfil') or 'General',
+                str(c.get('Docs_Pendientes') or 0),
+                fmt_money(v),
+                fmt_money(s),
+            ])
+        if cli_rows:
+            cli_rows.append([f"TOTAL ({len(clientes)} clientes)", "", "", "", fmt_money(tot_vencido), fmt_money(tot_saldo)])
+        story.append(crear_tabla(
+            ["Cliente", "Teléfono", "Perfil", "Docs.", "Vencido", "Saldo Actual"],
+            cli_rows,
+            col_widths=[165, 75, 75, 40, 100, 100],
+            header_bg='#1e3a8a',
+            right_cols={3, 4, 5}
+        ))
+        story.append(Spacer(1, 6))
+
+    # 3. Resumen de Ventas
+    if secciones.get('ventas', True):
+        story.append(Paragraph("3. Detalle de Ventas del Período", subtitulo_style))
+        ventas = context.get('ventas') or []
+        v_rows = []
+        tot_v = 0.0
+        for v in ventas:
+            m = float(v.get('Total_Venta') or 0)
+            tot_v += m
+            f_val = v.get('Fecha')
+            f_str = f_val.strftime('%d/%m/%Y') if hasattr(f_val, 'strftime') else str(f_val or '')
+            v_rows.append([
+                f_str,
+                v.get('Origen') or 'OFICINA',
+                v.get('Factura_Numero') or '',
+                v.get('Cliente') or '',
+                v.get('Vendedor') or '',
+                v.get('Tipo_Venta') or '',
+                fmt_money(m),
+            ])
+        if v_rows:
+            v_rows.append([f"TOTAL ({len(ventas)} facturas)", "", "", "", "", "", fmt_money(tot_v)])
+        story.append(crear_tabla(
+            ["Fecha", "Origen", "Factura", "Cliente", "Vendedor", "Tipo", "Total"],
+            v_rows,
+            col_widths=[60, 52, 62, 138, 88, 60, 95],
+            header_bg='#065f46',
+            right_cols={6}
+        ))
+        story.append(Spacer(1, 6))
+
+    # 4. Desempeño de Vendedores
+    if secciones.get('vendedores', True):
+        story.append(Paragraph("4. Desempeño por Vendedor", subtitulo_style))
+        vendedores = context.get('vendedores') or []
+        vend_rows = []
+        t_fac = 0
+        t_vend = 0.0
+        t_cont = 0.0
+        t_cred = 0.0
+        t_cobr = 0.0
+        for vd in vendedores:
+            facs = int(vd.get('Facturas') or 0)
+            tv = float(vd.get('Total_Vendido') or 0)
+            tc = float(vd.get('Contado') or 0)
+            tcr = float(vd.get('Credito') or 0)
+            tcb = float(vd.get('Total_Cobrado') or 0)
+            t_fac += facs
+            t_vend += tv
+            t_cont += tc
+            t_cred += tcr
+            t_cobr += tcb
+            vend_rows.append([
+                vd.get('Vendedor') or 'N/A',
+                str(facs),
+                fmt_money(tc),
+                fmt_money(tcr),
+                fmt_money(tv),
+                fmt_money(tcb),
+            ])
+        if vend_rows:
+            vend_rows.append([
+                f"TOTAL ({len(vendedores)} vendedores)",
+                str(t_fac),
+                fmt_money(t_cont),
+                fmt_money(t_cred),
+                fmt_money(t_vend),
+                fmt_money(t_cobr),
+            ])
+        story.append(crear_tabla(
+            ["Vendedor", "Fact.", "Contado", "Crédito", "Total Vendido", "Cobros/Abonos"],
+            vend_rows,
+            col_widths=[145, 40, 90, 90, 95, 95],
+            header_bg='#4338ca',
+            right_cols={1, 2, 3, 4, 5}
+        ))
+        story.append(Spacer(1, 6))
+
+    # 5. Proveedores (CxP) y Flujo de Caja
+    if secciones.get('proveedores_caja', True):
+        story.append(Paragraph("5. Proveedores (CxP) y Flujo de Caja", subtitulo_style))
+        proveedores = context.get('proveedores') or []
+        prov_rows = []
+        tot_cxp = 0.0
+        tot_cxp_v = 0.0
+        for p in proveedores:
+            s = float(p.get('Saldo_Pendiente') or 0)
+            v = float(p.get('Monto_Vencido') or 0)
+            tot_cxp += s
+            tot_cxp_v += v
+            prov_rows.append([
+                p.get('Nombre') or 'N/A',
+                str(p.get('Docs_Pendientes') or 0),
+                fmt_money(v),
+                fmt_money(s),
+            ])
+        if prov_rows:
+            prov_rows.append([f"TOTAL ({len(proveedores)} proveedores)", "", fmt_money(tot_cxp_v), fmt_money(tot_cxp)])
+        story.append(crear_tabla(
+            ["Proveedor", "Docs. Pend.", "Vencido", "Saldo por Pagar"],
+            prov_rows,
+            col_widths=[255, 70, 115, 115],
+            header_bg='#9a3412',
+            right_cols={1, 2, 3}
+        ))
+        story.append(Spacer(1, 6))
+
+        caja = context.get('caja') or {}
+        caja_rows = [
+            ["Total Entradas en Caja (Oficina)", fmt_money(caja.get('entradas', 0))],
+            ["Total Salidas en Caja (Oficina)", fmt_money(caja.get('salidas', 0))],
+            ["TOTAL FLUJO NETO DE CAJA", fmt_money(caja.get('neto', 0))],
+        ]
+        story.append(crear_tabla(
+            ["Flujo de Caja Oficina (Período)", "Monto"],
+            caja_rows,
+            col_widths=[390, 165],
+            header_bg='#334155',
+            right_cols={1}
+        ))
+        story.append(Spacer(1, 6))
+
+    # 6. Cruces de Cuentas
+    if secciones.get('cruces', True):
+        story.append(Paragraph("6. Cruces de Cuentas del Período", subtitulo_style))
+        cruces = context.get('cruces') or []
+        cr_rows = []
+        tot_cr = 0.0
+        for cr in cruces:
+            m = float(cr.get('Monto_Total') or 0)
+            if (cr.get('Estado') or 'Activo') == 'Activo':
+                tot_cr += m
+            f_val = cr.get('Fecha')
+            f_str = f_val.strftime('%d/%m/%Y') if hasattr(f_val, 'strftime') else str(f_val or '')
+            cr_rows.append([
+                f"#{cr.get('ID_Cruce')}",
+                f_str,
+                cr.get('Cliente') or 'N/A',
+                cr.get('Proveedor') or 'N/A',
+                cr.get('Origen') or 'MANUAL',
+                cr.get('Estado') or 'Activo',
+                fmt_money(m),
+            ])
+        if cr_rows:
+            cr_rows.append([f"TOTAL ACTIVOS ({len(cruces)} cruces)", "", "", "", "", "", fmt_money(tot_cr)])
+        story.append(crear_tabla(
+            ["ID", "Fecha", "Cliente", "Proveedor", "Origen", "Estado", "Monto"],
+            cr_rows,
+            col_widths=[38, 60, 130, 130, 62, 50, 85],
+            header_bg='#0f766e',
+            right_cols={6}
+        ))
+
+    doc.build(story)
+    buffer.seek(0)
+    response = make_response(buffer.getvalue())
+    response.headers['Content-Disposition'] = f'attachment; filename={nombre_archivo}_{datetime.now().strftime("%Y%m%d_%H%M%S")}.pdf'
+    response.headers['Content-type'] = 'application/pdf'
+    return response
+
 
 
 
@@ -4932,6 +5940,342 @@ def exportar_excel_estado_cuenta_cliente(context, nombre_archivo):
     return response
 
 
+
+def exportar_pdf_general_consolidado(context, nombre_archivo="Reporte_General_Consolidado"):
+    """Genera un único PDF multi-sección con el resumen general del sistema."""
+    from reportlab.lib.pagesizes import letter
+    from reportlab.lib import colors
+    from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+
+    buffer = io.BytesIO()
+    doc = SimpleDocTemplate(
+        buffer,
+        pagesize=letter,
+        rightMargin=28,
+        leftMargin=28,
+        topMargin=28,
+        bottomMargin=28,
+    )
+
+    story = []
+    styles = getSampleStyleSheet()
+
+    titulo_style = ParagraphStyle(
+        'GenTitulo', parent=styles['Heading1'],
+        fontName='Helvetica-Bold', fontSize=15,
+        textColor=colors.HexColor('#1e293b'), spaceAfter=3
+    )
+    subtitulo_style = ParagraphStyle(
+        'GenSub', parent=styles['Heading2'],
+        fontName='Helvetica-Bold', fontSize=10.5,
+        textColor=colors.HexColor('#0f766e'), spaceBefore=12, spaceAfter=5
+    )
+    meta_style = ParagraphStyle(
+        'GenMeta', parent=styles['Normal'],
+        fontName='Helvetica', fontSize=8.5,
+        textColor=colors.HexColor('#475569'), spaceAfter=10
+    )
+    body_style = ParagraphStyle(
+        'GenBody', parent=styles['Normal'],
+        fontName='Helvetica', fontSize=7.5, leading=9.5
+    )
+    body_bold = ParagraphStyle(
+        'GenBodyBold', parent=styles['Normal'],
+        fontName='Helvetica-Bold', fontSize=7.5, leading=9.5
+    )
+    body_right = ParagraphStyle(
+        'GenBodyRight', parent=styles['Normal'],
+        fontName='Helvetica', fontSize=7.5, leading=9.5, alignment=2
+    )
+    body_right_bold = ParagraphStyle(
+        'GenBodyRightBold', parent=styles['Normal'],
+        fontName='Helvetica-Bold', fontSize=7.5, leading=9.5, alignment=2
+    )
+
+    def fmt_money(val):
+        try:
+            return f"C${float(val or 0):,.2f}"
+        except (ValueError, TypeError):
+            return "C$0.00"
+
+    def crear_tabla(headers, data_rows, col_widths=None, header_bg='#1e293b', right_cols=None):
+        if not data_rows:
+            return Paragraph("No hay registros para mostrar en esta sección.", body_style)
+        right_cols = set(right_cols or [])
+        table_data = []
+        header_cells = [
+            Paragraph(
+                f"<b>{h}</b>",
+                ParagraphStyle(
+                    f'GH_{idx}', parent=styles['Normal'],
+                    fontName='Helvetica-Bold', fontSize=7.5,
+                    textColor=colors.whitesmoke,
+                    alignment=2 if idx in right_cols else 0
+                )
+            )
+            for idx, h in enumerate(headers)
+        ]
+        table_data.append(header_cells)
+
+        for r_idx, row in enumerate(data_rows):
+            is_total = str(row[0] if row else '').upper().startswith('TOTAL')
+            row_cells = []
+            for c_idx, val in enumerate(row):
+                if isinstance(val, Paragraph):
+                    row_cells.append(val)
+                else:
+                    txt = str(val if val is not None else '')
+                    if c_idx in right_cols:
+                        row_cells.append(Paragraph(txt, body_right_bold if is_total else body_right))
+                    else:
+                        row_cells.append(Paragraph(txt, body_bold if is_total else body_style))
+            table_data.append(row_cells)
+
+        t = Table(table_data, colWidths=col_widths, repeatRows=1)
+        style_cmds = [
+            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor(header_bg)),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('TOPPADDING', (0, 0), (-1, -1), 4),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+            ('LEFTPADDING', (0, 0), (-1, -1), 5),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 5),
+            ('GRID', (0, 0), (-1, -1), 0.35, colors.HexColor('#cbd5e1')),
+        ]
+        for idx in range(1, len(table_data)):
+            if idx % 2 == 0:
+                style_cmds.append(('BACKGROUND', (0, idx), (-1, idx), colors.HexColor('#f8fafc')))
+        if str(data_rows[-1][0] if data_rows[-1] else '').upper().startswith('TOTAL'):
+            style_cmds.append(('BACKGROUND', (0, -1), (-1, -1), colors.HexColor('#e2e8f0')))
+        t.setStyle(TableStyle(style_cmds))
+        return t
+
+    empresa_nombre = context.get('empresa_nombre') or 'FerDel'
+    periodo_txt = context.get('periodo_texto') or 'Histórico completo'
+    secciones = context.get('secciones') or {}
+
+    story.append(Paragraph(f"{empresa_nombre} - REPORTE GENERAL CONSOLIDADO", titulo_style))
+    story.append(Paragraph(
+        f"Período: {periodo_txt}  |  Generado: {datetime.now().strftime('%d/%m/%Y %I:%M %p')}",
+        meta_style
+    ))
+
+    # 1. Resumen Ejecutivo
+    if secciones.get('resumen', True):
+        res = context.get('resumen') or {}
+        story.append(Paragraph("1. Resumen Ejecutivo", subtitulo_style))
+        res_rows = [
+            ["Total Ventas del Período (Oficina + Ruta)", fmt_money(res.get('total_ventas', 0))],
+            ["  - Ventas de Contado", fmt_money(res.get('ventas_contado', 0))],
+            ["  - Ventas al Crédito", fmt_money(res.get('ventas_credito', 0))],
+            ["Total Cobros y Abonos Recibidos (CxC)", fmt_money(res.get('total_cobros', 0))],
+            ["Total Gastos Operativos (Oficina + Ruta)", fmt_money(res.get('total_gastos', 0))],
+            ["Cartera Pendiente por Cobrar (Clientes)", fmt_money(res.get('saldo_cxc_total', 0))],
+            ["Deuda Pendiente por Pagar (Proveedores)", fmt_money(res.get('saldo_cxp_total', 0))],
+            ["Cruces de Cuentas Activos en el Período", fmt_money(res.get('total_cruces', 0))],
+        ]
+        story.append(crear_tabla(
+            ["Indicador Clave", "Monto"],
+            res_rows,
+            col_widths=[390, 165],
+            header_bg='#0f172a',
+            right_cols={1}
+        ))
+        story.append(Spacer(1, 6))
+
+    # 2. Clientes con sus Saldos Actualizados
+    if secciones.get('clientes', True):
+        story.append(Paragraph("2. Clientes con Saldos Actualizados", subtitulo_style))
+        clientes = context.get('clientes') or []
+        cli_rows = []
+        tot_saldo = 0.0
+        tot_vencido = 0.0
+        for c in clientes:
+            s = float(c.get('Saldo_Actual') or 0)
+            v = float(c.get('Monto_Vencido') or 0)
+            tot_saldo += s
+            tot_vencido += v
+            cli_rows.append([
+                c.get('Nombre') or 'N/A',
+                c.get('Telefono') or 'N/A',
+                c.get('Perfil') or 'General',
+                str(c.get('Docs_Pendientes') or 0),
+                fmt_money(v),
+                fmt_money(s),
+            ])
+        if cli_rows:
+            cli_rows.append([f"TOTAL ({len(clientes)} clientes)", "", "", "", fmt_money(tot_vencido), fmt_money(tot_saldo)])
+        story.append(crear_tabla(
+            ["Cliente", "Teléfono", "Perfil", "Docs.", "Vencido", "Saldo Actual"],
+            cli_rows,
+            col_widths=[165, 75, 75, 40, 100, 100],
+            header_bg='#1e3a8a',
+            right_cols={3, 4, 5}
+        ))
+        story.append(Spacer(1, 6))
+
+    # 3. Resumen de Ventas
+    if secciones.get('ventas', True):
+        story.append(Paragraph("3. Detalle de Ventas del Período", subtitulo_style))
+        ventas = context.get('ventas') or []
+        v_rows = []
+        tot_v = 0.0
+        for v in ventas:
+            m = float(v.get('Total_Venta') or 0)
+            tot_v += m
+            f_val = v.get('Fecha')
+            f_str = f_val.strftime('%d/%m/%Y') if hasattr(f_val, 'strftime') else str(f_val or '')
+            v_rows.append([
+                f_str,
+                v.get('Origen') or 'OFICINA',
+                v.get('Factura_Numero') or '',
+                v.get('Cliente') or '',
+                v.get('Vendedor') or '',
+                v.get('Tipo_Venta') or '',
+                fmt_money(m),
+            ])
+        if v_rows:
+            v_rows.append([f"TOTAL ({len(ventas)} facturas)", "", "", "", "", "", fmt_money(tot_v)])
+        story.append(crear_tabla(
+            ["Fecha", "Origen", "Factura", "Cliente", "Vendedor", "Tipo", "Total"],
+            v_rows,
+            col_widths=[60, 52, 62, 138, 88, 60, 95],
+            header_bg='#065f46',
+            right_cols={6}
+        ))
+        story.append(Spacer(1, 6))
+
+    # 4. Desempeño de Vendedores
+    if secciones.get('vendedores', True):
+        story.append(Paragraph("4. Desempeño por Vendedor", subtitulo_style))
+        vendedores = context.get('vendedores') or []
+        vend_rows = []
+        t_fac = 0
+        t_vend = 0.0
+        t_cont = 0.0
+        t_cred = 0.0
+        t_cobr = 0.0
+        for vd in vendedores:
+            facs = int(vd.get('Facturas') or 0)
+            tv = float(vd.get('Total_Vendido') or 0)
+            tc = float(vd.get('Contado') or 0)
+            tcr = float(vd.get('Credito') or 0)
+            tcb = float(vd.get('Total_Cobrado') or 0)
+            t_fac += facs
+            t_vend += tv
+            t_cont += tc
+            t_cred += tcr
+            t_cobr += tcb
+            vend_rows.append([
+                vd.get('Vendedor') or 'N/A',
+                str(facs),
+                fmt_money(tc),
+                fmt_money(tcr),
+                fmt_money(tv),
+                fmt_money(tcb),
+            ])
+        if vend_rows:
+            vend_rows.append([
+                f"TOTAL ({len(vendedores)} vendedores)",
+                str(t_fac),
+                fmt_money(t_cont),
+                fmt_money(t_cred),
+                fmt_money(t_vend),
+                fmt_money(t_cobr),
+            ])
+        story.append(crear_tabla(
+            ["Vendedor", "Fact.", "Contado", "Crédito", "Total Vendido", "Cobros/Abonos"],
+            vend_rows,
+            col_widths=[145, 40, 90, 90, 95, 95],
+            header_bg='#4338ca',
+            right_cols={1, 2, 3, 4, 5}
+        ))
+        story.append(Spacer(1, 6))
+
+    # 5. Proveedores (CxP) y Flujo de Caja
+    if secciones.get('proveedores_caja', True):
+        story.append(Paragraph("5. Proveedores (CxP) y Flujo de Caja", subtitulo_style))
+        proveedores = context.get('proveedores') or []
+        prov_rows = []
+        tot_cxp = 0.0
+        tot_cxp_v = 0.0
+        for p in proveedores:
+            s = float(p.get('Saldo_Pendiente') or 0)
+            v = float(p.get('Monto_Vencido') or 0)
+            tot_cxp += s
+            tot_cxp_v += v
+            prov_rows.append([
+                p.get('Nombre') or 'N/A',
+                str(p.get('Docs_Pendientes') or 0),
+                fmt_money(v),
+                fmt_money(s),
+            ])
+        if prov_rows:
+            prov_rows.append([f"TOTAL ({len(proveedores)} proveedores)", "", fmt_money(tot_cxp_v), fmt_money(tot_cxp)])
+        story.append(crear_tabla(
+            ["Proveedor", "Docs. Pend.", "Vencido", "Saldo por Pagar"],
+            prov_rows,
+            col_widths=[255, 70, 115, 115],
+            header_bg='#9a3412',
+            right_cols={1, 2, 3}
+        ))
+        story.append(Spacer(1, 6))
+
+        caja = context.get('caja') or {}
+        caja_rows = [
+            ["Total Entradas en Caja (Oficina)", fmt_money(caja.get('entradas', 0))],
+            ["Total Salidas en Caja (Oficina)", fmt_money(caja.get('salidas', 0))],
+            ["TOTAL FLUJO NETO DE CAJA", fmt_money(caja.get('neto', 0))],
+        ]
+        story.append(crear_tabla(
+            ["Flujo de Caja Oficina (Período)", "Monto"],
+            caja_rows,
+            col_widths=[390, 165],
+            header_bg='#334155',
+            right_cols={1}
+        ))
+        story.append(Spacer(1, 6))
+
+    # 6. Cruces de Cuentas
+    if secciones.get('cruces', True):
+        story.append(Paragraph("6. Cruces de Cuentas del Período", subtitulo_style))
+        cruces = context.get('cruces') or []
+        cr_rows = []
+        tot_cr = 0.0
+        for cr in cruces:
+            m = float(cr.get('Monto_Total') or 0)
+            if (cr.get('Estado') or 'Activo') == 'Activo':
+                tot_cr += m
+            f_val = cr.get('Fecha')
+            f_str = f_val.strftime('%d/%m/%Y') if hasattr(f_val, 'strftime') else str(f_val or '')
+            cr_rows.append([
+                f"#{cr.get('ID_Cruce')}",
+                f_str,
+                cr.get('Cliente') or 'N/A',
+                cr.get('Proveedor') or 'N/A',
+                cr.get('Origen') or 'MANUAL',
+                cr.get('Estado') or 'Activo',
+                fmt_money(m),
+            ])
+        if cr_rows:
+            cr_rows.append([f"TOTAL ACTIVOS ({len(cruces)} cruces)", "", "", "", "", "", fmt_money(tot_cr)])
+        story.append(crear_tabla(
+            ["ID", "Fecha", "Cliente", "Proveedor", "Origen", "Estado", "Monto"],
+            cr_rows,
+            col_widths=[38, 60, 130, 130, 62, 50, 85],
+            header_bg='#0f766e',
+            right_cols={6}
+        ))
+
+    doc.build(story)
+    buffer.seek(0)
+    response = make_response(buffer.getvalue())
+    response.headers['Content-Disposition'] = f'attachment; filename={nombre_archivo}_{datetime.now().strftime("%Y%m%d_%H%M%S")}.pdf'
+    response.headers['Content-type'] = 'application/pdf'
+    return response
+
+
+
 def exportar_pdf_existencias_por_bodega(datos_por_bodega, nombre_archivo):
     """Exportar existencias separadas por bodega a un PDF"""
     if not datos_por_bodega:
@@ -6456,5 +7800,340 @@ def exportar_excel_estado_cuenta_cliente(context, nombre_archivo):
     response.headers['Content-Disposition'] = f'attachment; filename={nombre_archivo}_{datetime.now().strftime("%Y%m%d_%H%M%S")}.xlsx'
     response.headers['Content-type'] = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
     return response
+
+
+def exportar_pdf_general_consolidado(context, nombre_archivo="Reporte_General_Consolidado"):
+    """Genera un único PDF multi-sección con el resumen general del sistema."""
+    from reportlab.lib.pagesizes import letter
+    from reportlab.lib import colors
+    from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+
+    buffer = io.BytesIO()
+    doc = SimpleDocTemplate(
+        buffer,
+        pagesize=letter,
+        rightMargin=28,
+        leftMargin=28,
+        topMargin=28,
+        bottomMargin=28,
+    )
+
+    story = []
+    styles = getSampleStyleSheet()
+
+    titulo_style = ParagraphStyle(
+        'GenTitulo', parent=styles['Heading1'],
+        fontName='Helvetica-Bold', fontSize=15,
+        textColor=colors.HexColor('#1e293b'), spaceAfter=3
+    )
+    subtitulo_style = ParagraphStyle(
+        'GenSub', parent=styles['Heading2'],
+        fontName='Helvetica-Bold', fontSize=10.5,
+        textColor=colors.HexColor('#0f766e'), spaceBefore=12, spaceAfter=5
+    )
+    meta_style = ParagraphStyle(
+        'GenMeta', parent=styles['Normal'],
+        fontName='Helvetica', fontSize=8.5,
+        textColor=colors.HexColor('#475569'), spaceAfter=10
+    )
+    body_style = ParagraphStyle(
+        'GenBody', parent=styles['Normal'],
+        fontName='Helvetica', fontSize=7.5, leading=9.5
+    )
+    body_bold = ParagraphStyle(
+        'GenBodyBold', parent=styles['Normal'],
+        fontName='Helvetica-Bold', fontSize=7.5, leading=9.5
+    )
+    body_right = ParagraphStyle(
+        'GenBodyRight', parent=styles['Normal'],
+        fontName='Helvetica', fontSize=7.5, leading=9.5, alignment=2
+    )
+    body_right_bold = ParagraphStyle(
+        'GenBodyRightBold', parent=styles['Normal'],
+        fontName='Helvetica-Bold', fontSize=7.5, leading=9.5, alignment=2
+    )
+
+    def fmt_money(val):
+        try:
+            return f"C${float(val or 0):,.2f}"
+        except (ValueError, TypeError):
+            return "C$0.00"
+
+    def crear_tabla(headers, data_rows, col_widths=None, header_bg='#1e293b', right_cols=None):
+        if not data_rows:
+            return Paragraph("No hay registros para mostrar en esta sección.", body_style)
+        right_cols = set(right_cols or [])
+        table_data = []
+        header_cells = [
+            Paragraph(
+                f"<b>{h}</b>",
+                ParagraphStyle(
+                    f'GH_{idx}', parent=styles['Normal'],
+                    fontName='Helvetica-Bold', fontSize=7.5,
+                    textColor=colors.whitesmoke,
+                    alignment=2 if idx in right_cols else 0
+                )
+            )
+            for idx, h in enumerate(headers)
+        ]
+        table_data.append(header_cells)
+
+        for r_idx, row in enumerate(data_rows):
+            is_total = str(row[0] if row else '').upper().startswith('TOTAL')
+            row_cells = []
+            for c_idx, val in enumerate(row):
+                if isinstance(val, Paragraph):
+                    row_cells.append(val)
+                else:
+                    txt = str(val if val is not None else '')
+                    if c_idx in right_cols:
+                        row_cells.append(Paragraph(txt, body_right_bold if is_total else body_right))
+                    else:
+                        row_cells.append(Paragraph(txt, body_bold if is_total else body_style))
+            table_data.append(row_cells)
+
+        t = Table(table_data, colWidths=col_widths, repeatRows=1)
+        style_cmds = [
+            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor(header_bg)),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('TOPPADDING', (0, 0), (-1, -1), 4),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+            ('LEFTPADDING', (0, 0), (-1, -1), 5),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 5),
+            ('GRID', (0, 0), (-1, -1), 0.35, colors.HexColor('#cbd5e1')),
+        ]
+        for idx in range(1, len(table_data)):
+            if idx % 2 == 0:
+                style_cmds.append(('BACKGROUND', (0, idx), (-1, idx), colors.HexColor('#f8fafc')))
+        if str(data_rows[-1][0] if data_rows[-1] else '').upper().startswith('TOTAL'):
+            style_cmds.append(('BACKGROUND', (0, -1), (-1, -1), colors.HexColor('#e2e8f0')))
+        t.setStyle(TableStyle(style_cmds))
+        return t
+
+    empresa_nombre = context.get('empresa_nombre') or 'FerDel'
+    periodo_txt = context.get('periodo_texto') or 'Histórico completo'
+    secciones = context.get('secciones') or {}
+
+    story.append(Paragraph(f"{empresa_nombre} - REPORTE GENERAL CONSOLIDADO", titulo_style))
+    story.append(Paragraph(
+        f"Período: {periodo_txt}  |  Generado: {datetime.now().strftime('%d/%m/%Y %I:%M %p')}",
+        meta_style
+    ))
+
+    # 1. Resumen Ejecutivo
+    if secciones.get('resumen', True):
+        res = context.get('resumen') or {}
+        story.append(Paragraph("1. Resumen Ejecutivo", subtitulo_style))
+        res_rows = [
+            ["Total Ventas del Período (Oficina + Ruta)", fmt_money(res.get('total_ventas', 0))],
+            ["  - Ventas de Contado", fmt_money(res.get('ventas_contado', 0))],
+            ["  - Ventas al Crédito", fmt_money(res.get('ventas_credito', 0))],
+            ["Total Cobros y Abonos Recibidos (CxC)", fmt_money(res.get('total_cobros', 0))],
+            ["Total Gastos Operativos (Oficina + Ruta)", fmt_money(res.get('total_gastos', 0))],
+            ["Cartera Pendiente por Cobrar (Clientes)", fmt_money(res.get('saldo_cxc_total', 0))],
+            ["Deuda Pendiente por Pagar (Proveedores)", fmt_money(res.get('saldo_cxp_total', 0))],
+            ["Cruces de Cuentas Activos en el Período", fmt_money(res.get('total_cruces', 0))],
+        ]
+        story.append(crear_tabla(
+            ["Indicador Clave", "Monto"],
+            res_rows,
+            col_widths=[390, 165],
+            header_bg='#0f172a',
+            right_cols={1}
+        ))
+        story.append(Spacer(1, 6))
+
+    # 2. Clientes con sus Saldos Actualizados
+    if secciones.get('clientes', True):
+        story.append(Paragraph("2. Clientes con Saldos Actualizados", subtitulo_style))
+        clientes = context.get('clientes') or []
+        cli_rows = []
+        tot_saldo = 0.0
+        tot_vencido = 0.0
+        for c in clientes:
+            s = float(c.get('Saldo_Actual') or 0)
+            v = float(c.get('Monto_Vencido') or 0)
+            tot_saldo += s
+            tot_vencido += v
+            cli_rows.append([
+                c.get('Nombre') or 'N/A',
+                c.get('Telefono') or 'N/A',
+                c.get('Perfil') or 'General',
+                str(c.get('Docs_Pendientes') or 0),
+                fmt_money(v),
+                fmt_money(s),
+            ])
+        if cli_rows:
+            cli_rows.append([f"TOTAL ({len(clientes)} clientes)", "", "", "", fmt_money(tot_vencido), fmt_money(tot_saldo)])
+        story.append(crear_tabla(
+            ["Cliente", "Teléfono", "Perfil", "Docs.", "Vencido", "Saldo Actual"],
+            cli_rows,
+            col_widths=[165, 75, 75, 40, 100, 100],
+            header_bg='#1e3a8a',
+            right_cols={3, 4, 5}
+        ))
+        story.append(Spacer(1, 6))
+
+    # 3. Resumen de Ventas
+    if secciones.get('ventas', True):
+        story.append(Paragraph("3. Detalle de Ventas del Período", subtitulo_style))
+        ventas = context.get('ventas') or []
+        v_rows = []
+        tot_v = 0.0
+        for v in ventas:
+            m = float(v.get('Total_Venta') or 0)
+            tot_v += m
+            f_val = v.get('Fecha')
+            f_str = f_val.strftime('%d/%m/%Y') if hasattr(f_val, 'strftime') else str(f_val or '')
+            v_rows.append([
+                f_str,
+                v.get('Origen') or 'OFICINA',
+                v.get('Factura_Numero') or '',
+                v.get('Cliente') or '',
+                v.get('Vendedor') or '',
+                v.get('Tipo_Venta') or '',
+                fmt_money(m),
+            ])
+        if v_rows:
+            v_rows.append([f"TOTAL ({len(ventas)} facturas)", "", "", "", "", "", fmt_money(tot_v)])
+        story.append(crear_tabla(
+            ["Fecha", "Origen", "Factura", "Cliente", "Vendedor", "Tipo", "Total"],
+            v_rows,
+            col_widths=[60, 52, 62, 138, 88, 60, 95],
+            header_bg='#065f46',
+            right_cols={6}
+        ))
+        story.append(Spacer(1, 6))
+
+    # 4. Desempeño de Vendedores
+    if secciones.get('vendedores', True):
+        story.append(Paragraph("4. Desempeño por Vendedor", subtitulo_style))
+        vendedores = context.get('vendedores') or []
+        vend_rows = []
+        t_fac = 0
+        t_vend = 0.0
+        t_cont = 0.0
+        t_cred = 0.0
+        t_cobr = 0.0
+        for vd in vendedores:
+            facs = int(vd.get('Facturas') or 0)
+            tv = float(vd.get('Total_Vendido') or 0)
+            tc = float(vd.get('Contado') or 0)
+            tcr = float(vd.get('Credito') or 0)
+            tcb = float(vd.get('Total_Cobrado') or 0)
+            t_fac += facs
+            t_vend += tv
+            t_cont += tc
+            t_cred += tcr
+            t_cobr += tcb
+            vend_rows.append([
+                vd.get('Vendedor') or 'N/A',
+                str(facs),
+                fmt_money(tc),
+                fmt_money(tcr),
+                fmt_money(tv),
+                fmt_money(tcb),
+            ])
+        if vend_rows:
+            vend_rows.append([
+                f"TOTAL ({len(vendedores)} vendedores)",
+                str(t_fac),
+                fmt_money(t_cont),
+                fmt_money(t_cred),
+                fmt_money(t_vend),
+                fmt_money(t_cobr),
+            ])
+        story.append(crear_tabla(
+            ["Vendedor", "Fact.", "Contado", "Crédito", "Total Vendido", "Cobros/Abonos"],
+            vend_rows,
+            col_widths=[145, 40, 90, 90, 95, 95],
+            header_bg='#4338ca',
+            right_cols={1, 2, 3, 4, 5}
+        ))
+        story.append(Spacer(1, 6))
+
+    # 5. Proveedores (CxP) y Flujo de Caja
+    if secciones.get('proveedores_caja', True):
+        story.append(Paragraph("5. Proveedores (CxP) y Flujo de Caja", subtitulo_style))
+        proveedores = context.get('proveedores') or []
+        prov_rows = []
+        tot_cxp = 0.0
+        tot_cxp_v = 0.0
+        for p in proveedores:
+            s = float(p.get('Saldo_Pendiente') or 0)
+            v = float(p.get('Monto_Vencido') or 0)
+            tot_cxp += s
+            tot_cxp_v += v
+            prov_rows.append([
+                p.get('Nombre') or 'N/A',
+                str(p.get('Docs_Pendientes') or 0),
+                fmt_money(v),
+                fmt_money(s),
+            ])
+        if prov_rows:
+            prov_rows.append([f"TOTAL ({len(proveedores)} proveedores)", "", fmt_money(tot_cxp_v), fmt_money(tot_cxp)])
+        story.append(crear_tabla(
+            ["Proveedor", "Docs. Pend.", "Vencido", "Saldo por Pagar"],
+            prov_rows,
+            col_widths=[255, 70, 115, 115],
+            header_bg='#9a3412',
+            right_cols={1, 2, 3}
+        ))
+        story.append(Spacer(1, 6))
+
+        caja = context.get('caja') or {}
+        caja_rows = [
+            ["Total Entradas en Caja (Oficina)", fmt_money(caja.get('entradas', 0))],
+            ["Total Salidas en Caja (Oficina)", fmt_money(caja.get('salidas', 0))],
+            ["TOTAL FLUJO NETO DE CAJA", fmt_money(caja.get('neto', 0))],
+        ]
+        story.append(crear_tabla(
+            ["Flujo de Caja Oficina (Período)", "Monto"],
+            caja_rows,
+            col_widths=[390, 165],
+            header_bg='#334155',
+            right_cols={1}
+        ))
+        story.append(Spacer(1, 6))
+
+    # 6. Cruces de Cuentas
+    if secciones.get('cruces', True):
+        story.append(Paragraph("6. Cruces de Cuentas del Período", subtitulo_style))
+        cruces = context.get('cruces') or []
+        cr_rows = []
+        tot_cr = 0.0
+        for cr in cruces:
+            m = float(cr.get('Monto_Total') or 0)
+            if (cr.get('Estado') or 'Activo') == 'Activo':
+                tot_cr += m
+            f_val = cr.get('Fecha')
+            f_str = f_val.strftime('%d/%m/%Y') if hasattr(f_val, 'strftime') else str(f_val or '')
+            cr_rows.append([
+                f"#{cr.get('ID_Cruce')}",
+                f_str,
+                cr.get('Cliente') or 'N/A',
+                cr.get('Proveedor') or 'N/A',
+                cr.get('Origen') or 'MANUAL',
+                cr.get('Estado') or 'Activo',
+                fmt_money(m),
+            ])
+        if cr_rows:
+            cr_rows.append([f"TOTAL ACTIVOS ({len(cruces)} cruces)", "", "", "", "", "", fmt_money(tot_cr)])
+        story.append(crear_tabla(
+            ["ID", "Fecha", "Cliente", "Proveedor", "Origen", "Estado", "Monto"],
+            cr_rows,
+            col_widths=[38, 60, 130, 130, 62, 50, 85],
+            header_bg='#0f766e',
+            right_cols={6}
+        ))
+
+    doc.build(story)
+    buffer.seek(0)
+    response = make_response(buffer.getvalue())
+    response.headers['Content-Disposition'] = f'attachment; filename={nombre_archivo}_{datetime.now().strftime("%Y%m%d_%H%M%S")}.pdf'
+    response.headers['Content-type'] = 'application/pdf'
+    return response
+
 
 

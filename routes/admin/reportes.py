@@ -1,9 +1,10 @@
 from flask import render_template, redirect, url_for, request, flash, jsonify, session, current_app
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 import logging
 import json
 from config.database import get_db_cursor
 from auth.decorators import admin_required
+from helpers.bitacora import bitacora_decorator
 from helpers.export import exportar_csv, exportar_json, exportar_excel, exportar_pdf
 from . import admin_bp
 from .utils import get_empresa_id
@@ -4117,3 +4118,315 @@ def reporte_auditoria():
         }
 
         return facturas_auditoria, 'admin/reportes/reporte_auditoria.html', context
+
+
+@admin_bp.route('/admin/reporte/general_consolidado')
+@admin_required
+@bitacora_decorator('REPORTE_GENERAL_CONSOLIDADO')
+def reporte_general_consolidado():
+    """Reporte General Consolidado (vista previa HTML y exportación única en PDF)."""
+    from helpers.export import exportar_pdf_general_consolidado
+
+    id_empresa = get_empresa_id()
+    hoy_str = date.today().strftime('%Y-%m-%d')
+    inicio_mes_str = date.today().replace(day=1).strftime('%Y-%m-%d')
+
+    todo_historico = request.args.get('todo') == '1'
+    fecha_inicio = _validar_fecha(request.args.get('fecha_inicio'), inicio_mes_str)
+    fecha_fin = _validar_fecha(request.args.get('fecha_fin'), hoy_str)
+    if fecha_inicio > fecha_fin:
+        fecha_inicio, fecha_fin = fecha_fin, fecha_inicio
+
+    aplicar = request.args.get('aplicar') == '1' or request.args.get('formato') == 'pdf'
+    secciones = {
+        'resumen': (request.args.get('sec_resumen') == '1') if aplicar else True,
+        'clientes': (request.args.get('sec_clientes') == '1') if aplicar else True,
+        'ventas': (request.args.get('sec_ventas') == '1') if aplicar else True,
+        'vendedores': (request.args.get('sec_vendedores') == '1') if aplicar else True,
+        'proveedores_caja': (request.args.get('sec_proveedores_caja') == '1') if aplicar else True,
+        'cruces': (request.args.get('sec_cruces') == '1') if aplicar else True,
+    }
+    if not any(secciones.values()):
+        secciones['resumen'] = True
+
+    with get_db_cursor(commit=False) as cursor:
+        cursor.execute("SELECT Nombre_Empresa FROM empresa WHERE ID_Empresa = %s", (id_empresa,))
+        emp_row = cursor.fetchone() or {}
+        empresa_nombre = emp_row.get('Nombre_Empresa') or 'FerDel'
+
+        # 1. Clientes con sus saldos actualizados
+        cursor.execute("""
+            SELECT
+                c.ID_Cliente,
+                c.Nombre,
+                COALESCE(c.Telefono, 'N/A') AS Telefono,
+                COALESCE(c.perfil_cliente, 'General') AS Perfil,
+                COALESCE(c.Saldo_Pendiente_Total, 0) AS Saldo_Actual,
+                COUNT(cxc.ID_Movimiento) AS Docs_Pendientes,
+                COALESCE(SUM(
+                    CASE
+                        WHEN cxc.Fecha_Vencimiento IS NOT NULL AND cxc.Fecha_Vencimiento < CURDATE()
+                        THEN cxc.Saldo_Pendiente
+                        ELSE 0
+                    END
+                ), 0) AS Monto_Vencido
+            FROM clientes c
+            LEFT JOIN cuentas_por_cobrar cxc
+                ON c.ID_Cliente = cxc.ID_Cliente
+               AND cxc.ID_Empresa = %s
+               AND cxc.Saldo_Pendiente > 0
+               AND cxc.Estado != 'Anulada'
+            WHERE c.ID_Empresa = %s
+              AND c.Estado = 'ACTIVO'
+            GROUP BY c.ID_Cliente, c.Nombre, c.Telefono, c.perfil_cliente, c.Saldo_Pendiente_Total
+            HAVING Saldo_Actual > 0.005 OR Docs_Pendientes > 0
+            ORDER BY Saldo_Actual DESC, c.Nombre ASC
+        """, (id_empresa, id_empresa))
+        clientes_saldos = cursor.fetchall() or []
+        saldo_cxc_total = sum(float(c.get('Saldo_Actual') or 0) for c in clientes_saldos)
+
+        # 2. Ventas del período (Oficina + Ruta)
+        filtro_fac_fecha = "" if todo_historico else "AND fac.Fecha_Creacion >= %s AND fac.Fecha_Creacion < DATE_ADD(%s, INTERVAL 1 DAY)"
+        filtro_ruta_fecha = "" if todo_historico else "AND fr.Fecha_Creacion >= %s AND fr.Fecha_Creacion < DATE_ADD(%s, INTERVAL 1 DAY)"
+        params_ventas = (
+            [id_empresa] if todo_historico else [fecha_inicio, fecha_fin, id_empresa]
+        ) + (
+            [id_empresa] if todo_historico else [fecha_inicio, fecha_fin, id_empresa]
+        )
+
+        cursor.execute(f"""
+            SELECT * FROM (
+                SELECT
+                    DATE(fac.Fecha_Creacion) AS Fecha,
+                    CASE
+                        WHEN fac.Credito_Contado = 1 THEN 'CONTADO'
+                        WHEN fac.Credito_Contado = 2 THEN 'CREDITO'
+                        ELSE 'NO DEFINIDO'
+                    END AS Tipo_Venta,
+                    u.ID_Usuario,
+                    u.NombreUsuario AS Vendedor,
+                    c.Nombre AS Cliente,
+                    CONCAT('FAC-', fac.ID_Factura) AS Factura_Numero,
+                    GREATEST(0, COALESCE(SUM(df.Total), 0) - COALESCE(fac.Descuento, 0)) AS Total_Venta,
+                    'OFICINA' AS Origen
+                FROM facturacion fac
+                INNER JOIN detalle_facturacion df ON fac.ID_Factura = df.ID_Factura
+                INNER JOIN clientes c ON fac.IDCliente = c.ID_Cliente
+                INNER JOIN usuarios u ON fac.ID_Usuario_Creacion = u.ID_Usuario
+                WHERE fac.Estado = 'Activa'
+                  AND fac.ID_Empresa = %s
+                  {filtro_fac_fecha}
+                GROUP BY fac.ID_Factura, fac.Fecha_Creacion, fac.Credito_Contado, fac.Descuento, u.ID_Usuario, u.NombreUsuario, c.Nombre
+
+                UNION ALL
+
+                SELECT
+                    DATE(fr.Fecha_Creacion) AS Fecha,
+                    CASE
+                        WHEN fr.Credito_Contado = 1 THEN 'CONTADO'
+                        WHEN fr.Credito_Contado = 2 THEN 'CREDITO'
+                        ELSE 'NO DEFINIDO'
+                    END AS Tipo_Venta,
+                    u.ID_Usuario,
+                    u.NombreUsuario AS Vendedor,
+                    c.Nombre AS Cliente,
+                    CONCAT('R-', fr.ID_FacturaRuta) AS Factura_Numero,
+                    GREATEST(0, COALESCE(SUM(dfr.Total), 0) - COALESCE(fr.Descuento, 0)) AS Total_Venta,
+                    'RUTA' AS Origen
+                FROM facturacion_ruta fr
+                INNER JOIN detalle_facturacion_ruta dfr ON fr.ID_FacturaRuta = dfr.ID_FacturaRuta
+                INNER JOIN clientes c ON fr.ID_Cliente = c.ID_Cliente
+                INNER JOIN asignacion_vendedores av ON fr.ID_Asignacion = av.ID_Asignacion
+                INNER JOIN usuarios u ON av.ID_Usuario = u.ID_Usuario
+                WHERE fr.Estado = 'Activa'
+                  AND fr.ID_Empresa = %s
+                  {filtro_ruta_fecha}
+                GROUP BY fr.ID_FacturaRuta, fr.Fecha_Creacion, fr.Credito_Contado, fr.Descuento, u.ID_Usuario, u.NombreUsuario, c.Nombre
+            ) AS v_all
+            ORDER BY Fecha DESC, Factura_Numero DESC
+        """, ([id_empresa] + ([] if todo_historico else [fecha_inicio, fecha_fin]) + [id_empresa] + ([] if todo_historico else [fecha_inicio, fecha_fin])))
+        ventas_lista = cursor.fetchall() or []
+
+        ventas_contado = sum(float(v['Total_Venta'] or 0) for v in ventas_lista if v.get('Tipo_Venta') == 'CONTADO')
+        ventas_credito = sum(float(v['Total_Venta'] or 0) for v in ventas_lista if v.get('Tipo_Venta') == 'CREDITO')
+        total_ventas = sum(float(v['Total_Venta'] or 0) for v in ventas_lista)
+
+        # 3. Cobros y abonos activos del período (para KPI y desempeño por vendedor)
+        f_p = "" if todo_historico else "AND p.Fecha >= %s AND p.Fecha < DATE_ADD(%s, INTERVAL 1 DAY)"
+        f_ag = "" if todo_historico else "AND ag.Fecha >= %s AND ag.Fecha < DATE_ADD(%s, INTERVAL 1 DAY)"
+        f_ad = "" if todo_historico else "AND ad.Fecha >= %s AND ad.Fecha < DATE_ADD(%s, INTERVAL 1 DAY)"
+        p_cob = (
+            ([id_empresa] + ([] if todo_historico else [fecha_inicio, fecha_fin]))
+            + ([id_empresa] + ([] if todo_historico else [fecha_inicio, fecha_fin]))
+            + ([id_empresa] + ([] if todo_historico else [fecha_inicio, fecha_fin]))
+        )
+        cursor.execute(f"""
+            SELECT Vendedor, COALESCE(SUM(Monto), 0) AS Total_Cobrado
+            FROM (
+                SELECT u.NombreUsuario AS Vendedor, p.Monto AS Monto
+                FROM pagos_cuentascobrar p
+                INNER JOIN cuentas_por_cobrar cxc ON p.ID_Movimiento = cxc.ID_Movimiento
+                INNER JOIN usuarios u ON p.ID_Usuario_Creacion = u.ID_Usuario
+                WHERE cxc.ID_Empresa = %s
+                  AND COALESCE(p.Estado, 'Activo') = 'Activo'
+                  AND COALESCE(p.Detalles_Metodo, '') NOT LIKE '%%Cruce de Cuentas%%'
+                  AND COALESCE(p.Comentarios, '') NOT LIKE '%%Cruce de Cuentas%%'
+                  {f_p}
+                UNION ALL
+                SELECT u2.NombreUsuario AS Vendedor, ag.Monto_Aplicado AS Monto
+                FROM abonos_general ag
+                INNER JOIN clientes c2 ON ag.ID_Cliente = c2.ID_Cliente
+                INNER JOIN usuarios u2 ON ag.ID_Usuario = u2.ID_Usuario
+                WHERE c2.ID_Empresa = %s
+                  AND COALESCE(ag.Estado, 'Activo') = 'Activo'
+                  AND COALESCE(ag.caja_movimientos, '') NOT LIKE '%%Cruce%%'
+                  AND COALESCE(ag.caja_movimientos, '') NOT LIKE '%%AJUSTE%%'
+                  {f_ag}
+                UNION ALL
+                SELECT u3.NombreUsuario AS Vendedor, ad.Monto_Aplicado AS Monto
+                FROM abonos_detalle ad
+                INNER JOIN clientes c3 ON ad.ID_Cliente = c3.ID_Cliente
+                INNER JOIN usuarios u3 ON ad.ID_Usuario = u3.ID_Usuario
+                WHERE c3.ID_Empresa = %s
+                  AND COALESCE(ad.Estado, 'Activo') = 'Activo'
+                  {f_ad}
+            ) cobros
+            GROUP BY Vendedor
+        """, p_cob)
+        cobros_por_vendedor = {r['Vendedor']: float(r['Total_Cobrado'] or 0) for r in (cursor.fetchall() or [])}
+        total_cobros = sum(cobros_por_vendedor.values())
+
+        # Consolidar desempeño por vendedor
+        vendedores_map = {}
+        for v in ventas_lista:
+            nom = v.get('Vendedor') or 'Sin Vendedor'
+            if nom not in vendedores_map:
+                vendedores_map[nom] = {'Vendedor': nom, 'Facturas': 0, 'Contado': 0.0, 'Credito': 0.0, 'Total_Vendido': 0.0, 'Total_Cobrado': 0.0}
+            m = float(v.get('Total_Venta') or 0)
+            vendedores_map[nom]['Facturas'] += 1
+            vendedores_map[nom]['Total_Vendido'] += m
+            if v.get('Tipo_Venta') == 'CONTADO':
+                vendedores_map[nom]['Contado'] += m
+            elif v.get('Tipo_Venta') == 'CREDITO':
+                vendedores_map[nom]['Credito'] += m
+        for nom, cob in cobros_por_vendedor.items():
+            if nom not in vendedores_map:
+                vendedores_map[nom] = {'Vendedor': nom, 'Facturas': 0, 'Contado': 0.0, 'Credito': 0.0, 'Total_Vendido': 0.0, 'Total_Cobrado': 0.0}
+            vendedores_map[nom]['Total_Cobrado'] = cob
+        vendedores_resumen = sorted(vendedores_map.values(), key=lambda x: x['Total_Vendido'], reverse=True)
+
+        # 4. Proveedores (CxP) pendientes
+        cursor.execute("""
+            SELECT
+                p.Nombre,
+                COUNT(cpp.ID_Cuenta) AS Docs_Pendientes,
+                COALESCE(SUM(cpp.Saldo_Pendiente), 0) AS Saldo_Pendiente,
+                COALESCE(SUM(
+                    CASE
+                        WHEN cpp.Fecha_Vencimiento IS NOT NULL AND cpp.Fecha_Vencimiento < CURDATE()
+                        THEN cpp.Saldo_Pendiente
+                        ELSE 0
+                    END
+                ), 0) AS Monto_Vencido
+            FROM cuentas_por_pagar cpp
+            INNER JOIN proveedores p ON cpp.ID_Proveedor = p.ID_Proveedor
+            WHERE cpp.Saldo_Pendiente > 0
+              AND cpp.Estado != 'Anulada'
+              AND COALESCE(cpp.ID_Empresa, p.ID_Empresa) = %s
+            GROUP BY p.ID_Proveedor, p.Nombre
+            ORDER BY Saldo_Pendiente DESC, p.Nombre ASC
+        """, (id_empresa,))
+        proveedores_saldos = cursor.fetchall() or []
+        saldo_cxp_total = sum(float(p.get('Saldo_Pendiente') or 0) for p in proveedores_saldos)
+
+        # 5. Flujo de Caja Oficina y Gastos
+        f_caja = "" if todo_historico else "AND Fecha >= %s AND Fecha < DATE_ADD(%s, INTERVAL 1 DAY)"
+        p_caja = [] if todo_historico else [fecha_inicio, fecha_fin]
+        cursor.execute(f"""
+            SELECT
+                COALESCE(SUM(CASE WHEN Tipo_Movimiento = 'ENTRADA' THEN Monto ELSE 0 END), 0) AS entradas,
+                COALESCE(SUM(CASE WHEN Tipo_Movimiento != 'ENTRADA' THEN Monto ELSE 0 END), 0) AS salidas
+            FROM caja_movimientos
+            WHERE Estado = 'ACTIVO'
+              {f_caja}
+        """, p_caja)
+        caja_row = cursor.fetchone() or {}
+        entradas_caja = float(caja_row.get('entradas') or 0)
+        salidas_caja = float(caja_row.get('salidas') or 0)
+        caja_resumen = {
+            'entradas': entradas_caja,
+            'salidas': salidas_caja,
+            'neto': entradas_caja - salidas_caja,
+        }
+
+        f_gg = "" if todo_historico else "AND gg.Fecha >= %s AND gg.Fecha < DATE_ADD(%s, INTERVAL 1 DAY)"
+        f_mcr = "" if todo_historico else "AND mcr.Fecha >= %s AND mcr.Fecha < DATE_ADD(%s, INTERVAL 1 DAY)"
+        p_gastos = ([id_empresa] + ([] if todo_historico else [fecha_inicio, fecha_fin]) + [id_empresa] + ([] if todo_historico else [fecha_inicio, fecha_fin]))
+        cursor.execute(f"""
+            SELECT COALESCE(SUM(Monto), 0) AS Total_Gastos FROM (
+                SELECT gg.Monto FROM gastos_generales gg
+                WHERE gg.Estado = 'Activo' AND gg.ID_Empresa = %s {f_gg}
+                UNION ALL
+                SELECT mcr.Monto FROM movimientos_caja_ruta mcr
+                INNER JOIN asignacion_vendedores av ON mcr.ID_Asignacion = av.ID_Asignacion
+                WHERE mcr.Tipo = 'GASTO' AND mcr.Estado = 'ACTIVO' AND av.ID_Empresa = %s {f_mcr}
+            ) g_all
+        """, p_gastos)
+        total_gastos = float((cursor.fetchone() or {}).get('Total_Gastos') or 0)
+
+        # 6. Cruces de Cuentas
+        f_cr = "" if todo_historico else "AND cc.Fecha >= %s AND cc.Fecha < DATE_ADD(%s, INTERVAL 1 DAY)"
+        cursor.execute(f"""
+            SELECT
+                cc.ID_Cruce,
+                cc.Fecha,
+                cc.Monto_Total,
+                cc.Origen,
+                cc.Estado,
+                COALESCE(c.Nombre, 'N/A') AS Cliente,
+                COALESCE(p.Nombre, 'N/A') AS Proveedor
+            FROM cruces_cuentas cc
+            LEFT JOIN clientes c ON cc.ID_Cliente = c.ID_Cliente
+            LEFT JOIN proveedores p ON cc.ID_Proveedor = p.ID_Proveedor
+            WHERE cc.ID_Empresa = %s
+              {f_cr}
+            ORDER BY cc.Fecha DESC, cc.ID_Cruce DESC
+        """, [id_empresa] + ([] if todo_historico else [fecha_inicio, fecha_fin]))
+        cruces_lista = cursor.fetchall() or []
+        total_cruces = sum(float(cr.get('Monto_Total') or 0) for cr in cruces_lista if (cr.get('Estado') or 'Activo') == 'Activo')
+
+    periodo_texto = (
+        "Histórico completo"
+        if todo_historico
+        else f"{datetime.strptime(fecha_inicio, '%Y-%m-%d').strftime('%d/%m/%Y')} al {datetime.strptime(fecha_fin, '%Y-%m-%d').strftime('%d/%m/%Y')}"
+    )
+
+    context = {
+        'empresa_nombre': empresa_nombre,
+        'periodo_texto': periodo_texto,
+        'todo_historico': todo_historico,
+        'fecha_inicio': fecha_inicio,
+        'fecha_fin': fecha_fin,
+        'secciones': secciones,
+        'resumen': {
+            'total_ventas': total_ventas,
+            'ventas_contado': ventas_contado,
+            'ventas_credito': ventas_credito,
+            'total_cobros': total_cobros,
+            'total_gastos': total_gastos,
+            'saldo_cxc_total': saldo_cxc_total,
+            'saldo_cxp_total': saldo_cxp_total,
+            'total_cruces': total_cruces,
+        },
+        'clientes': clientes_saldos,
+        'ventas': ventas_lista,
+        'vendedores': vendedores_resumen,
+        'proveedores': proveedores_saldos,
+        'caja': caja_resumen,
+        'cruces': cruces_lista,
+    }
+
+    if request.args.get('formato') == 'pdf':
+        return exportar_pdf_general_consolidado(context, 'Reporte_General_Consolidado')
+
+    return render_template('admin/reportes/reporte_general_consolidado.html', **context)

@@ -177,6 +177,23 @@
     <!-- PESTAÑA FINANZAS Y VENTAS -->
     <div class="tab-pane fade show active" id="finanzas" role="tabpanel" aria-labelledby="finanzas-tab">
         <div class="row g-4">
+            <!-- Reporte General Consolidado (PDF Único) -->
+            <div class="col-md-6 col-lg-4">
+                <div class="report-card card-finance p-4" style="border: 2px solid #fecaca;">
+                    <span class="report-badge bg-danger text-white">PDF ÚNICO</span>
+                    <div class="report-icon-wrapper" style="background-color: #fee2e2; color: #dc2626;">
+                        <i class="bi bi-file-earmark-pdf-fill"></i>
+                    </div>
+                    <h3 class="report-title">Reporte General Consolidado</h3>
+                    <p class="report-text">
+                        Descarga un solo PDF con saldos de clientes, ventas, vendedores, proveedores, flujo de caja y cruces de cuentas.
+                    </p>
+                    <a href="{{ url_for('admin.reporte_general_consolidado') }}" class="btn btn-danger w-100 mt-auto fw-bold">
+                        <i class="bi bi-file-earmark-pdf"></i> Generar Reporte PDF
+                    </a>
+                </div>
+            </div>
+
             <!-- Reporte Diario Consolidado -->
             <div class="col-md-6 col-lg-4">
                 <div class="report-card card-finance p-4" style="border: 2px solid #eeebff;">

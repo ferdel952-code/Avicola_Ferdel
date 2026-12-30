@@ -1,0 +1,389 @@
+{% extends "layout.html" %}
+
+{% block title %}Reporte General Consolidado - FerDel{% endblock %}
+
+{% block content %}
+<div class="container-fluid py-4">
+    <!-- Encabezado -->
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+        <div>
+            <h3 class="fw-bold text-slate-800 mb-1">
+                <i class="bi bi-file-earmark-pdf-fill text-danger me-2"></i>Reporte General Consolidado
+            </h3>
+            <p class="text-muted small mb-0">
+                Documento único en PDF con saldos de clientes, ventas, vendedores, proveedores, caja y cruces de cuentas.
+                <span class="badge bg-light text-dark border ms-1">{{ periodo_texto }}</span>
+            </p>
+        </div>
+        <div class="d-flex gap-2">
+            <a href="{{ url_for('admin.reportes') }}" class="btn btn-outline-secondary btn-sm px-3 py-2 rounded-3">
+                <i class="bi bi-arrow-left me-1"></i> Volver a Reportes
+            </a>
+        </div>
+    </div>
+
+    <!-- Filtros y Selector de Secciones -->
+    <div class="card border-0 shadow-sm rounded-4 mb-4">
+        <div class="card-body p-4">
+            <form method="GET" action="{{ url_for('admin.reporte_general_consolidado') }}" id="formReporteGeneral">
+                <input type="hidden" name="aplicar" value="1">
+                <div class="row g-3 align-items-end mb-3">
+                    <div class="col-md-3">
+                        <label for="fecha_inicio" class="form-label fw-bold small text-muted">Fecha Inicio</label>
+                        <input type="date" class="form-control" id="fecha_inicio" name="fecha_inicio" value="{{ fecha_inicio }}" {% if todo_historico %}disabled{% endif %}>
+                    </div>
+                    <div class="col-md-3">
+                        <label for="fecha_fin" class="form-label fw-bold small text-muted">Fecha Fin</label>
+                        <input type="date" class="form-control" id="fecha_fin" name="fecha_fin" value="{{ fecha_fin }}" {% if todo_historico %}disabled{% endif %}>
+                    </div>
+                    <div class="col-md-3">
+                        <div class="form-check form-switch mt-4">
+                            <input class="form-check-input" type="checkbox" id="todo_historico" name="todo" value="1" {% if todo_historico %}checked{% endif %}>
+                            <label class="form-check-label fw-bold small text-slate-800" for="todo_historico">
+                                Todo el histórico completo
+                            </label>
+                        </div>
+                    </div>
+                    <div class="col-md-3 d-flex gap-2 justify-content-md-end">
+                        <button type="submit" class="btn btn-outline-primary rounded-3">
+                            <i class="bi bi-funnel me-1"></i> Vista Previa
+                        </button>
+                        <button type="submit" name="formato" value="pdf" class="btn btn-danger fw-bold rounded-3 shadow-sm">
+                            <i class="bi bi-file-earmark-pdf me-1"></i> Descargar PDF
+                        </button>
+                    </div>
+                </div>
+
+                <hr class="my-3">
+                <div class="small fw-bold text-muted mb-2 text-uppercase">Secciones a incluir en el PDF:</div>
+                <div class="row g-2">
+                    <div class="col-6 col-md-4 col-lg-2">
+                        <div class="form-check">
+                            <input class="form-check-input" type="checkbox" name="sec_resumen" value="1" id="sec_resumen" {% if secciones.resumen %}checked{% endif %}>
+                            <label class="form-check-label small" for="sec_resumen">Resumen Ejecutivo</label>
+                        </div>
+                    </div>
+                    <div class="col-6 col-md-4 col-lg-2">
+                        <div class="form-check">
+                            <input class="form-check-input" type="checkbox" name="sec_clientes" value="1" id="sec_clientes" {% if secciones.clientes %}checked{% endif %}>
+                            <label class="form-check-label small" for="sec_clientes">Clientes y Saldos</label>
+                        </div>
+                    </div>
+                    <div class="col-6 col-md-4 col-lg-2">
+                        <div class="form-check">
+                            <input class="form-check-input" type="checkbox" name="sec_ventas" value="1" id="sec_ventas" {% if secciones.ventas %}checked{% endif %}>
+                            <label class="form-check-label small" for="sec_ventas">Detalle de Ventas</label>
+                        </div>
+                    </div>
+                    <div class="col-6 col-md-4 col-lg-2">
+                        <div class="form-check">
+                            <input class="form-check-input" type="checkbox" name="sec_vendedores" value="1" id="sec_vendedores" {% if secciones.vendedores %}checked{% endif %}>
+                            <label class="form-check-label small" for="sec_vendedores">Vendedores</label>
+                        </div>
+                    </div>
+                    <div class="col-6 col-md-4 col-lg-2">
+                        <div class="form-check">
+                            <input class="form-check-input" type="checkbox" name="sec_proveedores_caja" value="1" id="sec_proveedores_caja" {% if secciones.proveedores_caja %}checked{% endif %}>
+                            <label class="form-check-label small" for="sec_proveedores_caja">Proveedores y Caja</label>
+                        </div>
+                    </div>
+                    <div class="col-6 col-md-4 col-lg-2">
+                        <div class="form-check">
+                            <input class="form-check-input" type="checkbox" name="sec_cruces" value="1" id="sec_cruces" {% if secciones.cruces %}checked{% endif %}>
+                            <label class="form-check-label small" for="sec_cruces">Cruces de Cuentas</label>
+                        </div>
+                    </div>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    {% if secciones.resumen %}
+    <!-- 1. Resumen Ejecutivo -->
+    <div class="row g-3 mb-4">
+        <div class="col-md-3 col-sm-6">
+            <div class="card border-0 shadow-sm h-100 border-start border-primary border-4">
+                <div class="card-body">
+                    <div class="text-muted small fw-bold text-uppercase">Ventas Totales</div>
+                    <h4 class="fw-bold mb-1">{{ resumen.total_ventas | currency }}</h4>
+                    <small class="text-muted">Contado: {{ resumen.ventas_contado | currency }} | Créd: {{ resumen.ventas_credito | currency }}</small>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-3 col-sm-6">
+            <div class="card border-0 shadow-sm h-100 border-start border-success border-4">
+                <div class="card-body">
+                    <div class="text-muted small fw-bold text-uppercase">Cobros / Abonos</div>
+                    <h4 class="fw-bold text-success mb-1">{{ resumen.total_cobros | currency }}</h4>
+                    <small class="text-muted">Gastos: {{ resumen.total_gastos | currency }}</small>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-3 col-sm-6">
+            <div class="card border-0 shadow-sm h-100 border-start border-warning border-4">
+                <div class="card-body">
+                    <div class="text-muted small fw-bold text-uppercase">Cartera Clientes (CxC)</div>
+                    <h4 class="fw-bold text-warning mb-1">{{ resumen.saldo_cxc_total | currency }}</h4>
+                    <small class="text-muted">{{ clientes|length }} cliente(s) con saldo</small>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-3 col-sm-6">
+            <div class="card border-0 shadow-sm h-100 border-start border-danger border-4">
+                <div class="card-body">
+                    <div class="text-muted small fw-bold text-uppercase">Deuda Proveedores (CxP)</div>
+                    <h4 class="fw-bold text-danger mb-1">{{ resumen.saldo_cxp_total | currency }}</h4>
+                    <small class="text-muted">Cruces: {{ resumen.total_cruces | currency }}</small>
+                </div>
+            </div>
+        </div>
+    </div>
+    {% endif %}
+
+    {% if secciones.clientes %}
+    <!-- 2. Clientes con sus Saldos Actualizados -->
+    <div class="card border-0 shadow-sm rounded-4 mb-4">
+        <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+            <h5 class="fw-bold mb-0"><i class="bi bi-people text-primary me-2"></i>Clientes con Saldos Actualizados</h5>
+            <span class="badge bg-primary-subtle text-primary">{{ clientes|length }} registros</span>
+        </div>
+        <div class="card-body p-0">
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Cliente</th>
+                            <th>Teléfono</th>
+                            <th>Perfil</th>
+                            <th class="text-end">Docs. Pend.</th>
+                            <th class="text-end">Monto Vencido</th>
+                            <th class="text-end">Saldo Actual</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for c in clientes %}
+                        <tr>
+                            <td class="fw-bold">{{ c.Nombre }}</td>
+                            <td>{{ c.Telefono }}</td>
+                            <td>{{ c.Perfil }}</td>
+                            <td class="text-end">{{ c.Docs_Pendientes }}</td>
+                            <td class="text-end text-danger">{{ c.Monto_Vencido | currency }}</td>
+                            <td class="text-end fw-bold">{{ c.Saldo_Actual | currency }}</td>
+                        </tr>
+                        {% else %}
+                        <tr><td colspan="6" class="text-center text-muted py-3">No hay clientes con saldo pendiente.</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+    {% endif %}
+
+    {% if secciones.vendedores %}
+    <!-- 3. Desempeño de Vendedores -->
+    <div class="card border-0 shadow-sm rounded-4 mb-4">
+        <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+            <h5 class="fw-bold mb-0"><i class="bi bi-person-badge text-indigo me-2"></i>Desempeño por Vendedor</h5>
+            <span class="badge bg-secondary-subtle text-secondary">{{ vendedores|length }} vendedores</span>
+        </div>
+        <div class="card-body p-0">
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Vendedor</th>
+                            <th class="text-end">Facturas</th>
+                            <th class="text-end">Contado</th>
+                            <th class="text-end">Crédito</th>
+                            <th class="text-end">Total Vendido</th>
+                            <th class="text-end">Cobros / Abonos</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for vd in vendedores %}
+                        <tr>
+                            <td class="fw-bold">{{ vd.Vendedor }}</td>
+                            <td class="text-end">{{ vd.Facturas }}</td>
+                            <td class="text-end">{{ vd.Contado | currency }}</td>
+                            <td class="text-end">{{ vd.Credito | currency }}</td>
+                            <td class="text-end fw-bold">{{ vd.Total_Vendido | currency }}</td>
+                            <td class="text-end text-success fw-bold">{{ vd.Total_Cobrado | currency }}</td>
+                        </tr>
+                        {% else %}
+                        <tr><td colspan="6" class="text-center text-muted py-3">Sin actividad de vendedores en este período.</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+    {% endif %}
+
+    {% if secciones.ventas %}
+    <!-- 4. Ventas del Período -->
+    <div class="card border-0 shadow-sm rounded-4 mb-4">
+        <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+            <h5 class="fw-bold mb-0"><i class="bi bi-receipt text-success me-2"></i>Ventas del Período</h5>
+            <span class="badge bg-success-subtle text-success">{{ ventas|length }} facturas</span>
+        </div>
+        <div class="card-body p-0">
+            <div class="table-responsive" style="max-height: 360px;">
+                <table class="table table-hover align-middle mb-0">
+                    <thead class="table-light sticky-top">
+                        <tr>
+                            <th>Fecha</th>
+                            <th>Origen</th>
+                            <th>Factura</th>
+                            <th>Cliente</th>
+                            <th>Vendedor</th>
+                            <th>Tipo</th>
+                            <th class="text-end">Total</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for v in ventas %}
+                        <tr>
+                            <td>{{ v.Fecha }}</td>
+                            <td><span class="badge bg-light text-dark border">{{ v.Origen }}</span></td>
+                            <td><code>{{ v.Factura_Numero }}</code></td>
+                            <td>{{ v.Cliente }}</td>
+                            <td>{{ v.Vendedor }}</td>
+                            <td>{{ v.Tipo_Venta }}</td>
+                            <td class="text-end fw-bold">{{ v.Total_Venta | currency }}</td>
+                        </tr>
+                        {% else %}
+                        <tr><td colspan="7" class="text-center text-muted py-3">No hay ventas registradas en este período.</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+    {% endif %}
+
+    {% if secciones.proveedores_caja %}
+    <!-- 5. Proveedores (CxP) y Flujo de Caja -->
+    <div class="row g-4 mb-4">
+        <div class="col-lg-8">
+            <div class="card border-0 shadow-sm rounded-4 h-100">
+                <div class="card-header bg-white py-3">
+                    <h5 class="fw-bold mb-0"><i class="bi bi-truck text-warning me-2"></i>Proveedores con Saldo Pendiente (CxP)</h5>
+                </div>
+                <div class="card-body p-0">
+                    <div class="table-responsive">
+                        <table class="table table-hover align-middle mb-0">
+                            <thead class="table-light">
+                                <tr>
+                                    <th>Proveedor</th>
+                                    <th class="text-end">Docs.</th>
+                                    <th class="text-end">Vencido</th>
+                                    <th class="text-end">Saldo por Pagar</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for p in proveedores %}
+                                <tr>
+                                    <td class="fw-bold">{{ p.Nombre }}</td>
+                                    <td class="text-end">{{ p.Docs_Pendientes }}</td>
+                                    <td class="text-end text-danger">{{ p.Monto_Vencido | currency }}</td>
+                                    <td class="text-end fw-bold">{{ p.Saldo_Pendiente | currency }}</td>
+                                </tr>
+                                {% else %}
+                                <tr><td colspan="4" class="text-center text-muted py-3">No hay saldos pendientes con proveedores.</td></tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="col-lg-4">
+            <div class="card border-0 shadow-sm rounded-4 h-100">
+                <div class="card-header bg-white py-3">
+                    <h5 class="fw-bold mb-0"><i class="bi bi-cash-coin text-info me-2"></i>Flujo de Caja Oficina</h5>
+                </div>
+                <div class="card-body">
+                    <ul class="list-group list-group-flush">
+                        <li class="list-group-item d-flex justify-content-between px-0">
+                            <span>Entradas en Caja</span>
+                            <strong class="text-success">{{ caja.entradas | currency }}</strong>
+                        </li>
+                        <li class="list-group-item d-flex justify-content-between px-0">
+                            <span>Salidas en Caja</span>
+                            <strong class="text-danger">{{ caja.salidas | currency }}</strong>
+                        </li>
+                        <li class="list-group-item d-flex justify-content-between px-0 fw-bold">
+                            <span>Flujo Neto</span>
+                            <span class="text-primary">{{ caja.neto | currency }}</span>
+                        </li>
+                    </ul>
+                </div>
+            </div>
+        </div>
+    </div>
+    {% endif %}
+
+    {% if secciones.cruces %}
+    <!-- 6. Cruces de Cuentas -->
+    <div class="card border-0 shadow-sm rounded-4 mb-4">
+        <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+            <h5 class="fw-bold mb-0"><i class="bi bi-arrow-left-right text-teal me-2"></i>Cruces de Cuentas</h5>
+            <span class="badge bg-info-subtle text-info">{{ cruces|length }} registros</span>
+        </div>
+        <div class="card-body p-0">
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th>ID</th>
+                            <th>Fecha</th>
+                            <th>Cliente</th>
+                            <th>Proveedor</th>
+                            <th>Origen</th>
+                            <th>Estado</th>
+                            <th class="text-end">Monto</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for cr in cruces %}
+                        <tr>
+                            <td>#{{ cr.ID_Cruce }}</td>
+                            <td>{{ cr.Fecha }}</td>
+                            <td>{{ cr.Cliente }}</td>
+                            <td>{{ cr.Proveedor }}</td>
+                            <td>{{ cr.Origen }}</td>
+                            <td>
+                                <span class="badge {% if cr.Estado == 'Activo' %}bg-success-subtle text-success{% else %}bg-secondary-subtle text-secondary{% endif %}">
+                                    {{ cr.Estado }}
+                                </span>
+                            </td>
+                            <td class="text-end fw-bold">{{ cr.Monto_Total | currency }}</td>
+                        </tr>
+                        {% else %}
+                        <tr><td colspan="7" class="text-center text-muted py-3">No hay cruces de cuentas registrados en este período.</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    const chkTodo = document.getElementById('todo_historico');
+    const fInicio = document.getElementById('fecha_inicio');
+    const fFin = document.getElementById('fecha_fin');
+    if (chkTodo && fInicio && fFin) {
+        chkTodo.addEventListener('change', function() {
+            fInicio.disabled = this.checked;
+            fFin.disabled = this.checked;
+        });
+    }
+});
+</script>
+{% endblock %}
