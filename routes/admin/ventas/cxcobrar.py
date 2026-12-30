@@ -8,8 +8,15 @@ from flask_login import current_user, login_required
 from datetime import date, datetime, time, timedelta
 from config.database import get_db_cursor
 from auth.decorators import admin_required, admin_or_bodega_required
-from helpers.bitacora import bitacora_decorator
+from helpers.bitacora import bitacora_decorator, registrar_bitacora
 from helpers.ajuste_saldo import obtener_clientes_descuadrados, aplicar_ajuste_saldo_fifo
+from helpers.cruce_cuentas import (
+    CruceValidationError,
+    anular_cruce_cuentas,
+    anular_cruce_historico,
+    recalcular_estado_cuenta_cobrar,
+    recalcular_saldo_cliente,
+)
 from .. import admin_bp
 from ..utils import get_empresa_id
 
@@ -671,6 +678,7 @@ def admin_detalle_cuentacobrar(id_movimiento):
                 LEFT JOIN usuarios u2 ON a.ID_Usuario = u2.ID_Usuario
                 LEFT JOIN metodos_pago mp2 ON a.ID_MetodoPago = mp2.ID_MetodoPago
                 WHERE a.ID_CuentaCobrar = %s
+                  AND COALESCE(a.Estado, 'Activo') = 'Activo'
                 
                 UNION ALL
                 
@@ -1713,18 +1721,18 @@ def admin_historial_abonos():
                 
                 SELECT 
                     'abono' as tipo_registro,
-                    ag.ID_Detalle as id_registro,
-                    ag.Monto_Aplicado as monto,
-                    ag.Fecha,
+                    MIN(ag.ID_Detalle) as id_registro,
+                    SUM(ag.Monto_Aplicado) as monto,
+                    MAX(ag.Fecha) as Fecha,
                     CASE 
-                        WHEN ag.caja_movimientos LIKE '%%Cruce%%' THEN CONCAT('Cruce de cuentas - Doc: ', COALESCE(cxc2.Num_Documento, 'N/A'))
-                        WHEN ag.ID_CuentaCobrar IS NULL THEN 'Abono libre / Saldo a cuenta'
-                        ELSE CONCAT('Abono en cascada a Doc: ', COALESCE(cxc2.Num_Documento, 'N/A'))
+                        WHEN MAX(ag.caja_movimientos) LIKE '%%Cruce%%' THEN CONCAT('Cruce de cuentas - Docs: ', GROUP_CONCAT(DISTINCT COALESCE(cxc2.Num_Documento, 'N/A') ORDER BY ag.ID_Detalle SEPARATOR ', '))
+                        WHEN COUNT(*) = 1 AND MAX(ag.ID_CuentaCobrar) IS NULL THEN 'Abono libre / Saldo a cuenta'
+                        ELSE CONCAT('Abono global (', COUNT(*), ' doc.): ', GROUP_CONCAT(DISTINCT COALESCE(cxc2.Num_Documento, 'Saldo a favor') ORDER BY ag.ID_Detalle SEPARATOR ', '))
                     END as descripcion,
-                    COALESCE(mp2.Nombre, 'No especificado') as metodo_pago,
-                    u2.NombreUsuario as usuario_registro,
-                    c2.Nombre as cliente_nombre,
-                    COALESCE(cxc2.Num_Documento, 'Saldo a favor') as documento_afectado,
+                    COALESCE(MAX(mp2.Nombre), 'No especificado') as metodo_pago,
+                    MAX(u2.NombreUsuario) as usuario_registro,
+                    MAX(c2.Nombre) as cliente_nombre,
+                    GROUP_CONCAT(DISTINCT COALESCE(cxc2.Num_Documento, 'Saldo a favor') ORDER BY ag.ID_Detalle SEPARATOR ', ') as documento_afectado,
                     c2.ID_Cliente
                 FROM abonos_general ag
                 INNER JOIN clientes c2 ON ag.ID_Cliente = c2.ID_Cliente
@@ -1748,18 +1756,20 @@ def admin_historial_abonos():
                 params_abono.append(id_cliente)
 
             query += """
+                GROUP BY c2.ID_Cliente, COALESCE(NULLIF(TRIM(ag.caja_movimientos), ''), CONCAT('AG-', ag.ID_Detalle))
+
                 UNION ALL
 
                 SELECT
                     'abono_ruta' as tipo_registro,
-                    ad.ID_Detalle as id_registro,
-                    ad.Monto_Aplicado as monto,
-                    ad.Fecha,
-                    CONCAT('Abono en ruta - Doc: ', COALESCE(cxc3.Num_Documento, 'N/A')) as descripcion,
-                    COALESCE(mp3.Nombre, 'Efectivo (Ruta)') as metodo_pago,
-                    u3.NombreUsuario as usuario_registro,
-                    c3.Nombre as cliente_nombre,
-                    COALESCE(cxc3.Num_Documento, 'Saldo ruta') as documento_afectado,
+                    MIN(ad.ID_Detalle) as id_registro,
+                    SUM(ad.Monto_Aplicado) as monto,
+                    MAX(ad.Fecha) as Fecha,
+                    CONCAT('Abono en ruta (', COUNT(*), ' doc.): ', GROUP_CONCAT(DISTINCT COALESCE(cxc3.Num_Documento, 'Saldo ruta') ORDER BY ad.ID_Detalle SEPARATOR ', ')) as descripcion,
+                    COALESCE(MAX(mp3.Nombre), 'Efectivo (Ruta)') as metodo_pago,
+                    MAX(u3.NombreUsuario) as usuario_registro,
+                    MAX(c3.Nombre) as cliente_nombre,
+                    GROUP_CONCAT(DISTINCT COALESCE(cxc3.Num_Documento, 'Saldo ruta') ORDER BY ad.ID_Detalle SEPARATOR ', ') as documento_afectado,
                     c3.ID_Cliente
                 FROM abonos_detalle ad
                 INNER JOIN clientes c3 ON ad.ID_Cliente = c3.ID_Cliente
@@ -1767,6 +1777,7 @@ def admin_historial_abonos():
                 LEFT JOIN metodos_pago mp3 ON ad.ID_MetodoPago = mp3.ID_MetodoPago
                 LEFT JOIN cuentas_por_cobrar cxc3 ON ad.ID_CuentaCobrar = cxc3.ID_Movimiento
                 WHERE c3.ID_Empresa = %s
+                  AND COALESCE(ad.Estado, 'Activo') = 'Activo'
             """
             params_ruta = [id_empresa]
 
@@ -1779,6 +1790,14 @@ def admin_historial_abonos():
             if id_cliente:
                 query += " AND c3.ID_Cliente = %s"
                 params_ruta.append(id_cliente)
+
+            query += """
+                GROUP BY c3.ID_Cliente,
+                    COALESCE(
+                        NULLIF(TRIM(ad.Referencia_Lote), ''),
+                        IF(ad.ID_Movimiento_Caja IS NOT NULL, CONCAT('MC-', ad.ID_Movimiento_Caja), CONCAT('RUTA-', ad.ID_Asignacion, '-', ad.ID_Cliente, '-', CAST(ad.Fecha AS CHAR)))
+                    )
+            """
                 
             query += " ORDER BY Fecha DESC"
             
@@ -1961,3 +1980,324 @@ def admin_conciliar_saldos_ejecutar():
     except Exception:
         logger.exception("Error al ejecutar conciliación de saldos CxC")
         return jsonify({'success': False, 'error': 'Error interno al conciliar saldos'}), 500
+
+
+@admin_bp.route('/admin/ventas/cxcobrar/anular-pago', methods=['POST'])
+@admin_required
+@bitacora_decorator("VENTAS-ANULAR-PAGO-CXC")
+def anular_pago_cuenta_por_cobrar():
+    """
+    Anula lógicamente un pago directo (`pagos_cuentascobrar`), un abono global (`abonos_general`)
+    o un abono en ruta (`abonos_detalle`) sin borrar registros históricos. Revierte caja,
+    restaura el saldo de la CxC y del cliente, y si pertenece a un Cruce de Cuentas,
+    revierte atómicamente ambos lados (CxP y CxC).
+    """
+    try:
+        id_empresa = get_empresa_id()
+        id_usuario = current_user.id
+
+        data = request.get_json(silent=True) if request.is_json else {}
+        if not isinstance(data, dict):
+            data = {}
+
+        tipo = (data.get('tipo') or request.form.get('tipo') or '').strip().lower()
+        id_pago_raw = data.get('id_pago') if 'id_pago' in data else request.form.get('id_pago')
+        motivo = (data.get('motivo') or request.form.get('motivo') or '').strip()
+
+        if tipo not in ('pago', 'directo', 'abono', 'abono_global', 'abono_admin', 'abono_ruta'):
+            return jsonify({'success': False, 'error': 'Tipo de pago o abono no válido.'}), 400
+        if not str(id_pago_raw or '').strip().isdigit():
+            return jsonify({'success': False, 'error': 'ID de registro inválido.'}), 400
+        if len(motivo) < 10:
+            return jsonify({'success': False, 'error': 'Debe ingresar un motivo de al menos 10 caracteres.'}), 400
+
+        id_pago = int(id_pago_raw)
+
+        with get_db_cursor(commit=True) as cursor:
+            if tipo in ('pago', 'directo'):
+                cursor.execute("""
+                    SELECT
+                        p.ID_Pago, p.ID_Movimiento, p.Fecha, p.Monto,
+                        p.Detalles_Metodo, p.Comentarios,
+                        COALESCE(p.Estado, 'Activo') AS Estado_Pago,
+                        p.ID_Cruce,
+                        cxc.ID_Cliente, cxc.ID_Empresa, cxc.Num_Documento,
+                        c.Nombre AS Cliente_Nombre
+                    FROM pagos_cuentascobrar p
+                    INNER JOIN cuentas_por_cobrar cxc ON p.ID_Movimiento = cxc.ID_Movimiento
+                    LEFT JOIN clientes c ON cxc.ID_Cliente = c.ID_Cliente
+                    WHERE p.ID_Pago = %s AND cxc.ID_Empresa = %s
+                    FOR UPDATE
+                """, (id_pago, id_empresa))
+                reg = cursor.fetchone()
+                if not reg:
+                    return jsonify({'success': False, 'error': 'Pago no encontrado o no pertenece a su empresa.'}), 404
+                if reg['Estado_Pago'] != 'Activo':
+                    return jsonify({'success': False, 'error': 'Este pago ya se encuentra anulado.'}), 400
+
+                det_txt = f"{reg.get('Detalles_Metodo') or ''} {reg.get('Comentarios') or ''}".lower()
+                es_cruce = bool(reg.get('ID_Cruce')) or ('cruce de cuentas' in det_txt)
+
+                if es_cruce:
+                    if reg.get('ID_Cruce'):
+                        res_c = anular_cruce_cuentas(cursor, reg['ID_Cruce'], id_empresa, id_usuario, motivo)
+                    else:
+                        f_min = reg['Fecha'].strftime('%Y-%m-%d %H:%M') if reg.get('Fecha') else None
+                        res_c = anular_cruce_historico(
+                            cursor=cursor,
+                            id_empresa=id_empresa,
+                            id_usuario=id_usuario,
+                            motivo=motivo,
+                            id_cliente=reg['ID_Cliente'],
+                            comentario_ref=reg.get('Comentarios'),
+                            fecha_minuto=f_min,
+                            cxc_ids_filtro=[reg['ID_Movimiento']],
+                        )
+                    msg_exito = (
+                        f"Pago por Cruce de Cuentas #{res_c['id_cruce']} anulado correctamente (C$ {res_c['monto_revertido']:,.2f}). "
+                        f"Se restauraron los saldos de {res_c['cliente_nombre']} y {res_c['proveedor_nombre']}."
+                    )
+                    nuevo_saldo_cliente = res_c['nuevo_saldo_cliente']
+                else:
+                    monto = Decimal(str(reg['Monto'] or '0'))
+                    cursor.execute("""
+                        UPDATE pagos_cuentascobrar
+                        SET Estado = 'Anulado',
+                            Fecha_Anulacion = NOW(),
+                            ID_Usuario_Anula = %s,
+                            Motivo_Anulacion = %s
+                        WHERE ID_Pago = %s
+                    """, (id_usuario, motivo[:500], id_pago))
+
+                    cursor.execute("""
+                        UPDATE caja_movimientos
+                        SET Estado = 'ANULADO',
+                            Fecha_Anulacion = NOW(),
+                            ID_Usuario_Anula = %s,
+                            Comentario_Ajuste = %s
+                        WHERE (ID_Pagos_cxc = %s OR Referencia_Documento = %s)
+                          AND Estado = 'ACTIVO'
+                    """, (id_usuario, f"Anulación de pago CxC #{id_pago}: {motivo[:200]}", id_pago, f"PAGO-CXC-{id_pago:05d}"))
+
+                    recalcular_estado_cuenta_cobrar(cursor, reg['ID_Movimiento'], id_empresa, delta_restaurar=monto)
+                    nuevo_saldo_cliente = recalcular_saldo_cliente(cursor, reg['ID_Cliente'], id_empresa)
+                    msg_exito = (
+                        f"Pago #{id_pago} por C$ {monto:,.2f} anulado lógicamente. "
+                        f"Saldo pendiente actual de {reg.get('Cliente_Nombre') or 'Cliente'}: C$ {nuevo_saldo_cliente:,.2f}."
+                    )
+
+            elif tipo == 'abono_ruta':
+                cursor.execute("""
+                    SELECT
+                        ad.ID_Detalle, ad.ID_Movimiento_Caja, ad.ID_Asignacion,
+                        ad.ID_Usuario, ad.ID_Cliente, ad.ID_CuentaCobrar,
+                        ad.Monto_Aplicado, ad.Fecha, ad.Referencia_Lote,
+                        COALESCE(ad.Estado, 'Activo') AS Estado_Pago,
+                        c.Nombre AS Cliente_Nombre, c.ID_Empresa
+                    FROM abonos_detalle ad
+                    INNER JOIN clientes c ON ad.ID_Cliente = c.ID_Cliente
+                    WHERE ad.ID_Detalle = %s AND c.ID_Empresa = %s
+                    FOR UPDATE
+                """, (id_pago, id_empresa))
+                reg = cursor.fetchone()
+                if not reg:
+                    return jsonify({'success': False, 'error': 'Abono en ruta no encontrado o no pertenece a su empresa.'}), 404
+                if reg['Estado_Pago'] != 'Activo':
+                    return jsonify({'success': False, 'error': 'Este abono en ruta ya se encuentra anulado.'}), 400
+
+                ref_lote = (reg.get('Referencia_Lote') or '').strip()
+                id_mov_caja = reg.get('ID_Movimiento_Caja')
+                if ref_lote:
+                    cursor.execute("""
+                        SELECT ID_Detalle, ID_CuentaCobrar, Monto_Aplicado
+                        FROM abonos_detalle
+                        WHERE Referencia_Lote = %s
+                          AND ID_Cliente = %s
+                          AND COALESCE(Estado, 'Activo') = 'Activo'
+                        FOR UPDATE
+                    """, (ref_lote, reg['ID_Cliente']))
+                    filas_lote = cursor.fetchall() or []
+                elif id_mov_caja:
+                    cursor.execute("""
+                        SELECT ID_Detalle, ID_CuentaCobrar, Monto_Aplicado
+                        FROM abonos_detalle
+                        WHERE ID_Movimiento_Caja = %s
+                          AND ID_Cliente = %s
+                          AND COALESCE(Estado, 'Activo') = 'Activo'
+                        FOR UPDATE
+                    """, (id_mov_caja, reg['ID_Cliente']))
+                    filas_lote = cursor.fetchall() or []
+                elif reg.get('Fecha') and reg.get('ID_Asignacion') and reg.get('ID_Usuario'):
+                    f_seg = reg['Fecha'].strftime('%Y-%m-%d %H:%M:%S')
+                    cursor.execute("""
+                        SELECT ID_Detalle, ID_CuentaCobrar, Monto_Aplicado
+                        FROM abonos_detalle
+                        WHERE ID_Asignacion = %s
+                          AND ID_Cliente = %s
+                          AND ID_Usuario = %s
+                          AND CAST(Fecha AS CHAR) = %s
+                          AND COALESCE(Estado, 'Activo') = 'Activo'
+                        FOR UPDATE
+                    """, (reg['ID_Asignacion'], reg['ID_Cliente'], reg['ID_Usuario'], f_seg))
+                    filas_lote = cursor.fetchall() or []
+                else:
+                    filas_lote = [{
+                        'ID_Detalle': reg['ID_Detalle'],
+                        'ID_CuentaCobrar': reg['ID_CuentaCobrar'],
+                        'Monto_Aplicado': reg['Monto_Aplicado'],
+                    }]
+
+                lote_ids = [f['ID_Detalle'] for f in filas_lote]
+                ph = ','.join(['%s'] * len(lote_ids))
+                cursor.execute(
+                    f"""
+                    UPDATE abonos_detalle
+                    SET Estado = 'Anulado',
+                        Fecha_Anulacion = NOW(),
+                        ID_Usuario_Anula = %s,
+                        Motivo_Anulacion = %s
+                    WHERE ID_Detalle IN ({ph})
+                    """,
+                    (id_usuario, motivo[:500]) + tuple(lote_ids),
+                )
+
+                if id_mov_caja:
+                    cursor.execute("""
+                        UPDATE movimientos_caja_ruta
+                        SET Estado = 'ANULADO'
+                        WHERE ID_Movimiento = %s AND Estado = 'ACTIVO'
+                    """, (id_mov_caja,))
+
+                monto_total_rev = Decimal('0.00')
+                for fila in filas_lote:
+                    m_f = Decimal(str(fila['Monto_Aplicado'] or '0'))
+                    monto_total_rev += m_f
+                    if fila.get('ID_CuentaCobrar'):
+                        recalcular_estado_cuenta_cobrar(cursor, fila['ID_CuentaCobrar'], id_empresa, delta_restaurar=m_f)
+
+                nuevo_saldo_cliente = recalcular_saldo_cliente(cursor, reg['ID_Cliente'], id_empresa)
+                msg_exito = (
+                    f"Abono en ruta anulado lógicamente por C$ {monto_total_rev:,.2f} ({len(filas_lote)} aplicación(es)). "
+                    f"Saldo pendiente actual de {reg.get('Cliente_Nombre') or 'Cliente'}: C$ {nuevo_saldo_cliente:,.2f}."
+                )
+
+            else:
+                cursor.execute("""
+                    SELECT
+                        ag.ID_Detalle, ag.ID_Cliente, ag.ID_CuentaCobrar,
+                        ag.Monto_Aplicado, ag.Fecha, ag.caja_movimientos,
+                        COALESCE(ag.Estado, 'Activo') AS Estado_Pago,
+                        ag.ID_Cruce,
+                        c.Nombre AS Cliente_Nombre, c.ID_Empresa
+                    FROM abonos_general ag
+                    INNER JOIN clientes c ON ag.ID_Cliente = c.ID_Cliente
+                    WHERE ag.ID_Detalle = %s AND c.ID_Empresa = %s
+                    FOR UPDATE
+                """, (id_pago, id_empresa))
+                reg = cursor.fetchone()
+                if not reg:
+                    return jsonify({'success': False, 'error': 'Abono no encontrado o no pertenece a su empresa.'}), 404
+                if reg['Estado_Pago'] != 'Activo':
+                    return jsonify({'success': False, 'error': 'Este abono ya se encuentra anulado.'}), 400
+
+                ref_caja = (reg.get('caja_movimientos') or '').strip()
+                if 'ajuste' in ref_caja.lower():
+                    return jsonify({'success': False, 'error': 'Los ajustes de conciliación no pueden anularse desde esta opción.'}), 400
+
+                es_cruce = bool(reg.get('ID_Cruce')) or ('cruce' in ref_caja.lower())
+
+                if es_cruce:
+                    if reg.get('ID_Cruce'):
+                        res_c = anular_cruce_cuentas(cursor, reg['ID_Cruce'], id_empresa, id_usuario, motivo)
+                    else:
+                        f_min = reg['Fecha'].strftime('%Y-%m-%d %H:%M') if reg.get('Fecha') else None
+                        res_c = anular_cruce_historico(
+                            cursor=cursor,
+                            id_empresa=id_empresa,
+                            id_usuario=id_usuario,
+                            motivo=motivo,
+                            id_cliente=reg['ID_Cliente'],
+                            fecha_minuto=f_min,
+                        )
+                    msg_exito = (
+                        f"Cruce de Cuentas #{res_c['id_cruce']} anulado correctamente (C$ {res_c['monto_revertido']:,.2f}). "
+                        f"Se restauraron {len(res_c.get('cxc_restauradas') or [])} CxC y {len(res_c.get('cxp_restauradas') or [])} CxP."
+                    )
+                    nuevo_saldo_cliente = res_c['nuevo_saldo_cliente']
+                else:
+                    if ref_caja:
+                        cursor.execute("""
+                            SELECT ID_Detalle, ID_CuentaCobrar, Monto_Aplicado
+                            FROM abonos_general
+                            WHERE caja_movimientos = %s
+                              AND ID_Cliente = %s
+                              AND COALESCE(Estado, 'Activo') = 'Activo'
+                            FOR UPDATE
+                        """, (ref_caja, reg['ID_Cliente']))
+                        filas_lote = cursor.fetchall() or []
+                    else:
+                        filas_lote = [{
+                            'ID_Detalle': reg['ID_Detalle'],
+                            'ID_CuentaCobrar': reg['ID_CuentaCobrar'],
+                            'Monto_Aplicado': reg['Monto_Aplicado'],
+                        }]
+
+                    lote_ids = [f['ID_Detalle'] for f in filas_lote]
+                    ph = ','.join(['%s'] * len(lote_ids))
+                    cursor.execute(
+                        f"""
+                        UPDATE abonos_general
+                        SET Estado = 'Anulado',
+                            Fecha_Anulacion = NOW(),
+                            ID_Usuario_Anula = %s,
+                            Motivo_Anulacion = %s
+                        WHERE ID_Detalle IN ({ph})
+                        """,
+                        (id_usuario, motivo[:500]) + tuple(lote_ids),
+                    )
+
+                    if ref_caja.startswith('ADMIN-'):
+                        id_caja_str = ref_caja.split('ADMIN-', 1)[1].strip()
+                        if id_caja_str.isdigit():
+                            cursor.execute("""
+                                UPDATE caja_movimientos
+                                SET Estado = 'ANULADO',
+                                    Fecha_Anulacion = NOW(),
+                                    ID_Usuario_Anula = %s,
+                                    Comentario_Ajuste = %s
+                                WHERE ID_Movimiento = %s AND Estado = 'ACTIVO'
+                            """, (id_usuario, f"Anulación de abono global CxC ({ref_caja}): {motivo[:200]}", int(id_caja_str)))
+
+                    monto_total_rev = Decimal('0.00')
+                    for fila in filas_lote:
+                        m_f = Decimal(str(fila['Monto_Aplicado'] or '0'))
+                        monto_total_rev += m_f
+                        if fila.get('ID_CuentaCobrar'):
+                            recalcular_estado_cuenta_cobrar(cursor, fila['ID_CuentaCobrar'], id_empresa, delta_restaurar=m_f)
+
+                    nuevo_saldo_cliente = recalcular_saldo_cliente(cursor, reg['ID_Cliente'], id_empresa)
+                    msg_exito = (
+                        f"Abono global anulado lógicamente por C$ {monto_total_rev:,.2f} ({len(filas_lote)} aplicación(es)). "
+                        f"Saldo pendiente actual de {reg.get('Cliente_Nombre') or 'Cliente'}: C$ {nuevo_saldo_cliente:,.2f}."
+                    )
+
+        try:
+            registrar_bitacora(
+                id_usuario=id_usuario,
+                modulo="VENTAS-ANULAR-PAGO-CXC",
+                accion=f"ANULACIÓN PAGO CXC ({tipo.upper()}) #{id_pago} | {msg_exito} | Motivo: {motivo[:150]}",
+            )
+        except Exception:
+            logger.warning("No se pudo registrar bitácora detallada de anulación de pago CxC #%s", id_pago)
+
+        return jsonify({
+            'success': True,
+            'message': msg_exito,
+            'nuevo_saldo_cliente': nuevo_saldo_cliente,
+        })
+
+    except CruceValidationError as ve:
+        return jsonify({'success': False, 'error': str(ve)}), 400
+    except Exception:
+        logger.exception("Error al anular pago o abono de cuenta por cobrar")
+        return jsonify({'success': False, 'error': 'Ocurrió un error interno al anular el pago o abono.'}), 500

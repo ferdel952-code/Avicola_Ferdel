@@ -237,6 +237,13 @@ def crear_tablas_sistema():
                 ('ID_Usuario_Anula', 'INT DEFAULT NULL'),
                 ('Motivo_Anulacion', 'VARCHAR(500) DEFAULT NULL'),
             ],
+            'abonos_detalle': [
+                ('Estado', "ENUM('Activo','Anulado') NOT NULL DEFAULT 'Activo'"),
+                ('Fecha_Anulacion', 'DATETIME DEFAULT NULL'),
+                ('ID_Usuario_Anula', 'INT DEFAULT NULL'),
+                ('Motivo_Anulacion', 'VARCHAR(500) DEFAULT NULL'),
+                ('Referencia_Lote', 'VARCHAR(100) DEFAULT NULL'),
+            ],
         }
         for tabla_traza, cols_def in columnas_trazabilidad.items():
             try:

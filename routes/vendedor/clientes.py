@@ -185,6 +185,7 @@ def api_procesar_abono():
                 pass
             
             # 4. Distribuir el abono entre las facturas y/o saldo manual
+            referencia_lote = f"RUTA-{asignacion['ID_Asignacion']}-{datetime.now().strftime('%Y%m%d%H%M%S%f')}-{int(id_cliente)}"
             monto_restante = monto_abono
             detalle_abono = []
             monto_aplicado = 0
@@ -223,8 +224,8 @@ def api_procesar_abono():
                         INSERT INTO abonos_detalle
                         (ID_Movimiento_Caja, ID_Asignacion, ID_Usuario, ID_Cliente, 
                          ID_CuentaCobrar, Monto_Aplicado, Saldo_Anterior, Saldo_Nuevo,
-                         ID_MetodoPago)
-                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                         ID_MetodoPago, Referencia_Lote)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     """, (
                         id_movimiento_caja,      # Puede ser NULL para no-efectivo
                         asignacion['ID_Asignacion'],
@@ -234,7 +235,8 @@ def api_procesar_abono():
                         monto_aplicar,
                         saldo_factura,
                         nuevo_saldo_factura,
-                        id_metodo_pago
+                        id_metodo_pago,
+                        referencia_lote
                     ))
                     
                     ultimo_id_abono = cursor.lastrowid
@@ -260,8 +262,8 @@ def api_procesar_abono():
                     INSERT INTO abonos_detalle
                     (ID_Movimiento_Caja, ID_Asignacion, ID_Usuario, ID_Cliente, 
                      ID_CuentaCobrar, Monto_Aplicado, Saldo_Anterior, Saldo_Nuevo,
-                     ID_MetodoPago)
-                    VALUES (%s, %s, %s, %s, NULL, %s, %s, %s, %s)
+                     ID_MetodoPago, Referencia_Lote)
+                    VALUES (%s, %s, %s, %s, NULL, %s, %s, %s, %s, %s)
                 """, (
                     id_movimiento_caja,
                     asignacion['ID_Asignacion'],
@@ -270,7 +272,8 @@ def api_procesar_abono():
                     monto_restante,
                     saldo_anterior_global,
                     nuevo_saldo_global,
-                    id_metodo_pago
+                    id_metodo_pago,
+                    referencia_lote
                 ))
                 ultimo_id_abono = cursor.lastrowid
                 

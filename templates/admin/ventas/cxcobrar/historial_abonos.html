@@ -218,7 +218,7 @@
                             </td>
                             
                             <!-- Acciones -->
-                            <td class="text-center">
+                            <td class="text-center text-nowrap">
                                 {% if reg.tipo_registro == 'pago' %}
                                 <a href="{{ url_for('admin.admin_pago_recibo', id_pago=reg.id_registro) }}" 
                                    class="btn btn-sm btn-outline-primary"
@@ -241,6 +241,18 @@
                                     <i class="fas fa-print"></i>
                                 </a>
                                 {% endif %}
+                                <button type="button"
+                                        class="btn btn-sm btn-outline-danger ms-1 btn-anular-pago-cxc"
+                                        data-id="{{ reg.id_registro }}"
+                                        data-tipo="{{ reg.tipo_registro }}"
+                                        data-monto="{{ reg.monto or 0 }}"
+                                        data-metodo="{{ reg.metodo_pago or 'No especificado' }}"
+                                        data-cliente="{{ reg.cliente_nombre or 'Cliente' }}"
+                                        data-es-cruce="{{ '1' if 'Cruce' in (reg.descripcion or '') else '0' }}"
+                                        title="Anular cobro (solo administrador)"
+                                        data-bs-toggle="tooltip">
+                                    <i class="fas fa-undo-alt"></i>
+                                </button>
                             </td>
                         </tr>
                         {% endfor %}
@@ -286,6 +298,82 @@ document.addEventListener("DOMContentLoaded", function() {
             "pageLength": 25
         });
     }
+
+    const ANULAR_PAGO_CXC_URL = "{{ url_for('admin.anular_pago_cuenta_por_cobrar') }}";
+    const escaparHtml = (str) => String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+
+    document.addEventListener('click', function(e) {
+        const btn = e.target.closest('.btn-anular-pago-cxc');
+        if (!btn) return;
+
+        const idPago = btn.dataset.id;
+        const tipo = btn.dataset.tipo;
+        const monto = parseFloat(btn.dataset.monto || '0');
+        const metodo = btn.dataset.metodo || 'N/A';
+        const cliente = btn.dataset.cliente || 'Cliente';
+        const esCruce = btn.dataset.esCruce === '1';
+
+        let avisoExtra = `<div class="alert alert-info small text-start py-2 px-3 mb-2">El registro quedará marcado como <strong>Anulado</strong> (sin borrarse), se revertirá el ingreso en caja si aplica y se restaurará el saldo de <strong>${escaparHtml(cliente)}</strong>.</div>`;
+        if (esCruce) {
+            avisoExtra = `<div class="alert alert-warning small text-start py-2 px-3 mb-2"><i class="fas fa-exchange-alt me-1"></i><strong>Este cobro pertenece a un Cruce de Cuentas:</strong> al anularlo se revertirán <strong>ambos lados</strong> (Cliente CxC y Proveedor CxP) sin borrar historial.</div>`;
+        } else if (tipo === 'abono') {
+            avisoExtra = `<div class="alert alert-info small text-start py-2 px-3 mb-2">Si este abono global se aplicó a varias facturas, se anulará el <strong>recibo completo</strong>, se revertirá caja y se restaurará el saldo de cada factura.</div>`;
+        }
+
+        Swal.fire({
+            icon: 'warning',
+            title: `¿Anular Cobro #${escaparHtml(idPago)}?`,
+            html: `
+                <p class="small text-start mb-2">
+                    Cliente: <strong>${escaparHtml(cliente)}</strong><br>
+                    Monto aplicado: <strong class="text-danger">C$ ${monto.toFixed(2)}</strong> &bull; Método: <strong>${escaparHtml(metodo)}</strong>
+                </p>
+                ${avisoExtra}
+            `,
+            input: 'textarea',
+            inputLabel: 'Motivo de anulación (obligatorio, mínimo 10 caracteres)',
+            inputPlaceholder: 'Ej: Abono digitado con monto o cliente incorrecto...',
+            inputAttributes: { maxlength: 500 },
+            showCancelButton: true,
+            confirmButtonText: 'Confirmar Anulación',
+            cancelButtonText: 'Cancelar',
+            confirmButtonColor: '#dc2626',
+            preConfirm: (val) => {
+                if (!val || val.trim().length < 10) {
+                    Swal.showValidationMessage('Ingrese un motivo de al menos 10 caracteres.');
+                    return false;
+                }
+                return val.trim();
+            }
+        }).then(async (result) => {
+            if (!result.isConfirmed || !result.value) return;
+            try {
+                const resp = await fetch(ANULAR_PAGO_CXC_URL, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        tipo: tipo,
+                        id_pago: idPago,
+                        motivo: result.value
+                    })
+                });
+                const data = await resp.json();
+                if (!resp.ok || !data.success) {
+                    Swal.fire('No se pudo anular', data.error || 'Error inesperado.', 'error');
+                    return;
+                }
+                Swal.fire('Anulado', data.message || 'Registro anulado correctamente.', 'success')
+                    .then(() => window.location.reload());
+            } catch (err) {
+                Swal.fire('Error de conexión', 'No fue posible comunicarse con el servidor.', 'error');
+            }
+        });
+    });
 });
 </script>
 {% endblock %}
