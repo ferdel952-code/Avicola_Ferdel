@@ -3172,6 +3172,8 @@
         }
     }
 
+    const ultimosPreciosMemCache = Object.create(null);
+
     async function guardarUltimosPreciosVentaLocal(idCliente, listaProductos) {
         if (!idCliente || !Array.isArray(listaProductos) || listaProductos.length === 0) return;
         try {
@@ -3182,7 +3184,9 @@
                 const prodId = p.id || p.id_producto;
                 const precio = parseFloat(p.precio);
                 if (prodId && !isNaN(precio) && precio > 0) {
-                    cacheObj.data[`${idCliente}_${prodId}`] = precio;
+                    const key = `${idCliente}_${prodId}`;
+                    cacheObj.data[key] = precio;
+                    ultimosPreciosMemCache[key] = precio;
                 }
             });
             cacheObj.ultima_sincronizacion = new Date().toISOString();
@@ -3203,6 +3207,7 @@
                     const data = await resp.json();
                     if (data.success && data.ultimo_precio !== null && data.ultimo_precio !== undefined && parseFloat(data.ultimo_precio) > 0) {
                         const precioNum = parseFloat(data.ultimo_precio);
+                        ultimosPreciosMemCache[key] = precioNum;
                         try {
                             const cacheObj = (await localforage.getItem('ultimos_precios_clientes')) || { data: {} };
                             if (!cacheObj.data) cacheObj.data = {};
@@ -3218,11 +3223,18 @@
             }
         }
 
+        if (ultimosPreciosMemCache[key] > 0) {
+            return ultimosPreciosMemCache[key];
+        }
+
         try {
             const cacheObj = await localforage.getItem('ultimos_precios_clientes');
             if (cacheObj && cacheObj.data && cacheObj.data[key] !== undefined && cacheObj.data[key] !== null) {
                 const p = parseFloat(cacheObj.data[key]);
-                return (!isNaN(p) && p > 0) ? p : null;
+                if (!isNaN(p) && p > 0) {
+                    ultimosPreciosMemCache[key] = p;
+                    return p;
+                }
             }
         } catch (_) {}
         return null;

@@ -91,38 +91,40 @@
         return dbPromise;
     }
 
+    async function withQueueStore(mode, runner) {
+        const db = await openQueueDB();
+        return await new Promise((resolve, reject) => {
+            const tx = db.transaction(STORE_OPS, mode);
+            const store = tx.objectStore(STORE_OPS);
+            const req = runner(store);
+            if (req) {
+                req.onsuccess = () => resolve(req.result);
+                req.onerror = () => reject(req.error);
+            } else {
+                tx.oncomplete = () => resolve(true);
+                tx.onerror = () => reject(tx.error);
+            }
+        });
+    }
+
     async function getAllOperations() {
         try {
-            const db = await openQueueDB();
-            return await new Promise((resolve, reject) => {
-                const tx = db.transaction(STORE_OPS, 'readonly');
-                const req = tx.objectStore(STORE_OPS).getAll();
-                req.onsuccess = () => resolve(req.result || []);
-                req.onerror = () => reject(req.error);
-            });
+            return (await withQueueStore('readonly', store => store.getAll())) || [];
         } catch (e) {
             console.warn('[FerDelOffline] Error leyendo cola:', e);
             return [];
         }
     }
 
-    async function saveOperationRecord(record) {
-        const db = await openQueueDB();
-        return await new Promise((resolve, reject) => {
-            const tx = db.transaction(STORE_OPS, 'readwrite');
-            tx.objectStore(STORE_OPS).put(record);
-            tx.oncomplete = () => resolve(record);
-            tx.onerror = () => reject(tx.error);
-        });
+    function saveOperationRecord(record) {
+        return withQueueStore('readwrite', store => {
+            store.put(record);
+        }).then(() => record);
     }
 
-    async function deleteOperation(id) {
-        const db = await openQueueDB();
-        return await new Promise((resolve, reject) => {
-            const tx = db.transaction(STORE_OPS, 'readwrite');
-            tx.objectStore(STORE_OPS).delete(id);
-            tx.oncomplete = () => resolve(true);
-            tx.onerror = () => reject(tx.error);
+    function deleteOperation(id) {
+        return withQueueStore('readwrite', store => {
+            store.delete(id);
         });
     }
 
@@ -145,12 +147,15 @@
         };
         await saveOperationRecord(record);
         window.dispatchEvent(new CustomEvent('ferdel-offline-queue-updated', { detail: record }));
-        await renderGlobalSyncBar();
+        await refreshOfflineUI();
         return record;
     }
 
-    // ===== Lectura / Escritura segura en IndexedDB de VentasApp (localForage) =====
-    function readVentasAppKey(key) {
+    // ===== Lectura / Escritura unificada en IndexedDB de VentasApp (localForage) =====
+    function ventasAppOp(mode, key, value) {
+        const isWrite = mode === 'readwrite';
+        const fallbackResult = isWrite ? false : null;
+
         return new Promise(resolve => {
             if (typeof localforage !== 'undefined') {
                 try {
@@ -158,13 +163,14 @@
                         name: VENTAS_DB_NAME,
                         storeName: VENTAS_STORE_NAME
                     });
-                    inst.getItem(key).then(val => resolve(val)).catch(() => resolve(null));
+                    const p = isWrite ? inst.setItem(key, value) : inst.getItem(key);
+                    p.then(res => resolve(isWrite ? true : res)).catch(() => resolve(fallbackResult));
                     return;
                 } catch (_) { /* fallback nativo */ }
             }
 
             if (!('indexedDB' in window)) {
-                resolve(null);
+                resolve(fallbackResult);
                 return;
             }
 
@@ -174,82 +180,39 @@
                     const db = req.result;
                     if (!db.objectStoreNames.contains(VENTAS_STORE_NAME)) {
                         db.close();
-                        resolve(null);
+                        resolve(fallbackResult);
                         return;
                     }
                     try {
-                        const tx = db.transaction(VENTAS_STORE_NAME, 'readonly');
-                        const getReq = tx.objectStore(VENTAS_STORE_NAME).get(key);
-                        getReq.onsuccess = () => {
-                            const val = getReq.result;
-                            db.close();
-                            resolve(val !== undefined ? val : null);
-                        };
-                        getReq.onerror = () => {
-                            db.close();
-                            resolve(null);
-                        };
+                        const tx = db.transaction(VENTAS_STORE_NAME, mode);
+                        const store = tx.objectStore(VENTAS_STORE_NAME);
+                        if (isWrite) {
+                            store.put(value, key);
+                            tx.oncomplete = () => { db.close(); resolve(true); };
+                            tx.onerror = () => { db.close(); resolve(false); };
+                        } else {
+                            const getReq = store.get(key);
+                            getReq.onsuccess = () => {
+                                const val = getReq.result;
+                                db.close();
+                                resolve(val !== undefined ? val : null);
+                            };
+                            getReq.onerror = () => { db.close(); resolve(null); };
+                        }
                     } catch (_) {
                         db.close();
-                        resolve(null);
+                        resolve(fallbackResult);
                     }
                 };
-                req.onerror = () => resolve(null);
+                req.onerror = () => resolve(fallbackResult);
             } catch (_) {
-                resolve(null);
+                resolve(fallbackResult);
             }
         });
     }
 
-    function writeVentasAppKey(key, value) {
-        return new Promise(resolve => {
-            if (typeof localforage !== 'undefined') {
-                try {
-                    const inst = localforage.createInstance({
-                        name: VENTAS_DB_NAME,
-                        storeName: VENTAS_STORE_NAME
-                    });
-                    inst.setItem(key, value).then(() => resolve(true)).catch(() => resolve(false));
-                    return;
-                } catch (_) { /* fallback nativo */ }
-            }
-
-            if (!('indexedDB' in window)) {
-                resolve(false);
-                return;
-            }
-
-            try {
-                const req = indexedDB.open(VENTAS_DB_NAME);
-                req.onsuccess = function () {
-                    const db = req.result;
-                    if (!db.objectStoreNames.contains(VENTAS_STORE_NAME)) {
-                        db.close();
-                        resolve(false);
-                        return;
-                    }
-                    try {
-                        const tx = db.transaction(VENTAS_STORE_NAME, 'readwrite');
-                        tx.objectStore(VENTAS_STORE_NAME).put(value, key);
-                        tx.oncomplete = () => {
-                            db.close();
-                            resolve(true);
-                        };
-                        tx.onerror = () => {
-                            db.close();
-                            resolve(false);
-                        };
-                    } catch (_) {
-                        db.close();
-                        resolve(false);
-                    }
-                };
-                req.onerror = () => resolve(false);
-            } catch (_) {
-                resolve(false);
-            }
-        });
-    }
+    const readVentasAppKey = key => ventasAppOp('readonly', key);
+    const writeVentasAppKey = (key, value) => ventasAppOp('readwrite', key, value);
 
     async function getPendingVentasOffline() {
         const ventas = (await readVentasAppKey('ventas_offline')) || [];
@@ -462,6 +425,29 @@
         return { synced, failed };
     }
 
+    function buildFormData(fields) {
+        const fd = new FormData();
+        Object.keys(fields).forEach(k => {
+            if (fields[k] !== undefined && fields[k] !== null && fields[k] !== '') {
+                fd.append(k, String(fields[k]));
+            }
+        });
+        return fd;
+    }
+
+    async function postFormOperation(url, fields) {
+        const response = await fetch(url, {
+            method: 'POST',
+            headers: { 'X-Requested-With': 'XMLHttpRequest' },
+            body: buildFormData(fields)
+        });
+        const data = await response.json().catch(() => null);
+        if (response.ok && (!data || data.success !== false)) {
+            return { ok: true };
+        }
+        return { ok: false, error: (data && data.error) || ('Error HTTP ' + response.status) };
+    }
+
     async function syncSingleOp(op) {
         if (op.type === 'abono') {
             const response = await fetch('/vendedor/api/vendedor/procesar_abono', {
@@ -484,40 +470,20 @@
         }
 
         if (op.type === 'gasto') {
-            const fd = new FormData();
-            fd.append('concepto', op.payload.concepto || '');
-            fd.append('monto', String(op.payload.monto || '0'));
-            fd.append('tipo_pago', op.payload.tipo_pago || 'CONTADO');
-
-            const response = await fetch('/vendedor/vendedor/gastos', {
-                method: 'POST',
-                headers: { 'X-Requested-With': 'XMLHttpRequest' },
-                body: fd
+            return postFormOperation('/vendedor/vendedor/gastos', {
+                concepto: op.payload.concepto || '',
+                monto: op.payload.monto || '0',
+                tipo_pago: op.payload.tipo_pago || 'CONTADO'
             });
-            const data = await response.json().catch(() => null);
-            if (response.ok && (!data || data.success !== false)) {
-                return { ok: true };
-            }
-            return { ok: false, error: (data && data.error) || ('Error HTTP ' + response.status) };
         }
 
         if (op.type === 'combustible') {
-            const fd = new FormData();
-            fd.append('monto', String(op.payload.monto || '0'));
-            if (op.payload.id_vehiculo) fd.append('id_vehiculo', String(op.payload.id_vehiculo));
-            if (op.payload.tipo_combustible) fd.append('tipo_combustible', op.payload.tipo_combustible);
-            if (op.payload.kilometraje) fd.append('kilometraje', String(op.payload.kilometraje));
-
-            const response = await fetch('/vendedor/vendedor/gastos/combustible', {
-                method: 'POST',
-                headers: { 'X-Requested-With': 'XMLHttpRequest' },
-                body: fd
+            return postFormOperation('/vendedor/vendedor/gastos/combustible', {
+                monto: op.payload.monto || '0',
+                id_vehiculo: op.payload.id_vehiculo,
+                tipo_combustible: op.payload.tipo_combustible,
+                kilometraje: op.payload.kilometraje
             });
-            const data = await response.json().catch(() => null);
-            if (response.ok && (!data || data.success !== false)) {
-                return { ok: true };
-            }
-            return { ok: false, error: (data && data.error) || ('Error HTTP ' + response.status) };
         }
 
         return { ok: false, error: 'Tipo de operación desconocido' };
@@ -724,9 +690,11 @@
         return bar;
     }
 
-    async function renderGlobalSyncBar() {
-        const ops = await getPendingOperations();
-        const ventasPendientes = await getPendingVentasOffline();
+    async function renderGlobalSyncBar(preloadedOps, preloadedVentas) {
+        const [ops, ventasPendientes] = await Promise.all([
+            preloadedOps ? Promise.resolve(preloadedOps) : getPendingOperations(),
+            preloadedVentas ? Promise.resolve(preloadedVentas) : getPendingVentasOffline()
+        ]);
         const total = ops.length + ventasPendientes.length;
 
         const bar = ensureSyncBarElement();
@@ -871,12 +839,24 @@
         }
     }
 
-    // ===== Renderizar pendientes offline dentro de las páginas de Gastos y Abonos =====
-    async function renderPageOfflineItems() {
-        // 0. En Nueva Venta: reinyectar clientes rápidos offline si se recargó la página sin conexión
+    // ===== Renderizar pendientes offline dentro de las páginas de Gastos, Abonos y Clientes =====
+    async function renderPageOfflineItems(preloadedOps) {
         const clienteSelect = document.getElementById('cliente');
-        if (clienteSelect && window.location.pathname.indexOf('/vendedor/venta/crear') !== -1) {
-            const cliOps = (await getPendingOperations()).filter(o => o.type === 'cliente_rapido');
+        const isVentaCrear = Boolean(clienteSelect && window.location.pathname.indexOf('/vendedor/venta/crear') !== -1);
+        const gastoForm = document.getElementById('gastoForm');
+        const isAbonosPage = window.location.pathname.indexOf('/vendedor/vendedor/abonos') !== -1;
+        const clienteNodes = document.querySelectorAll('[data-cliente-card], [data-cliente-row]');
+
+        // Evitar leer IndexedDB si la página actual no tiene secciones dependientes
+        if (!isVentaCrear && !gastoForm && !isAbonosPage && clienteNodes.length === 0) {
+            return;
+        }
+
+        const allOps = preloadedOps || await getPendingOperations();
+
+        // 0. En Nueva Venta: reinyectar clientes rápidos offline si se recargó la página sin conexión
+        if (isVentaCrear) {
+            const cliOps = allOps.filter(o => o.type === 'cliente_rapido');
             cliOps.forEach(op => {
                 const tempId = op.payload && op.payload.temp_id;
                 const nombre = op.payload && op.payload.nombre;
@@ -899,9 +879,8 @@
         }
 
         // 1. En página de Gastos
-        const gastoForm = document.getElementById('gastoForm');
         if (gastoForm) {
-            const ops = (await getPendingOperations()).filter(o => o.type === 'gasto' || o.type === 'combustible');
+            const ops = allOps.filter(o => o.type === 'gasto' || o.type === 'combustible');
             let box = document.getElementById('ferdel-gastos-offline-list');
             if (!box) {
                 box = document.createElement('div');
@@ -938,8 +917,8 @@
         }
 
         // 2. En página de Cobros y Abonos (abonos.html)
-        if (window.location.pathname.indexOf('/vendedor/vendedor/abonos') !== -1) {
-            const ops = (await getPendingOperations()).filter(o => o.type === 'abono');
+        if (isAbonosPage) {
+            const ops = allOps.filter(o => o.type === 'abono');
             let box = document.getElementById('ferdel-abonos-offline-list');
             if (!box) {
                 box = document.createElement('div');
@@ -988,9 +967,8 @@
             }
         }
         // 3. En página de Mis Clientes: reflejar abonos offline pendientes en los saldos visibles y botones
-        const clienteNodes = document.querySelectorAll('[data-cliente-card], [data-cliente-row]');
         if (clienteNodes.length > 0) {
-            const abonoOps = (await getPendingOperations()).filter(o => o.type === 'abono');
+            const abonoOps = allOps.filter(o => o.type === 'abono');
             const abonadoPorCliente = {};
             abonoOps.forEach(op => {
                 const cid = String((op.payload && op.payload.id_cliente) || '');
@@ -1453,12 +1431,21 @@
         }
     }
 
+    async function refreshOfflineUI() {
+        const [ops, ventas] = await Promise.all([
+            getPendingOperations(),
+            getPendingVentasOffline()
+        ]);
+        await renderGlobalSyncBar(ops, ventas);
+        await renderPageOfflineItems(ops);
+        return { ops, ventas };
+    }
+
     // ===== Inicialización =====
     document.addEventListener('DOMContentLoaded', function () {
         injectSidebarOfflineControls();
         bindOfflineForms();
-        renderGlobalSyncBar();
-        renderPageOfflineItems();
+        refreshOfflineUI();
 
         // Precachear todas las pantallas del vendedor en segundo plano (sin bloquear render)
         if (navigator.onLine) {
@@ -1470,11 +1457,8 @@
 
     window.addEventListener('online', async function () {
         syncOfflineFormConstraints();
-        await renderGlobalSyncBar();
-        await renderPageOfflineItems();
+        const { ops, ventas } = await refreshOfflineUI();
 
-        const ops = await getPendingOperations();
-        const ventas = await getPendingVentasOffline();
         const isVentaCrear = window.location.pathname.indexOf('/vendedor/venta/crear') !== -1;
 
         if (ops.length > 0 || (!isVentaCrear && ventas.length > 0)) {
@@ -1498,13 +1482,11 @@
     window.addEventListener('offline', function () {
         syncOfflineFormConstraints();
         updateOfflineReadyBadge('Trabajando sin conexión', true);
-        renderGlobalSyncBar();
-        renderPageOfflineItems();
+        refreshOfflineUI();
     });
 
     window.addEventListener('ferdel-offline-queue-updated', function () {
-        renderGlobalSyncBar();
-        renderPageOfflineItems();
+        refreshOfflineUI();
     });
 
     // Exponer API global

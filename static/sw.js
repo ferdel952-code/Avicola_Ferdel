@@ -1,4 +1,4 @@
-const CACHE_NAME = 'vendedor-cache-v21'; // v21: limpieza automática de datos locales sincronizados al recuperar conexión
+const CACHE_NAME = 'vendedor-cache-v22'; // v22: optimización y limpieza de Service Worker y motor offline
 const OFFLINE_URL = '/offline';
 
 // Recursos estáticos públicos propios que no requieren autenticación y garantizan status 200
@@ -14,7 +14,7 @@ const STATIC_PRECACHE_URLS = [
   '/static/js/html2canvas.min.js',
   '/static/js/main.js',
   '/static/js/vendedor_offline.js',
-  '/static/js/vendedor_offline.js?v=1.4'
+  '/static/js/vendedor_offline.js?v=1.5'
 ];
 
 // Librerías externas críticas para el módulo offline (se precachean en modo best-effort)
@@ -41,6 +41,30 @@ const VENDEDOR_OFFLINE_FALLBACKS = [
   '/vendedor/vendedor/dashboard',
   '/vendedor/venta/crear'
 ];
+
+function cacheResponseClone(cacheKey, networkResponse) {
+  if (!networkResponse) return;
+  const clone = networkResponse.clone();
+  caches.open(CACHE_NAME)
+    .then(cache => cache.put(cacheKey, clone))
+    .catch(() => {});
+}
+
+function buildSvgFallback(isLogo) {
+  const svg = isLogo
+    ? `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 120">
+        <rect width="400" height="120" fill="#2c5e2e"/>
+        <rect x="10" y="10" width="380" height="100" fill="#3c8c3c" rx="5"/>
+        <text x="200" y="55" font-family="Arial" font-size="28" fill="white" text-anchor="middle" font-weight="bold">FERDEL</text>
+        <text x="200" y="85" font-family="Arial" font-size="14" fill="#f0f0f0" text-anchor="middle">Granja Avícola</text>
+        <text x="200" y="102" font-family="Arial" font-size="11" fill="#ffd966" text-anchor="middle">Sistema de Ventas</text>
+      </svg>`
+    : `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+        <rect width="100" height="100" fill="#cccccc"/>
+        <text x="50" y="55" font-family="Arial" font-size="14" fill="#666" text-anchor="middle">📷</text>
+      </svg>`;
+  return new Response(svg, { headers: { 'Content-Type': 'image/svg+xml' } });
+}
 
 function buildEmergencyOfflineResponse() {
   return new Response(
@@ -286,38 +310,12 @@ self.addEventListener('fetch', event => {
 
           return fetch(request)
             .then(networkResponse => {
-              if (!networkResponse || networkResponse.status !== 200 || networkResponse.redirected) {
-                return networkResponse;
+              if (networkResponse && networkResponse.status === 200 && !networkResponse.redirected) {
+                cacheResponseClone(request, networkResponse);
               }
-
-              const responseToCache = networkResponse.clone();
-              caches.open(CACHE_NAME)
-                .then(cache => cache.put(request, responseToCache))
-                .catch(error => console.error('[Service Worker] Error guardando imagen en caché:', error));
-
               return networkResponse;
             })
-            .catch(() => {
-              if (url.pathname.includes('ferdel.png')) {
-                return new Response(
-                  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 120">
-                    <rect width="400" height="120" fill="#2c5e2e"/>
-                    <rect x="10" y="10" width="380" height="100" fill="#3c8c3c" rx="5"/>
-                    <text x="200" y="55" font-family="Arial" font-size="28" fill="white" text-anchor="middle" font-weight="bold">FERDEL</text>
-                    <text x="200" y="85" font-family="Arial" font-size="14" fill="#f0f0f0" text-anchor="middle">Granja Avícola</text>
-                    <text x="200" y="102" font-family="Arial" font-size="11" fill="#ffd966" text-anchor="middle">Sistema de Ventas</text>
-                  </svg>`,
-                  { headers: { 'Content-Type': 'image/svg+xml' } }
-                );
-              }
-              return new Response(
-                `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
-                  <rect width="100" height="100" fill="#cccccc"/>
-                  <text x="50" y="55" font-family="Arial" font-size="14" fill="#666" text-anchor="middle">📷</text>
-                </svg>`,
-                { headers: { 'Content-Type': 'image/svg+xml' } }
-              );
-            });
+            .catch(() => buildSvgFallback(url.pathname.includes('ferdel.png')));
         })
     );
     return;
